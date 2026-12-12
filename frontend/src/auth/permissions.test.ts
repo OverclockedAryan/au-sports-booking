@@ -22,7 +22,7 @@ const EXPECTED: Record<Role, Record<Permission, boolean>> = {
     [Permission.MANAGE_BOOKINGS]: true,
     [Permission.REVIEW_IDS]: true, // default id_approver_roles includes reception_admin
     [Permission.DELETE_ID_PHOTOS]: false,
-    [Permission.BLOCK_COURTS]: false,
+    [Permission.BLOCK_COURTS]: true, // #147: D5 — reception admins block courts
     [Permission.MANAGE_SETUP]: false,
     [Permission.MANAGE_STAFF]: false,
     [Permission.VIEW_HISTORY]: true,

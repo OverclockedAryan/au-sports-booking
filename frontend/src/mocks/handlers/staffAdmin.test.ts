@@ -3,6 +3,7 @@ import { isApiError } from '@/lib/api/client';
 import {
   addStaff,
   createBlock,
+  deleteBlock,
   createProgram,
   createVenue,
   getHistory,
@@ -197,9 +198,44 @@ describe('blocks', () => {
     ).resolves.toEqual({ status: 400, code: 'INVALID_BLOCK_RANGE' });
   });
 
-  it('is Super admin only (403 FORBIDDEN_ROLE for staff, 403 FORBIDDEN for students)', async () => {
+  it('allows Reception admins to list, preview, create, edit and delete blocks; denies View only and students', async () => {
     setPersonaId('reception_admin');
+    expect((await listBlocks()).length).toBeGreaterThan(0);
+
+    const date = seedFutureBookings();
+    const input: BlockInput = {
+      venue_ids: [3],
+      start_time: '09:30',
+      end_time: '11:00',
+      reason: 'Team practice',
+      dates: [date],
+    };
+    const preview = await previewBlock(input);
+    expect(preview).toMatchObject({
+      can_create: true,
+      affected_bookings_count: 3,
+      affected_students_count: 3,
+    });
+
+    const [created] = await createBlock(input);
+    expect(created.cancelled_students_count).toBe(3);
+
+    const editPreview = await previewBlockUpdate(created.id, { reason: 'Varsity practice' });
+    expect(editPreview).toMatchObject({ can_update: true });
+
+    const [updated] = await updateBlock(created.id, { reason: 'Varsity practice' });
+    expect(updated.reason).toBe('Varsity practice');
+
+    await deleteBlock(created.id);
+    expect(db.blocks.some((b) => b.id === created.id)).toBe(false);
+
+    setPersonaId('view_only');
     await expect(errorOf(listBlocks())).resolves.toEqual({ status: 403, code: 'FORBIDDEN_ROLE' });
+    await expect(errorOf(createBlock(input))).resolves.toEqual({
+      status: 403,
+      code: 'FORBIDDEN_ROLE',
+    });
+
     setPersonaId('student_approved');
     await expect(errorOf(listBlocks())).resolves.toEqual({ status: 403, code: 'FORBIDDEN' });
   });

@@ -159,7 +159,7 @@ export const MORE_NAV: readonly StaffNavId[] = [
 /** Mobile bottom tabs per role (permissions.md §6); items the user can't use are dropped. */
 export const MOBILE_TABS: Record<StaffRole, readonly StaffNavId[]> = {
   super_admin: ['home', 'today', 'ids', 'blocks', 'more'],
-  reception_admin: ['home', 'today', 'ids', 'more'],
+  reception_admin: ['home', 'today', 'ids', 'blocks', 'more'],
   view_only: ['home', 'today', 'history', 'more'],
 };
 

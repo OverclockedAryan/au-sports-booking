@@ -17,7 +17,7 @@ import { useIsDesktop } from './useIsDesktop';
 type Mode = { kind: 'list' } | { kind: 'new' } | { kind: 'edit'; group: BlockGroup };
 
 /**
- * AD04, AM07, AM08, AM09 — Block courts (Super admin only).
+ * AD04, AM07, AM08, AM09 — Block courts (Super admin + Reception admin).
  * Desktop: "Coming up" cards with the New block panel on the right. Mobile: the list with one
  * "New block" button that opens the 3-step wizard; editing opens a sheet.
  */

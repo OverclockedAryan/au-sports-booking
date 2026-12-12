@@ -28,15 +28,24 @@ function renderPage() {
 }
 
 describe('StaffPage — Add staff member', () => {
-  it('pre-selects View only and repeats the choice on the button', async () => {
+  it('pre-selects View only, shows Reception admin can block courts, and repeats the choice on the button', async () => {
     const user = userEvent.setup();
     renderPage();
     await screen.findByText('Ravi Kumar');
+
+    const blockRow = screen.getByRole('row', { name: /Block courts/ });
+    const cells = within(blockRow).getAllByRole('cell');
+    expect(cells[0]).toHaveTextContent('Can do');
+    expect(cells[1]).toHaveTextContent('Can do');
+    expect(cells[2]).toHaveTextContent('No');
+
     await user.click(screen.getByRole('button', { name: 'Add staff member' }));
 
     const dialog = await screen.findByRole('dialog', { name: 'Add staff member' });
     expect(within(dialog).getByRole('radio', { name: /View only/ })).toBeChecked();
     expect(within(dialog).getByRole('button', { name: 'Add as View only' })).toBeInTheDocument();
+    expect(within(dialog).getByText(/and block courts\./)).toBeInTheDocument();
+    expect(within(dialog).queryByText(/Can't block courts/)).not.toBeInTheDocument();
 
     await user.click(within(dialog).getByRole('radio', { name: /Reception admin/ }));
     expect(

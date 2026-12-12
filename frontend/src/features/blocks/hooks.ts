@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { Permission } from '@/auth/permissions';
+import { useCan, useSession } from '@/auth/useSession';
 import { useSettings, useStaffHomeSummary, useSports } from '@/lib/api/queries';
 import { toIstDateString } from '@/lib/time';
 import type { BlockRules } from './blockModel';
@@ -16,22 +18,41 @@ export function useDebouncedValue<T>(value: T, delay = DEBOUNCE_MS): T {
   return JSON.parse(debounced) as T;
 }
 
+/** `max_block_series_days` default (business-rules.md), while the real value isn't known. */
+const DEFAULT_SERIES_DAYS = 183;
+
+/**
+ * A usable series limit: a whole number of days, at least 1 (the database CHECK). Anything else
+ * (missing, 0, negative, a fraction) counts as unknown, so the form never refuses every series.
+ */
+function seriesDays(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1 ? value : undefined;
+}
+
 /** The server's "today" (from the polled Home summary), else the device's IST date. */
 function serverToday(serverTime: string | undefined): string {
   return toIstDateString(serverTime ?? Date.now());
 }
 
-/** Rules the block form needs, from Booking rules (with the docs' defaults as a fallback). */
+/**
+ * Rules the block form needs, from Booking rules (Super admins) or `me.settings` (Reception
+ * admins, who can't call `GET /admin/settings`), with the docs' defaults as a fallback.
+ */
 export function useBlockRules(): BlockRules & { serverTime: string | undefined } {
-  const { data: settings } = useSettings();
+  const { me } = useSession();
+  const canManageSetup = useCan(Permission.MANAGE_SETUP);
+  const { data: settings } = useSettings({ enabled: canManageSetup });
   const { data: summary } = useStaffHomeSummary();
   return {
     today: serverToday(summary?.server_time),
     serverTime: summary?.server_time,
-    maxSeriesDays: settings?.max_block_series_days ?? 183,
-    granularity: settings?.block_granularity_mins ?? 15,
-    opening: settings?.opening_time ?? '08:00',
-    closing: settings?.closing_time ?? '20:00',
+    maxSeriesDays:
+      seriesDays(settings?.max_block_series_days) ??
+      seriesDays(me?.settings.max_block_series_days) ??
+      DEFAULT_SERIES_DAYS,
+    granularity: settings?.block_granularity_mins ?? me?.settings.block_granularity_mins ?? 15,
+    opening: settings?.opening_time ?? me?.settings.opening_time ?? '08:00',
+    closing: settings?.closing_time ?? me?.settings.closing_time ?? '20:00',
   };
 }
 

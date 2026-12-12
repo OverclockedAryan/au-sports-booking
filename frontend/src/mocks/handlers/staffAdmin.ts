@@ -895,7 +895,7 @@ export const staffAdminHandlers = [
   }),
 
   /* ── Block courts (owner: blocks page · AD04, AM07, AM08, AM09) ─────────────────────── */
-  /** [SA] Blocks, optionally for one court and a date range. */
+  /** [SA, RA] Blocks, optionally for one court and a date range. */
   http.get(api('/admin/blocks'), ({ request }) => {
     const user = requireStaff('block_courts');
     if (user instanceof Response) return user;
@@ -915,7 +915,7 @@ export const staffAdminHandlers = [
   }),
 
   /**
-   * [SA] Clash check. Reason is not required here.
+   * [SA, RA] Clash check. Reason is not required here.
    * TODO(contract): api-design.md doesn't say whether the preview needs a reason; the UI sends
    * whatever has been typed so far (possibly empty).
    */
@@ -950,7 +950,7 @@ export const staffAdminHandlers = [
     return HttpResponse.json(preview);
   }),
 
-  /** [SA] Create blocks: cancels every overlapping spot (+ email); overlapping blocks → 409. */
+  /** [SA, RA] Create blocks: cancels every overlapping spot (+ email); overlapping blocks → 409. */
   http.post(api('/admin/blocks'), async ({ request }) => {
     const csrf = checkCsrf(request);
     if (csrf) return csrf;
@@ -1024,7 +1024,7 @@ export const staffAdminHandlers = [
   }),
 
   /**
-   * [SA] Change time/reason of one block or its whole series. `confirm` false (default) = preview
+   * [SA, RA] Change time/reason of one block or its whole series. `confirm` false (default) = preview
    * only (`can_update`, `block_conflicts`, affected bookings); `confirm: true` saves and cancels
    * the newly overlapped spots.
    */
@@ -1096,7 +1096,7 @@ export const staffAdminHandlers = [
     return HttpResponse.json(targets.map(toBlock));
   }),
 
-  /** [SA] Remove one block or the rest of its series. Cancelled bookings stay cancelled. */
+  /** [SA, RA] Remove one block or the rest of its series. Cancelled bookings stay cancelled. */
   http.delete(api('/admin/blocks/:id'), ({ request, params }) => {
     const csrf = checkCsrf(request);
     if (csrf) return csrf;

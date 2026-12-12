@@ -346,6 +346,7 @@ export function toMe(user: DbUser): Me {
       closing_time: s.closing_time,
       slot_duration_mins: s.slot_duration_mins,
       block_granularity_mins: s.block_granularity_mins,
+      max_block_series_days: s.max_block_series_days,
       quota_scope: s.quota_scope,
       max_courts_per_day: s.max_courts_per_day,
       enable_self_cancellation: s.enable_self_cancellation,

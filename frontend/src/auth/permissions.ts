@@ -11,7 +11,7 @@ import type { Me, Role, StaffRole } from '@/lib/api/types';
  * | MANAGE_BOOKINGS   | super_admin, reception_admin            |
  * | REVIEW_IDS        | roles in id_approver_roles (SA always)  |
  * | DELETE_ID_PHOTOS  | super_admin                             |
- * | BLOCK_COURTS      | super_admin                             |
+ * | BLOCK_COURTS      | super_admin, reception_admin            |
  * | MANAGE_SETUP      | super_admin (rules, sports, courts & spots, programmes) |
  * | MANAGE_STAFF      | super_admin                             |
  * | VIEW_HISTORY      | all staff (incl. export)                |
@@ -50,7 +50,7 @@ const ALL_STAFF: readonly Permission[] = [
 const ROLE_PERMISSIONS: Record<Role, readonly Permission[]> = {
   student: [],
   view_only: ALL_STAFF,
-  reception_admin: [...ALL_STAFF, Permission.MANAGE_BOOKINGS],
+  reception_admin: [...ALL_STAFF, Permission.MANAGE_BOOKINGS, Permission.BLOCK_COURTS],
   super_admin: [
     ...ALL_STAFF,
     Permission.MANAGE_BOOKINGS,

@@ -21,13 +21,13 @@ export function roleCopy(role: StaffRole, receptionApprovesIds: boolean): RoleCo
       return receptionApprovesIds
         ? {
             bestFor: 'front-desk and sports staff',
-            can: "Approve IDs, see today's bookings, mark no-shows, cancel bookings.",
-            cant: "Can't block courts or change rules and staff.",
+            can: "Approve IDs, see today's bookings, mark no-shows, cancel bookings and block courts.",
+            cant: "Can't change booking rules, courts, programmes or staff.",
           }
         : {
             bestFor: 'front-desk and sports staff',
-            can: "See today's bookings, mark no-shows, cancel bookings.",
-            cant: "Can't approve IDs, block courts or change rules and staff.",
+            can: "See today's bookings, mark no-shows, cancel bookings and block courts.",
+            cant: "Can't approve IDs or change booking rules, courts, programmes or staff.",
           };
     case 'view_only':
       return {
@@ -67,7 +67,7 @@ export function roleMatrix(
     },
     {
       capability: 'Block courts',
-      access: { super_admin: 'can', reception_admin: 'no', view_only: 'no' },
+      access: { super_admin: 'can', reception_admin: 'can', view_only: 'no' },
     },
     {
       capability: 'Change booking rules, courts, programmes and staff',

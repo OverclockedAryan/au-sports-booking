@@ -212,21 +212,21 @@ export const deleteIdCardPhotos = (userId: string) =>
 
 /* ───────────────────────────── Admin: Block Courts ───────────────────────────── */
 
-/** [SA] `GET /admin/blocks?venue_id=&from_date=&to_date=` */
+/** [SA, RA] `GET /admin/blocks?venue_id=&from_date=&to_date=` */
 export const listBlocks = (params: BlockListParams = {}, opts?: RequestOpts) =>
   apiFetch<Block[]>('/admin/blocks', { ...opts, query: { ...params } });
 
-/** [SA] `POST /admin/blocks/preview` — read-only: affected bookings + counts, `can_create`, overlaps. */
+/** [SA, RA] `POST /admin/blocks/preview` — read-only: affected bookings + counts, `can_create`, overlaps. */
 export const previewBlock = (input: BlockInput) =>
   apiFetch<BlockPreview>('/admin/blocks/preview', { method: 'POST', body: input });
 
-/** [SA] `POST /admin/blocks` — 201; cancels every overlapping spot and emails each student. */
+/** [SA, RA] `POST /admin/blocks` — 201; cancels every overlapping spot and emails each student. */
 export const createBlock = (input: BlockInput) =>
   // TODO(contract): response body not in api-design.md; assumed the created block rows.
   apiFetch<Block[]>('/admin/blocks', { method: 'POST', body: input });
 
 /**
- * [SA] `PATCH /admin/blocks/{id}?scope=single|series` with `confirm: false` — read-only preview of
+ * [SA, RA] `PATCH /admin/blocks/{id}?scope=single|series` with `confirm: false` — read-only preview of
  * an edit (affected bookings, `can_update`, `block_conflicts`); nothing is saved.
  */
 export const previewBlockUpdate = (
@@ -241,7 +241,7 @@ export const previewBlockUpdate = (
   });
 
 /**
- * [SA] `PATCH /admin/blocks/{id}?scope=single|series` with `confirm: true` — saves the edit and
+ * [SA, RA] `PATCH /admin/blocks/{id}?scope=single|series` with `confirm: true` — saves the edit and
  * cancels (and emails) the affected bookings. 409 SLOT_UNAVAILABLE if it overlaps another block.
  */
 export const updateBlock = (
@@ -256,7 +256,7 @@ export const updateBlock = (
     query: { scope },
   });
 
-/** [SA] `DELETE /admin/blocks/{id}?scope=single|series` */
+/** [SA, RA] `DELETE /admin/blocks/{id}?scope=single|series` */
 export const deleteBlock = (blockId: string, scope: BlockScope = 'single') =>
   apiFetch<void>(`/admin/blocks/${blockId}`, { method: 'DELETE', query: { scope } });
 

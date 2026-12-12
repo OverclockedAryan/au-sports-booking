@@ -202,7 +202,7 @@ const invalid = (message: string) => apiError(422, 'VALIDATION_ERROR', message);
 
 export const staffOpsHandlers = [
   /* ── Home (owner: staff-home page · AD01, AD10, AM01) ─────────────────────────────────── */
-  /** [All staff] — ids_waiting only for ID approvers, upcoming_blocks only for Super admins. */
+  /** [All staff] — ids_waiting only for ID approvers, upcoming_blocks only for roles with block_courts. */
   http.get(api('/admin/home'), () => {
     const user = requireStaff('view_dashboard');
     if (user instanceof Response) return user;

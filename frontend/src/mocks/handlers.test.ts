@@ -46,9 +46,9 @@ describe('GET /me', () => {
         'manage_bookings',
         'review_ids',
         'view_history',
+        'block_courts',
       ]),
     );
-    expect(reception.permissions).not.toContain('block_courts');
   });
 
   it('returns null when signed out', async () => {
@@ -120,7 +120,7 @@ describe('staff', () => {
     as('reception_admin');
     const ra = await getStaffHome();
     expect(ra.ids_waiting).toBe(7);
-    expect(ra.upcoming_blocks).toBeUndefined();
+    expect(ra.upcoming_blocks).toBeDefined(); // #147: reception blocks courts, so the card data is included
 
     as('view_only');
     const vo = await getStaffHome();
