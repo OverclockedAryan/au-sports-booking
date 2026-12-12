@@ -7,6 +7,7 @@ from app.api.v1 import (
     admin_staff,
     admin_users,
     auth,
+    bookings,
     health,
     me,
     programs,
@@ -19,6 +20,7 @@ api_router.include_router(auth.router)
 api_router.include_router(me.router)
 api_router.include_router(programs.router)
 api_router.include_router(slots.router)
+api_router.include_router(bookings.router)
 api_router.include_router(admin_users.router)
 api_router.include_router(admin_id_photos.router)
 api_router.include_router(admin_staff.router)

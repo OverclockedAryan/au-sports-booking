@@ -1,7 +1,8 @@
 """Queries on ``sports`` and ``venues``: reads only, no business rules, no commits.
 
-Plain reads take no row locks; the booking transaction (#51) locks ``users`` -> ``sports`` ->
-``venues`` itself (booking-engine.md section 3).
+Plain reads take no row locks. The booking transaction (#51) locks ``users`` -> ``sports`` ->
+``venues`` in that order with ``lock_sport_shared`` and ``lock_venue``
+(booking-engine.md section 3).
 """
 
 from sqlalchemy import select
@@ -45,3 +46,38 @@ async def list_active_sports_with_venues(
         if venue is not None:
             entry[1].append(venue)
     return list(grouped.values())
+
+
+async def get_venue(session: AsyncSession, venue_id: int) -> Venue | None:
+    """The court with this id, active or not, without locking it; ``None`` if unknown."""
+    return await session.get(Venue, venue_id, populate_existing=True)
+
+
+async def lock_sport_shared(session: AsyncSession, sport_id: int) -> Sport | None:
+    """Lock and re-read a sport ``FOR SHARE`` until the transaction ends, or ``None``.
+
+    The second lock of a booking: bookings on other courts of the sport still run in parallel,
+    while every sport ``PATCH`` and court creation (``FOR UPDATE``) wait. Never upgrade it.
+    """
+    stmt = (
+        select(Sport)
+        .where(Sport.id == sport_id)
+        .with_for_update(read=True)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def lock_venue(session: AsyncSession, venue_id: int) -> Venue | None:
+    """Lock and re-read a court ``FOR UPDATE`` until the transaction ends, or ``None``.
+
+    The third lock of a booking: all bookings, block saves and deactivations of one court run
+    one at a time.
+    """
+    stmt = (
+        select(Venue)
+        .where(Venue.id == venue_id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()

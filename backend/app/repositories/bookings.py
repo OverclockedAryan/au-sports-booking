@@ -51,6 +51,51 @@ async def taken_spot_numbers(
     return set((await session.scalars(stmt)).all())
 
 
+async def user_has_confirmed_overlapping(
+    session: AsyncSession, user_id: uuid.UUID, venue_id: int, start: datetime, end: datetime
+) -> bool:
+    """Whether the user has a ``CONFIRMED`` spot on the court overlapping ``[start, end)``."""
+    stmt = select(
+        select(Booking.id)
+        .where(_confirmed_overlapping(venue_id, start, end), Booking.user_id == user_id)
+        .exists()
+    )
+    return bool((await session.execute(stmt)).scalar_one())
+
+
+async def add_booking(
+    session: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    venue_id: int,
+    sport_id: int,
+    booking_date: date,
+    start: datetime,
+    end: datetime,
+    spot_no: int,
+    created_at: datetime,
+) -> Booking:
+    """Insert a ``CONFIRMED`` booking and flush; never commits.
+
+    A flush that hits ``uq_bookings_venue_start_user`` or ``uq_bookings_venue_start_spot`` raises
+    ``IntegrityError`` for the service to map (``app.db.errors.map_integrity_error``).
+    """
+    booking = Booking(
+        user_id=user_id,
+        venue_id=venue_id,
+        sport_id=sport_id,
+        booking_date=booking_date,
+        start_time=start,
+        end_time=end,
+        spot_no=spot_no,
+        status=BookingStatus.CONFIRMED,
+        created_at=created_at,
+    )
+    session.add(booking)
+    await session.flush()
+    return booking
+
+
 def lowest_free_spot(taken: set[int], capacity: int) -> int | None:
     """Lowest spot number in ``1..capacity`` not in ``taken``; ``None`` when every spot is taken.
 
