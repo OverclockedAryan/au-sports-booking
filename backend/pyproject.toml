@@ -33,6 +33,10 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "S", "ASYNC", "DTZ", "SIM", "RUF", "T20"]
 
+[tool.ruff.lint.isort]
+# The local alembic/ folder (migration scripts) would otherwise make "alembic" look first-party.
+known-third-party = ["alembic"]
+
 [tool.ruff.lint.per-file-ignores]
 "tests/**" = ["S101"]
 
@@ -48,6 +52,8 @@ disallow_untyped_defs = false
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
+# Tests share the session loop with the session-scoped `migrated_engine` fixture.
+asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
 markers = [
     "db: tests that require a live PostgreSQL database",
