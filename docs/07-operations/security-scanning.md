@@ -79,7 +79,7 @@ Check: the **Security** tab lists Dependabot, Code scanning (a completed CodeQL 
 - **Frontend (HIGH and CRITICAL, production dependencies):** only `dependencies` end up in the bundle; build and test tools (Vite, Vitest, ESLint) run on developer machines and CI only, and their advisories reach us as Dependabot alerts. Lower severities are reported in the log but do not block.
 - **Images (fixable HIGH and CRITICAL):** a vulnerability with no fixed package yet cannot be acted on, so it would only block every pull request; the weekly run fails as soon as a fix ships. The image build uses `pull: true`, so the weekly scan sees today's base image.
 - **Secrets (any finding):** a leaked credential in a public repository is exposed the moment it is pushed.
-- **Dockerfile and Compose misconfigurations (warn only):** they are reviewed, not blocking. For example, Trivy warns while `deploy/nginx/Dockerfile` has no `USER` line (the nginx master process runs as root). Trivy has no Docker Compose checks yet (its IaC coverage is Dockerfile, Kubernetes, Helm, Terraform, CloudFormation, Azure ARM and Ansible), so for Compose this job reports nothing; the credential split between Compose services is checked by `backend / docker-build` instead ([security.md](../04-engineering/security.md#database-roles)).
+- **Dockerfile and Compose misconfigurations (warn only):** they are reviewed, not blocking. For example, Trivy warns while `deploy/nginx/Dockerfile` has no `USER` line (the nginx master process runs as root). Trivy has no Docker Compose checks yet (its IaC coverage is Dockerfile, Kubernetes, Helm, Terraform, CloudFormation, Azure ARM and Ansible), so for Compose this job reports nothing; the credential split between Compose services is checked by the `docker-build` job in `backend.yml` instead ([security.md](../04-engineering/security.md#database-roles)).
 
 ## Adding an Exception
 
@@ -95,7 +95,7 @@ From the review date on, an exception stops applying (`.github/scripts/scan-exce
 
 The job summary lists each finding (rule, file, line, commit) with the value redacted; the redacted SARIF report is attached as the `gitleaks-results.sarif` artifact. Treat every finding as real until shown otherwise.
 
-- **A real secret:** rotate it first ([security.md → Secrets Handling](../04-engineering/security.md#secrets-handling)), because it stays readable in forks, pull request refs and caches even after the history is rewritten. Then remove it from history with `git filter-repo`; that needs a force push to `main`, which the branch protection forbids, so the repo owner coordinates it.
+- **A real secret:** rotate it first ([security.md → Secrets Handling](../04-engineering/security.md#secrets-handling)), because it stays readable in forks, pull request refs and caches even after the history is rewritten. Then remove it from history with `git filter-repo`; that needs a force push to `main`, which the proposed ruleset forbids, so the repo owner coordinates it.
 - **A fake value in backend tests:** say so in the line: keep ruff's `# noqa: S105`/`S106` marker or put `fake`, `dummy`, `test` or `example` in the name ([`.gitleaks.toml`](../../.gitleaks.toml)). Other rules (AWS, GitHub, Google keys, private keys) still apply to tests: use a value that does not match a real key format.
 - **Any other false positive:** add `gitleaks:allow` in a comment at the end of that line. For a finding in an old commit that cannot change, add its fingerprint (`<commit>:<path>:<rule-id>:<line>`, shown in the job log) to `.gitleaksignore` at the repository root, with a `#` comment line above it giving the reason.
 
@@ -118,6 +118,6 @@ Once, after this workflow is on `main`, on a throwaway branch with a draft pull 
 
 - pip-audit reads PyPI's advisory feed (the PyPA advisory database); Dependabot alerts use the GitHub Advisory Database and cover dev dependencies too.
 - On a pull request, gitleaks-action asks the API for the pull request's commits and reads only the first page (30 commits). Longer pull requests are covered by the scan of the squash-merged commit on `main` and by the weekly full-history scan.
-- If the repository moves to an organisation, gitleaks-action needs a paid licence key: replace that step with the `gitleaks` binary or the `ghcr.io/gitleaks/gitleaks` image at the same version, running `gitleaks git --redact` over the pull request's commit range.
+- If the repository moves to an organisation, gitleaks-action needs a licence key (`GITLEAKS_LICENSE`): replace that step with the `gitleaks` binary or the `ghcr.io/gitleaks/gitleaks` image at the same version, running `gitleaks git --redact` over the pull request's commit range.
 - No job uploads SARIF to code scanning, so none needs `security-events: write`; results are in the job logs and summaries, and CodeQL fills the code scanning tab. A job that uploads SARIF later gets `security-events: write` on that job only, and skips the upload on pull requests from forks (their token is read-only).
 - `actionlint` lints only `security.yml` for now; extending it to `backend.yml` and `frontend.yml` is a follow-up once they pass.

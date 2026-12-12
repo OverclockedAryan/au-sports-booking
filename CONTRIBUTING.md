@@ -127,8 +127,9 @@ Caveats:
   the PR, so either remove the `paths` filter from the frontend workflow or drop that check
   from the ruleset until it does. Check the backend workflow for the same issue.
   `security.yml` has no `paths` filter, so its checks run on every PR.
-- A required check's `context` is the job's check-run name, the part after `workflow /` on the
-  PR's checks list (`lint`, not `backend / lint`); compare with a recent PR before saving.
+- A required check's `context` is the job's check-run name: the job name without the
+  `workflow / ` prefix and `(pull_request)` suffix the PR's checks list shows (`lint`, not
+  `backend / lint`). Compare with a recent PR before saving.
 - `trivy-config (warn only)` in `security.yml` never fails, so it is not a required check.
 - Code Owner review only works once `.github/CODEOWNERS` contains real usernames or teams.
 - Settings for Dependabot, secret scanning, push protection, CodeQL and private vulnerability
