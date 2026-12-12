@@ -1,0 +1,41 @@
+# Development overrides, loaded automatically by `docker compose`.
+# Dev ports are bound to 127.0.0.1 so they are not exposed on shared networks.
+
+services:
+  mailpit:
+    image: axllent/mailpit:v1.27
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    ports:
+      - "127.0.0.1:8025:8025"
+
+  # Dev seed (#20) on top of the base seed; the mounts run the current code and migrations
+  # without rebuilding the image.
+  migrate:
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed --dev"]
+    volumes:
+      - ./backend/app:/app/app
+      - ./backend/alembic:/app/alembic
+
+  api:
+    command:
+      [
+        "uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000",
+        "--reload", "--reload-dir", "app", "--no-access-log",
+      ]
+    volumes:
+      - ./backend/app:/app/app
+    ports:
+      - "127.0.0.1:8000:8000"
+
+  worker:
+    volumes:
+      - ./backend/app:/app/app
+
+  db:
+    ports:
+      - "127.0.0.1:5432:5432"

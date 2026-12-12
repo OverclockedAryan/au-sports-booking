@@ -252,17 +252,22 @@ class AppConfig(BaseSettings):
         return self
 
     def _production_problems(self) -> list[str]:
+        # MIGRATION_DATABASE_URL is not required here: the API and worker never receive the owner
+        # role's URL (#11). Alembic refuses to run without it in production (alembic/env.py).
+        # DATABASE_URL must still name its role (no PGUSER/.pgpass fallback), and when the owner
+        # URL is set as well, the two must name different roles.
         problems: list[str] = []
+        db_raw = self.DATABASE_URL.get_secret_value()
         if self.MIGRATION_DATABASE_URL is None:
-            problems.append("MIGRATION_DATABASE_URL is required in production.")
-        else:
-            db_raw = self.DATABASE_URL.get_secret_value()
-            mig_raw = self.MIGRATION_DATABASE_URL.get_secret_value()
-            if _has_shared_or_missing_db_role(db_raw, mig_raw):
+            if _extract_pg_role(db_raw) is None:
                 problems.append(
-                    "DATABASE_URL and MIGRATION_DATABASE_URL must specify different explicit "
-                    "database roles in production."
+                    "DATABASE_URL must specify an explicit database role in production."
                 )
+        elif _has_shared_or_missing_db_role(db_raw, self.MIGRATION_DATABASE_URL.get_secret_value()):
+            problems.append(
+                "DATABASE_URL and MIGRATION_DATABASE_URL must specify different explicit "
+                "database roles in production."
+            )
         client_id = self.GOOGLE_CLIENT_ID
         if (
             not client_id
