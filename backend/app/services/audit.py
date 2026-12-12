@@ -29,8 +29,19 @@ __all__ = [
 
 # Keys of ``details`` (or arguments of the repository) that ``extra`` may not override.
 _RESERVED_EXTRA_KEYS = frozenset(
-    {"session", "actor_id", "action", "target_type", "target_id", "before", "after", "request_id"}
+    {
+        "session",
+        "actor_id",
+        "action",
+        "target_type",
+        "target_id",
+        "before",
+        "after",
+        "request_id",
+        "target_label",
+    }
 )
+TARGET_LABEL_MAX_LENGTH = 200
 _MISSING = object()
 
 
@@ -41,6 +52,7 @@ class AuditEntry:
     target_id: str | int | uuid.UUID
     before: Mapping[str, object] | None = None
     after: Mapping[str, object] | None = None
+    target_label: str | None = None
 
 
 def changed_fields(
@@ -70,11 +82,18 @@ def changed_fields(
     return old, new
 
 
-def _checked_extra(extra: Mapping[str, object] | None) -> dict[str, object]:
+def _checked_extra(
+    extra: Mapping[str, object] | None, target_label: str | None
+) -> dict[str, object]:
     merged = dict(extra) if extra is not None else {}
     reserved = sorted(_RESERVED_EXTRA_KEYS.intersection(merged))
     if reserved:
         raise ValueError(f"Audit extra must not use the reserved keys {reserved}.")
+    if target_label is not None:
+        label = target_label.strip()
+        if not label or len(label) > TARGET_LABEL_MAX_LENGTH:
+            raise ValueError(f"Audit target_label must be 1-{TARGET_LABEL_MAX_LENGTH} characters.")
+        merged["target_label"] = label
     request_id = get_request_id()
     if request_id is not None:
         merged["request_id"] = request_id
@@ -91,16 +110,25 @@ async def record_audit(
     before: Mapping[str, object] | None = None,
     after: Mapping[str, object] | None = None,
     extra: Mapping[str, object] | None = None,
+    target_label: str | None = None,
 ) -> AuditLog:
     """Add one audit row to ``session`` (flushed, never committed) and return it.
 
     ``actor=None`` records a system action (CLI, worker). ``details`` is
-    ``{"before": ..., "after": ..., **extra, "request_id": ...}`` as JSON: pass only the changed
-    fields (see ``changed_fields()``), except for operating-schedule changes, which pass the
-    complete before/after hours plus ``effective_at`` in ``extra``. ``request_id`` comes from the
-    request context and is left out outside a request. Raises ``ValueError`` if a key names a
-    secret or an ID photo path (store ``"photos": "present"`` instead), or if ``extra`` uses a
-    reserved key.
+    ``{"before": ..., "after": ..., **extra, "target_label": ..., "request_id": ...}`` as JSON:
+    pass only the changed fields (see ``changed_fields()``), except for operating-schedule
+    changes, which pass the complete before/after hours plus ``effective_at`` in ``extra``.
+    ``request_id`` comes from the request context and is left out outside a request.
+
+    ``target_label`` (1-200 characters) is what the Activity log shows for the target. Pass it
+    only when the action deletes the target row (a deleted block, an unused staff invitation):
+    otherwise the log looks the label up from the live row when it is read, so a later name
+    change or personal-data deletion (ADR-011) also reaches the log. Never pass a student's
+    name: audit rows can never be edited.
+
+    Raises ``ValueError`` if a key names a secret or an ID photo path (store
+    ``"photos": "present"`` instead), if ``extra`` uses a reserved key, or if ``target_label`` is
+    blank or too long.
     """
     return await add_audit_log(
         session,
@@ -110,7 +138,7 @@ async def record_audit(
         target_id=target_id,
         before=before,
         after=after,
-        **_checked_extra(extra),
+        **_checked_extra(extra, target_label),
     )
 
 
@@ -142,6 +170,7 @@ async def record_audit_batch(
                 before=entry.before,
                 after=entry.after,
                 extra=shared,
+                target_label=entry.target_label,
             )
         )
     return rows
