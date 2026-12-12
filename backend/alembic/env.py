@@ -2,6 +2,7 @@
 
 import asyncio
 from logging.config import fileConfig
+from typing import Literal
 
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -26,8 +27,10 @@ class _MigrationEnv(BaseSettings):
         env_file=("../.env", ".env"),
         env_file_encoding="utf-8",
         extra="ignore",
+        hide_input_in_errors=True,
     )
 
+    APP_ENV: Literal["development", "test", "production"] = "development"
     MIGRATION_DATABASE_URL: SecretStr | None = None
     DATABASE_URL: SecretStr | None = None
 
@@ -41,19 +44,27 @@ def _normalize_async_url(url: str) -> str:
 
 
 def _get_database_url() -> str:
+    """Return the owner-role URL; only outside production may Alembic fall back to DATABASE_URL."""
     env = _MigrationEnv()
     migration_url = (
         env.MIGRATION_DATABASE_URL.get_secret_value().strip()
         if env.MIGRATION_DATABASE_URL is not None
         else ""
     )
+    if migration_url:
+        return _normalize_async_url(migration_url)
+    if env.APP_ENV == "production":
+        # The production DATABASE_URL is the least-privilege app role, which cannot run DDL.
+        raise RuntimeError(
+            "Set MIGRATION_DATABASE_URL (the owner role) before running Alembic migrations "
+            "with APP_ENV=production."
+        )
     app_url = env.DATABASE_URL.get_secret_value().strip() if env.DATABASE_URL is not None else ""
-    url = migration_url or app_url
-    if not url:
+    if not app_url:
         raise RuntimeError(
             "Set MIGRATION_DATABASE_URL or DATABASE_URL before running Alembic migrations."
         )
-    return _normalize_async_url(url)
+    return _normalize_async_url(app_url)
 
 
 def run_migrations_offline() -> None:
