@@ -8,9 +8,15 @@ import sys
 from collections.abc import Callable
 from types import FrameType
 
+import asyncpg  # type: ignore[import-untyped]
 import httpx
 import pytest
 from fastapi import Request
+from sqlalchemy.dialects.postgresql.asyncpg import (
+    AsyncAdapt_asyncpg_connection,
+    AsyncAdapt_asyncpg_dbapi,
+)
+from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.core.config import AppConfig
 from app.core.logging import JsonFormatter, _DuplicateUvicornErrorFilter, configure_logging
@@ -272,3 +278,105 @@ def test_worker_module_execution_logs_fixed_logger_name(
     assert started[0]["logger"] == "app.worker.__main__"
     assert str(started[0]["ts"]).endswith("+05:30")
     assert "request_id" not in started[0]
+
+
+# --- Database errors never reach the log with their text -----------------------------------
+
+_DBAPI = AsyncAdapt_asyncpg_dbapi(asyncpg)  # type: ignore[no-untyped-call]
+_EMAIL = "aarav.patel@ahduni.edu.in"
+_NAME = "Aarav Patel"
+_STATEMENT = "INSERT INTO users (email, full_name) VALUES ($1::VARCHAR, $2::VARCHAR)"
+
+
+def _duplicate_email_error() -> IntegrityError:
+    """A ``uq_users_email`` violation wrapped exactly as SQLAlchemy's asyncpg dialect wraps it."""
+    driver_error = asyncpg.exceptions.UniqueViolationError.new(
+        {
+            "C": "23505",
+            "M": 'duplicate key value violates unique constraint "uq_users_email"',
+            "D": f"Key (email)=({_EMAIL}) already exists.",
+            "n": "uq_users_email",
+            "S": "ERROR",
+        }
+    )
+    try:
+        AsyncAdapt_asyncpg_connection._handle_exception_no_connection(_DBAPI, driver_error)
+    except Exception as adapter_error:
+        wrapped = DBAPIError.instance(_STATEMENT, (_EMAIL, _NAME), adapter_error, _DBAPI.Error)
+        assert isinstance(wrapped, IntegrityError)
+        # SQLAlchemy raises it "from" the adapter error, whose cause is the asyncpg error.
+        wrapped.__cause__ = adapter_error
+        return wrapped
+    raise AssertionError("the asyncpg adapter did not raise")
+
+
+def _logged_exception_text(raise_it: Callable[[], None]) -> str:
+    try:
+        raise_it()
+    except Exception:
+        exc_info = sys.exc_info()
+    record = logging.LogRecord("tests.db", logging.ERROR, __file__, 1, "boom", None, exc_info)
+    entry = json.loads(JsonFormatter().format(record))
+    return str(entry["exc"])
+
+
+def _assert_no_row_values(text: str) -> None:
+    for leaked in (_EMAIL, _NAME, "DETAIL", "Key (email)", "[parameters", "[SQL", "VALUES ($1"):
+        assert leaked not in text
+
+
+def test_database_error_text_is_replaced_by_a_safe_summary() -> None:
+    error = _duplicate_email_error()
+    assert _EMAIL in str(error)  # what would leak without the formatter
+
+    def raise_it() -> None:
+        raise error
+
+    text = _logged_exception_text(raise_it)
+
+    _assert_no_row_values(text)
+    assert "Traceback (most recent call last):" in text
+    assert "in raise_it" in text  # frames are kept
+    assert (
+        "sqlalchemy.exc.IntegrityError: [message hidden] sqlstate=23505 constraint=uq_users_email"
+    ) in text
+    # The cause chain is kept too, as summaries.
+    assert "The above exception was the direct cause of the following exception:" in text
+    assert "asyncpg.exceptions.UniqueViolationError: [message hidden] sqlstate=23505" in text
+
+
+def test_wrappers_of_a_database_error_lose_their_message_too() -> None:
+    def raise_it() -> None:
+        try:
+            raise _duplicate_email_error()
+        except IntegrityError as exc:
+            # A wrapper that repeats a value from the row.
+            raise RuntimeError(f"could not save {_NAME}") from exc
+
+    text = _logged_exception_text(raise_it)
+
+    _assert_no_row_values(text)
+    assert "builtins.RuntimeError: [message hidden]" in text
+    assert text.count("Traceback (most recent call last):") == 3
+
+
+def test_a_database_error_in_the_context_is_found() -> None:
+    def raise_it() -> None:
+        try:
+            raise _duplicate_email_error()
+        except IntegrityError:
+            raise KeyError(_EMAIL)  # noqa: B904 - implicit context on purpose
+
+    text = _logged_exception_text(raise_it)
+
+    _assert_no_row_values(text)
+    assert "During handling of the above exception, another exception occurred:" in text
+
+
+def test_other_exceptions_keep_their_message() -> None:
+    def raise_it() -> None:
+        raise ValueError("slot length must be positive")
+
+    text = _logged_exception_text(raise_it)
+
+    assert "ValueError: slot length must be positive" in text

@@ -218,8 +218,8 @@ export function confirmLines({
 }): ConfirmLines {
   const start = ts(slot.start);
   // Staff can mark a no-show (and so free the spot) from start + no_show_after_mins (Rule 9).
-  // TODO(contract): `GET /me` settings has no walk_in_cutoff_mins, so "Arrive by" uses
-  // no_show_after_mins — which is also what the S06/SD01 numbers show (2:00 slot → 2:10 PM).
+  // "Arrive by" uses no_show_after_mins on purpose, not walk_in_cutoff_mins (which only limits
+  // late booking); the S06/SD01 numbers show the same (2:00 slot → 2:10 PM).
   const arriveBy = start + settings.no_show_after_mins * MINUTE_MS;
   const arrive =
     serverNow < arriveBy

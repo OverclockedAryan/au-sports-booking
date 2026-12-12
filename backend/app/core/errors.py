@@ -14,7 +14,7 @@ from uuid import uuid4
 
 from fastapi import FastAPI, Request, status
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
@@ -130,6 +130,9 @@ class ApiError(Exception):
     """Domain error translated directly into the standard JSON error envelope.
 
     Usage: ``raise ApiError(409, ErrorCode.SLOT_FULL, "Sorry, that spot just went.")``
+
+    A subclass that must also change the response headers (for example, clear the session
+    cookies on a ``401``) overrides ``apply_to_response``; the body stays the standard envelope.
     """
 
     def __init__(
@@ -144,6 +147,9 @@ class ApiError(Exception):
         self.error_code = error_code
         self.message = message
         self.details = details
+
+    def apply_to_response(self, response: Response) -> None:
+        """Adjust the error response's headers before it is sent; the default does nothing."""
 
 
 def current_request_id(request: Request) -> str:
@@ -197,18 +203,30 @@ def _unexpected_error_response(request_id: str) -> JSONResponse:
     )
 
 
-async def _handle_api_error(request: Request, exc: Exception) -> JSONResponse:
-    if not isinstance(exc, ApiError):
-        return await _handle_unexpected_exception(request, exc)
-    return JSONResponse(
+def api_error_response(exc: ApiError, *, request_id: str | None = None) -> JSONResponse:
+    """Render ``exc`` as the standard ``{ "error_code", "message" }`` JSON envelope.
+
+    Used by the ``ApiError`` exception handler and by pure ASGI middleware, which runs outside
+    FastAPI's exception handling and so cannot raise ``ApiError`` itself. ``request_id`` is added
+    to the body when given (the handler passes it for 5xx responses).
+    """
+    response = JSONResponse(
         status_code=exc.status_code,
         content=build_error_payload(
             exc.error_code,
             exc.message,
             details=exc.details,
-            request_id=_error_request_id(request, exc.status_code),
+            request_id=request_id,
         ),
     )
+    exc.apply_to_response(response)
+    return response
+
+
+async def _handle_api_error(request: Request, exc: Exception) -> JSONResponse:
+    if not isinstance(exc, ApiError):
+        return await _handle_unexpected_exception(request, exc)
+    return api_error_response(exc, request_id=_error_request_id(request, exc.status_code))
 
 
 async def _handle_validation_error(request: Request, exc: Exception) -> JSONResponse:

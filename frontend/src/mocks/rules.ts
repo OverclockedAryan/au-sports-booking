@@ -309,15 +309,20 @@ export function runExpirySweep(): number {
 
 /* ───────────────────────────── DTO mappers ───────────────────────────── */
 
-/** Effective permissions as the server computes them (`permissions_for`), lowercase wire values. */
+/**
+ * Effective permissions as the server computes them (`permissions_for`), lowercase wire values,
+ * sorted as `GET /me` sends them.
+ */
 export function permissionsFor(user: DbUser): string[] {
   if (!isStaffRole(user.role)) return [];
-  return [...rolePermissions(user.role, db.settings.id_approver_roles)];
+  return [...rolePermissions(user.role, db.settings.id_approver_roles)].sort();
 }
 
+/** `GET /me` (and `POST /auth/google`) body, shaped as in api-design.md. */
 export function toMe(user: DbUser): Me {
   const s = db.settings;
   const staff = isStaffRole(user.role);
+  const program = findProgram(user.program_id);
   return {
     id: user.id,
     email: user.email,
@@ -325,7 +330,10 @@ export function toMe(user: DbUser): Me {
     role: user.role,
     verification_status: user.verification_status,
     verified_until: staff ? null : user.verified_until,
-    program: findProgram(user.program_id),
+    // Only these three keys: GET /me does not send `is_active`.
+    program: program
+      ? { id: program.id, name: program.name, duration_years: program.duration_years }
+      : null,
     admission_year: user.admission_year,
     onboarding_complete: staff ? true : user.onboarding_complete,
     settings: {
@@ -339,6 +347,8 @@ export function toMe(user: DbUser): Me {
       self_cancel_cutoff_mins: s.self_cancel_cutoff_mins,
       advance_booking_days: s.advance_booking_days,
       no_show_after_mins: s.no_show_after_mins,
+      default_daily_quota: s.default_daily_quota,
+      walk_in_cutoff_mins: s.walk_in_cutoff_mins,
     },
     ...(staff ? { permissions: permissionsFor(user) } : {}),
     rejection_reason: user.rejection_reason,

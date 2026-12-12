@@ -137,7 +137,8 @@ export function RosterView({ court, slot, nowMs, canManage, actions }: RosterVie
             strokeWidth={2}
             className="shrink-0 text-green"
           />
-          {/* TODO(contract): walk_in_cutoff_mins is not in GET /me settings, so "can still book" uses end > now. */}
+          {/* Note: "can still book" still uses end > now. walk_in_cutoff_mins is now in GET /me
+              settings; applying it here (and wording the last minutes before the end) is still to do. */}
           {slot.spots_left} spot{slot.spots_left === 1 ? '' : 's'} free
           {ended ? ' — not used' : ' — students can still book'}
         </p>

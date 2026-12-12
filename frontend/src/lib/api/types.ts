@@ -62,6 +62,8 @@ export type PublicSettings = Pick<
   | 'self_cancel_cutoff_mins'
   | 'advance_booking_days'
   | 'no_show_after_mins'
+  | 'default_daily_quota'
+  | 'walk_in_cutoff_mins'
 >;
 
 /** `GET /me` — the signed-in user. */

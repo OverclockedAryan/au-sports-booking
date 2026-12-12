@@ -7,15 +7,20 @@ import logging
 import re
 import sys
 import time
+import traceback
 from datetime import datetime
+from types import TracebackType
 from typing import Any
 from weakref import WeakKeyDictionary
 
+import asyncpg  # type: ignore[import-untyped]
+from sqlalchemy.exc import DBAPIError
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from app.core.request_id import get_request_id
 from app.core.time import IST
+from app.db.error_info import constraint_name, sqlstate
 
 _SENSITIVE_KEY_FRAGMENTS = (
     "password",
@@ -140,8 +145,88 @@ class RedactionFilter(logging.Filter):
         return True
 
 
+# Errors whose text can carry row values: asyncpg's "DETAIL: Key (email)=(...)" and SQLAlchemy's
+# "[SQL: ...]" / "[parameters: ...]" sections.
+_DATABASE_ERRORS: tuple[type[BaseException], ...] = (DBAPIError, asyncpg.PostgresError)
+_CAUSE_SEPARATOR = "\nThe above exception was the direct cause of the following exception:\n\n"
+_CONTEXT_SEPARATOR = "\nDuring handling of the above exception, another exception occurred:\n\n"
+
+
+def _exception_chain(exc: BaseException) -> list[BaseException]:
+    """``exc`` and the causes / contexts Python would print with it, outermost first."""
+    chain: list[BaseException] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        chain.append(current)
+        if current.__cause__ is not None:
+            current = current.__cause__
+        elif current.__suppress_context__:
+            current = None
+        else:
+            current = current.__context__
+    return chain
+
+
+def _string_attribute(exc: BaseException, name: str) -> str | None:
+    value = getattr(exc, name, None)
+    return value if isinstance(value, str) and value else None
+
+
+def _safe_database_summary(exc: BaseException) -> str:
+    """``module.Type: [message hidden] sqlstate=... constraint=...``; never the message itself."""
+    if isinstance(exc, DBAPIError):
+        state, constraint = sqlstate(exc), constraint_name(exc)
+    else:
+        state = _string_attribute(exc, "sqlstate")
+        constraint = _string_attribute(exc, "constraint_name")
+    exc_type = type(exc)
+    parts = [f"{exc_type.__module__}.{exc_type.__qualname__}: [message hidden]"]
+    if state:
+        parts.append(f"sqlstate={state}")
+    if constraint:
+        parts.append(f"constraint={constraint}")
+    return " ".join(parts)
+
+
+def _format_without_messages(chain: list[BaseException]) -> str:
+    """Traceback frames for every exception in ``chain``, with each message replaced.
+
+    Frames show file, line, function and source code, never values. Once a database error is in
+    the chain, every message is dropped, because wrappers often repeat the database text.
+    """
+    parts: list[str] = []
+    for exc in reversed(chain):  # root cause first, as Python prints it
+        if parts:
+            parts.append(_CAUSE_SEPARATOR if exc.__cause__ is not None else _CONTEXT_SEPARATOR)
+        if exc.__traceback__ is not None:
+            parts.append("Traceback (most recent call last):\n")
+            parts.extend(traceback.format_tb(exc.__traceback__))
+        parts.append(_safe_database_summary(exc) + "\n")
+    return "".join(parts).rstrip("\n")
+
+
 class JsonFormatter(logging.Formatter):
     """Emit one JSON object per line with IST timestamps and request_id correlation."""
+
+    def formatException(
+        self,
+        ei: tuple[type[BaseException], BaseException, TracebackType | None]
+        | tuple[None, None, None],
+    ) -> str:
+        """Format a logged exception; if a database error is in its chain, drop every message.
+
+        A database error's text can quote row values (``DETAIL: Key (email)=(...)``, bound
+        ``[parameters: ...]``), so only its type, SQLSTATE and constraint name are kept, plus the
+        traceback frames (logging.md "No PII").
+        """
+        exc = ei[1]
+        if exc is not None:
+            chain = _exception_chain(exc)
+            if any(isinstance(link, _DATABASE_ERRORS) for link in chain):
+                return _format_without_messages(chain)
+        return super().formatException(ei)
 
     def format(self, record: logging.LogRecord) -> str:
         payload: dict[str, Any] = {

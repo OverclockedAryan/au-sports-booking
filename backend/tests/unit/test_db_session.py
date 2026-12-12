@@ -39,6 +39,8 @@ async def test_create_engine_and_session_factory_defaults() -> None:
     engine = create_engine("postgresql+asyncpg://user:pass@localhost:5432/au_sports")
     try:
         assert engine.pool._pre_ping is True
+        # Bound values never appear in database error text (logging.md).
+        assert engine.sync_engine.hide_parameters is True
         factory = create_session_factory(engine)
         assert factory.kw["expire_on_commit"] is False
     finally:

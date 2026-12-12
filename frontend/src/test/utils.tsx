@@ -32,6 +32,8 @@ export function makeMe(overrides: Partial<Me> = {}): Me {
       self_cancel_cutoff_mins: 30,
       advance_booking_days: 0,
       no_show_after_mins: 10,
+      default_daily_quota: 1,
+      walk_in_cutoff_mins: 15,
     },
     ...overrides,
   };

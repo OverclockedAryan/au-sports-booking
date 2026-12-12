@@ -1,9 +1,6 @@
-"""Entrypoint for `python -m app.seed` (no-op stub until #20)."""
+"""Entrypoint for ``python -m app.seed [--dev]`` (see ``app/seed/cli.py``)."""
 
-
-def main() -> None:
-    """Exit cleanly; real idempotent seeding is implemented in #20."""
-
+from app.seed.cli import main
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

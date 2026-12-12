@@ -12,7 +12,10 @@ from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 _AU_EMAIL_DOMAIN = "@ahduni.edu.in"
 _GOOGLE_CLIENT_ID_SUFFIX = ".apps.googleusercontent.com"
 _PLACEHOLDER_MARKERS = ("change_me", "change-me", "changeme", "replace_me")
-_MIN_PROD_JWT_SECRET_BYTES = 32
+_MIN_JWT_SECRET_CHARS = 32
+# Session lifetime bounds: at least 5 minutes, at most 30 days (no sliding refresh in V1).
+_MIN_JWT_EXPIRE_MINUTES = 5
+_MAX_JWT_EXPIRE_MINUTES = 43200
 
 
 def _parse_csv_list(value: object) -> list[str]:
@@ -125,7 +128,9 @@ class AppConfig(BaseSettings):
 
     GOOGLE_CLIENT_ID: str = ""
     JWT_SECRET: SecretStr
-    JWT_EXPIRE_MINUTES: int = Field(default=10080, gt=0)
+    JWT_EXPIRE_MINUTES: int = Field(
+        default=10080, ge=_MIN_JWT_EXPIRE_MINUTES, le=_MAX_JWT_EXPIRE_MINUTES
+    )
     COOKIE_SECURE: bool = False
 
     SUPER_ADMIN_EMAILS: Annotated[list[str], NoDecode] = Field(default_factory=list)
@@ -212,6 +217,9 @@ class AppConfig(BaseSettings):
     @classmethod
     def _parse_cors_origins(cls, value: object) -> list[str]:
         items = _parse_csv_list(value)
+        if not items:
+            # The Origin check on mutations uses this list, so empty would refuse every write.
+            raise ValueError("CORS_ORIGINS must list at least one origin.")
         for origin in items:
             _validate_origin(origin, require_https=False)
         return items
@@ -244,6 +252,13 @@ class AppConfig(BaseSettings):
         if has_smtp_user != has_smtp_password:
             problems.append("SMTP_USER and SMTP_PASSWORD must both be set or both be omitted.")
 
+        # Tests may use short throwaway secrets; every real environment needs a strong one.
+        if (
+            self.APP_ENV != "test"
+            and len(self.JWT_SECRET.get_secret_value().strip()) < _MIN_JWT_SECRET_CHARS
+        ):
+            problems.append("JWT_SECRET must be at least 32 characters.")
+
         if self.APP_ENV == "production":
             problems.extend(self._production_problems())
 
@@ -252,17 +267,22 @@ class AppConfig(BaseSettings):
         return self
 
     def _production_problems(self) -> list[str]:
+        # MIGRATION_DATABASE_URL is not required here: the API and worker never receive the owner
+        # role's URL (#11). Alembic refuses to run without it in production (alembic/env.py).
+        # DATABASE_URL must still name its role (no PGUSER/.pgpass fallback), and when the owner
+        # URL is set as well, the two must name different roles.
         problems: list[str] = []
+        db_raw = self.DATABASE_URL.get_secret_value()
         if self.MIGRATION_DATABASE_URL is None:
-            problems.append("MIGRATION_DATABASE_URL is required in production.")
-        else:
-            db_raw = self.DATABASE_URL.get_secret_value()
-            mig_raw = self.MIGRATION_DATABASE_URL.get_secret_value()
-            if _has_shared_or_missing_db_role(db_raw, mig_raw):
+            if _extract_pg_role(db_raw) is None:
                 problems.append(
-                    "DATABASE_URL and MIGRATION_DATABASE_URL must specify different explicit "
-                    "database roles in production."
+                    "DATABASE_URL must specify an explicit database role in production."
                 )
+        elif _has_shared_or_missing_db_role(db_raw, self.MIGRATION_DATABASE_URL.get_secret_value()):
+            problems.append(
+                "DATABASE_URL and MIGRATION_DATABASE_URL must specify different explicit "
+                "database roles in production."
+            )
         client_id = self.GOOGLE_CLIENT_ID
         if (
             not client_id
@@ -275,16 +295,12 @@ class AppConfig(BaseSettings):
                 "GOOGLE_CLIENT_ID must be non-empty and end with "
                 ".apps.googleusercontent.com in production."
             )
+        # The .env.example placeholder is long enough for local development, never for production.
         raw_jwt = self.JWT_SECRET.get_secret_value()
-        if len(raw_jwt.encode("utf-8")) < _MIN_PROD_JWT_SECRET_BYTES:
-            problems.append("JWT_SECRET must be at least 32 bytes in production.")
         if any(marker in raw_jwt.lower() for marker in _PLACEHOLDER_MARKERS):
             problems.append("JWT_SECRET must not use a placeholder value in production.")
         if not self.COOKIE_SECURE:
             problems.append("COOKIE_SECURE must be true in production.")
-        if not self.CORS_ORIGINS:
-            # The API's Origin check on mutations uses this list, so empty would refuse every write.
-            problems.append("CORS_ORIGINS must list at least one origin in production.")
         for origin in self.CORS_ORIGINS:
             try:
                 _validate_origin(origin, require_https=True)

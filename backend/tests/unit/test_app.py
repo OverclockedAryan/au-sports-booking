@@ -67,6 +67,11 @@ async def test_cors_preflight_allows_configured_origin(test_config: AppConfig) -
         m.strip() for m in resp.headers.get("access-control-allow-methods", "").split(",")
     }
     assert {"GET", "POST", "PATCH", "DELETE"}.issubset(allowed_methods)
+    allowed_headers = {
+        h.strip().lower() for h in resp.headers.get("access-control-allow-headers", "").split(",")
+    }
+    assert {"content-type", "x-csrf-token", "x-request-id"}.issubset(allowed_headers)
+    assert resp.headers.get("access-control-max-age") == "600"
 
 
 async def test_cors_preflight_blocks_disallowed_origin(test_config: AppConfig) -> None:

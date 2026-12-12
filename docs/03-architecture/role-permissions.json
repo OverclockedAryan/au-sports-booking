@@ -1,0 +1,76 @@
+{
+  "description": "Role -> permission matrix as data (permissions.md §2-§4, ADR-009). Permission values are the lowercase wire values sent in GET /me 'permissions'. 'role_permissions' are each role's fixed permissions; 'review_ids' is added for the roles in system_settings.id_approver_roles (super_admin always). backend/tests/unit/test_role_permissions_json.py checks this file against app/auth/permissions.py, the system_settings defaults and frontend/src/auth/permissions.ts.",
+  "permissions": [
+    "view_dashboard",
+    "view_bookings",
+    "manage_bookings",
+    "review_ids",
+    "delete_id_photos",
+    "block_courts",
+    "manage_setup",
+    "manage_staff",
+    "view_history",
+    "view_audit_log"
+  ],
+  "role_permissions": {
+    "student": [],
+    "super_admin": [
+      "view_dashboard",
+      "view_bookings",
+      "manage_bookings",
+      "delete_id_photos",
+      "block_courts",
+      "manage_setup",
+      "manage_staff",
+      "view_history",
+      "view_audit_log"
+    ],
+    "reception_admin": ["view_dashboard", "view_bookings", "manage_bookings", "view_history"],
+    "view_only": ["view_dashboard", "view_bookings", "view_history"]
+  },
+  "id_approver_permission": "review_ids",
+  "id_approver_roles": {
+    "always": ["super_admin"],
+    "allowed": ["super_admin", "reception_admin"],
+    "default": ["super_admin", "reception_admin"]
+  },
+  "effective_permissions_with_default_id_approver_roles": {
+    "student": [],
+    "super_admin": [
+      "view_dashboard",
+      "view_bookings",
+      "manage_bookings",
+      "review_ids",
+      "delete_id_photos",
+      "block_courts",
+      "manage_setup",
+      "manage_staff",
+      "view_history",
+      "view_audit_log"
+    ],
+    "reception_admin": [
+      "view_dashboard",
+      "view_bookings",
+      "manage_bookings",
+      "review_ids",
+      "view_history"
+    ],
+    "view_only": ["view_dashboard", "view_bookings", "view_history"]
+  },
+  "frontend": {
+    "file": "frontend/src/auth/permissions.ts",
+    "constant": "Permission",
+    "names": {
+      "view_dashboard": "VIEW_DASHBOARD",
+      "view_bookings": "VIEW_BOOKINGS",
+      "manage_bookings": "MANAGE_BOOKINGS",
+      "review_ids": "REVIEW_IDS",
+      "delete_id_photos": "DELETE_ID_PHOTOS",
+      "block_courts": "BLOCK_COURTS",
+      "manage_setup": "MANAGE_SETUP",
+      "manage_staff": "MANAGE_STAFF",
+      "view_history": "VIEW_HISTORY",
+      "view_audit_log": "VIEW_AUDIT_LOG"
+    }
+  }
+}
