@@ -67,4 +67,5 @@ testpaths = ["tests"]
 markers = [
     "db: tests that require a live PostgreSQL database",
     "slow: slow-running tests",
+    "concurrency: real parallel-transaction race tests (tests/concurrency)",
 ]
