@@ -2,18 +2,17 @@ import { ApiError } from './client';
 import type { KnownApiErrorCode } from './types';
 
 /**
- * Plain-English messages per error code — the "UI Copy for Errors" table in
+ * Plain-English messages per error code: the "UI Copy for Errors" table in
  * docs/04-engineering/error-handling.md. The UI never shows the raw error_code.
- * Context-specific copy (e.g. SLOT_FULL on undo no-show, NO_SHOW_TOO_EARLY with the real time)
- * is written by the page that handles it.
+ * Codes the doc's table does not cover keep their own sentences below.
  */
-const MESSAGES: Partial<Record<KnownApiErrorCode, string>> = {
+const MESSAGES: Record<KnownApiErrorCode, string> = {
   UNAUTHENTICATED: 'Your session has ended. Please sign in again.',
   DOMAIN_RESTRICTED: 'Please use an @ahduni.edu.in Google account.',
   ACCOUNT_UNVERIFIED: 'Your ID needs to be approved before you can book.',
   CSRF_FAILED: 'Your session needs a refresh. Reload the page and try again.',
   FEATURE_DISABLED: 'This option is turned off by the sports office right now.',
-  FORBIDDEN: 'This page is for sports office staff only.',
+  FORBIDDEN: "You don't have access to this page.",
   FORBIDDEN_ROLE: "You don't have access to this. Ask a Super admin if something needs fixing.",
   NOT_FOUND: "We couldn't find that. It may have been cancelled or removed.",
   INVALID_WINDOW: 'That time can no longer be booked.',
@@ -39,21 +38,64 @@ const MESSAGES: Partial<Record<KnownApiErrorCode, string>> = {
   INVALID_STATUS_TRANSITION: "This student's status has just changed. Refreshing the list.",
   DUPLICATE_RESOURCE: 'That name is already used. Pick a different name.',
   RATE_LIMITED: 'Too many tries. Please wait a few seconds and try again.',
+  METHOD_NOT_ALLOWED: 'That action is not available. Please reload the page and try again.',
   VALIDATION_ERROR: 'Some details are not valid. Check them and try again.',
+  SERVICE_UNAVAILABLE: 'The service is busy right now. Please try again in a moment.',
   SERVER_ERROR: 'Something went wrong on our side. Please try again.',
+  TIMEOUT: 'This is taking too long. Check your connection and try again.',
+  PAYLOAD_TOO_LARGE: 'That file is too large. Please upload a photo under 5 MB.',
   NETWORK_ERROR: "We couldn't reach the server. Check your connection and try again.",
   UNKNOWN_ERROR: 'Something went wrong. Please try again.',
 };
 
-/** Best user-facing message for any thrown value: the docs' copy for known codes, else the server's. */
-export function getErrorMessage(error: unknown): string {
-  if (error instanceof ApiError) {
-    return MESSAGES[error.code as KnownApiErrorCode] ?? (error.message || MESSAGES.UNKNOWN_ERROR!);
-  }
-  return MESSAGES.UNKNOWN_ERROR!;
+/** Context variants where error-handling.md words the same code differently. */
+export interface ErrorContext {
+  /** `undoNoShow`: SLOT_FULL when undoing a no-show. `blockSave`: SLOT_UNAVAILABLE when saving a block. */
+  context?: 'undoNoShow' | 'blockSave';
+  /** SLOT_UNAVAILABLE: the block reason, when there is one. */
+  blockReason?: string | null;
+  /** NO_SHOW_TOO_EARLY: the formatted time from which a no-show is allowed (e.g. "5:10 PM"). */
+  noShowFrom?: string;
+  /** NO_SHOW_TOO_EARLY: the `no_show_after_mins` setting. */
+  noShowAfterMins?: number;
+}
+
+/** Generic 5xx codes: the sentence ends with the request reference so staff can report it. */
+const REFERENCE_CODES = new Set<string>(['SERVER_ERROR', 'SERVICE_UNAVAILABLE', 'UNKNOWN_ERROR']);
+
+function isKnown(code: string): code is KnownApiErrorCode {
+  return Object.hasOwn(MESSAGES, code);
 }
 
 /** The fixed plain-English message for a code (ignores the server's message). */
-export function messageForCode(code: KnownApiErrorCode): string {
-  return MESSAGES[code] ?? MESSAGES.UNKNOWN_ERROR!;
+export function messageForCode(code: KnownApiErrorCode, ctx: ErrorContext = {}): string {
+  if (code === 'SLOT_FULL' && ctx.context === 'undoNoShow') {
+    return "That spot has been taken, so the no-show can't be undone.";
+  }
+  if (code === 'SLOT_UNAVAILABLE') {
+    if (ctx.context === 'blockSave') {
+      return 'This overlaps another block on the same court. Change the time or edit that block.';
+    }
+    if (ctx.blockReason) return `${MESSAGES.SLOT_UNAVAILABLE} ${ctx.blockReason}`;
+  }
+  if (code === 'NO_SHOW_TOO_EARLY' && ctx.noShowFrom && ctx.noShowAfterMins !== undefined) {
+    const mins = ctx.noShowAfterMins;
+    return `You can mark a no-show from ${ctx.noShowFrom}, ${mins} ${mins === 1 ? 'minute' : 'minutes'} after the start.`;
+  }
+  return MESSAGES[code] ?? MESSAGES.UNKNOWN_ERROR;
+}
+
+/**
+ * Best user-facing message for any thrown value: the docs' copy for known codes (the client
+ * sentence wins over the server's `message`), the server's message only for unknown codes.
+ * Generic 5xx messages end with "Reference: <first 8 characters of the request id>".
+ */
+export function getErrorMessage(error: unknown, ctx?: ErrorContext): string {
+  if (!(error instanceof ApiError)) return MESSAGES.UNKNOWN_ERROR;
+  const known = isKnown(error.code);
+  let message = known ? messageForCode(error.code, ctx) : error.message || MESSAGES.UNKNOWN_ERROR;
+  if (error.requestId && (REFERENCE_CODES.has(error.code) || (!known && error.status >= 500))) {
+    message += ` Reference: ${error.requestId.slice(0, 8)}`;
+  }
+  return message;
 }

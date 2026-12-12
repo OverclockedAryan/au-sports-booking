@@ -1,7 +1,11 @@
 import { getResponse } from 'msw';
 import { setupWorker } from 'msw/browser';
-import { handlers } from './handlers';
+import { env } from '@/lib/env';
+import { handlersForAreas } from './handlers';
 import { ensureMockCsrfCookie } from './utils';
+
+/** Only the areas listed in VITE_MOCK_AREAS; everything else reaches the real API. */
+const handlers = handlersForAreas(env.mockAreas);
 
 export const worker = setupWorker(...handlers);
 
@@ -20,7 +24,7 @@ function patchFetch(): void {
 
 /** Start the mock backend (called from main.tsx only when VITE_USE_MOCKS === 'true'). */
 export async function startMockWorker(): Promise<void> {
-  ensureMockCsrfCookie();
+  if (env.mockAreas.includes('auth')) ensureMockCsrfCookie();
   try {
     await worker.start({
       onUnhandledRequest: 'bypass',
@@ -28,7 +32,7 @@ export async function startMockWorker(): Promise<void> {
       quiet: true,
     });
     console.info(
-      '[mocks] MSW mock backend running. Use the "Mock persona" button to switch users.',
+      `[mocks] MSW serves: ${env.mockAreas.join(', ')}. Other /api requests go to the real backend.`,
     );
   } catch (error) {
     console.warn('[mocks] Service Worker unavailable; mocking window.fetch instead.', error);

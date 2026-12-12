@@ -1,4 +1,6 @@
 import { delay, http } from 'msw';
+import type { MockArea } from '@/lib/env';
+import { areaForPath, filterHandlersByAreas, relativeApiPath } from '../areas';
 import { api, apiError, MOCK_LATENCY_MS } from '../utils';
 import { authHandlers } from './auth';
 import { bookingHandlers } from './booking';
@@ -31,3 +33,17 @@ export const handlers = [
     ),
   ),
 ];
+
+/**
+ * Handlers for the per-area mock switch (`VITE_MOCK_AREAS`): only the listed areas, a latency
+ * handler that delays just those requests, and no 501 catch-all, so every other request is
+ * bypassed to the real backend (`onUnhandledRequest: 'bypass'`).
+ */
+export function handlersForAreas(areas: readonly MockArea[]) {
+  const latency = http.all(api('/*'), async ({ request }) => {
+    const relative = relativeApiPath(new URL(request.url).pathname);
+    const area = relative === null ? null : areaForPath(relative);
+    if (area && areas.includes(area)) await delay(MOCK_LATENCY_MS);
+  });
+  return [latency, ...filterHandlersByAreas(handlers, areas)];
+}

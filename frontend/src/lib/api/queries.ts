@@ -26,6 +26,14 @@ import {
 import { queryKeys } from './queryKeys';
 import type { CancelBookingInput, CreateBookingInput, IsoDate, Sport, Venue } from './types';
 
+/**
+ * True when a background refresh failed but the last good data is still shown: pages show a
+ * "Couldn't refresh" notice next to it instead of an error screen.
+ */
+export function couldntRefresh(query: { isRefetchError: boolean }): boolean {
+  return query.isRefetchError;
+}
+
 /* ───────────────────────────── Session ───────────────────────────── */
 
 export const meQueryOptions = () =>

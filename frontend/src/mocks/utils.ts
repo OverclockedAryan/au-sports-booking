@@ -69,9 +69,18 @@ export function requireStaff(permission?: Permission): DbUser | Response {
 
 /** Double-submit CSRF check for mutations (mirrors the real API). Returns an error or null. */
 export function checkCsrf(request: Request): Response | null {
-  return request.headers.get('X-CSRF-Token') === MOCK_CSRF_TOKEN
+  const token = request.headers.get('X-CSRF-Token');
+  // With a real sign-in (auth area not mocked) the cookie holds the API's token, not ours.
+  const matchesCookie = !!token && typeof document !== 'undefined' && readCsrfCookie() === token;
+  return token === MOCK_CSRF_TOKEN || matchesCookie
     ? null
     : apiError(403, 'CSRF_FAILED', 'Missing or invalid CSRF token.');
+}
+
+/** The raw cookie value, as the real API compares it (no percent-decoding, so nothing throws). */
+function readCsrfCookie(): string | null {
+  const match = /(?:^|;\s*)csrf_token=([^;]*)/.exec(document.cookie);
+  return match ? match[1] : null;
 }
 
 /** Make sure the (non-HttpOnly) csrf_token cookie exists, as the real login would set it. */

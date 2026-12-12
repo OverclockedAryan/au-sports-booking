@@ -798,8 +798,9 @@ export interface Analytics {
 /* ───────────────────────────── Errors ───────────────────────────── */
 
 /**
- * Error codes from docs/04-engineering/error-handling.md. The client also produces
- * NETWORK_ERROR / UNKNOWN_ERROR / VALIDATION_ERROR / SERVER_ERROR itself.
+ * Error codes from docs/04-engineering/error-handling.md (the backend `ErrorCode` enum), plus
+ * the codes the client produces itself: TIMEOUT, PAYLOAD_TOO_LARGE (nginx 413), NETWORK_ERROR,
+ * UNKNOWN_ERROR.
  */
 export type KnownApiErrorCode =
   | 'UNAUTHENTICATED'
@@ -829,9 +830,14 @@ export type KnownApiErrorCode =
   | 'INVALID_STATUS_TRANSITION'
   | 'DUPLICATE_RESOURCE'
   | 'RATE_LIMITED'
-  /* produced by the client (not sent by the API) */
+  /* framework-level codes (error-handling.md) */
+  | 'METHOD_NOT_ALLOWED'
   | 'VALIDATION_ERROR'
+  | 'SERVICE_UNAVAILABLE'
   | 'SERVER_ERROR'
+  /* produced by the client (not sent by the API) */
+  | 'TIMEOUT'
+  | 'PAYLOAD_TOO_LARGE'
   | 'NETWORK_ERROR'
   | 'UNKNOWN_ERROR';
 

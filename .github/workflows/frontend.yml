@@ -47,3 +47,7 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+        env:
+          VITE_USE_MOCKS: 'false'
+      - name: Check the production bundle has no mock backend
+        run: pnpm check:dist

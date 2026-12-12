@@ -1,12 +1,15 @@
 import { lazy, Suspense } from 'react';
 import { Outlet, ScrollRestoration } from 'react-router';
 import { SessionProvider } from '@/auth/SessionProvider';
+import { env } from '@/lib/env';
 import { SkipLink } from './components/SkipLink';
 import { useRouteHandle } from './routeHandle';
 
 // Inline env check so production builds drop the dev-only persona switcher.
 const PersonaSwitcher =
-  import.meta.env.VITE_USE_MOCKS === 'true' ? lazy(() => import('@/dev/PersonaSwitcher')) : null;
+  import.meta.env.DEV && import.meta.env.VITE_USE_MOCKS === 'true'
+    ? lazy(() => import('@/dev/PersonaSwitcher'))
+    : null;
 
 /** Root route: session, document title, skip link, scroll restoration, dev persona switcher. */
 export function RootLayout() {
@@ -17,7 +20,7 @@ export function RootLayout() {
       <SkipLink />
       <Outlet />
       <ScrollRestoration />
-      {PersonaSwitcher && (
+      {PersonaSwitcher && env.mockAreas.includes('auth') && (
         <Suspense fallback={null}>
           <PersonaSwitcher />
         </Suspense>
