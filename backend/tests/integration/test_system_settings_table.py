@@ -124,10 +124,14 @@ async def test_a_second_row_with_id_1_is_rejected(db_session: AsyncSession) -> N
         ["view_only"],
         [],
         ["super_admin", None],
+        # Each role at most once (migration 0012).
+        ["super_admin", "super_admin"],
+        ["super_admin", "reception_admin", "reception_admin"],
+        [["super_admin"], ["reception_admin"]],
     ],
 )
 async def test_invalid_id_approver_roles_are_rejected(
-    db_session: AsyncSession, roles: list[str | None]
+    db_session: AsyncSession, roles: list[str | None] | list[list[str]]
 ) -> None:
     async with expect_violation(db_session, "ck_system_settings_id_approver_roles_valid"):
         await db_session.execute(
