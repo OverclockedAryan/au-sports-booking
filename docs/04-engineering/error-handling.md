@@ -27,7 +27,7 @@ All API errors return `{ "error_code": "...", "message": "..." }`. Two standard 
 - `409 DUPLICATE_RESOURCE` — Duplicate unique resource name (e.g., `sports.name`, `programs.name`, or a court name within one sport)
 - `409 ALREADY_STAFF` — The email already belongs to a staff member
 - `409 LAST_SUPER_ADMIN` — The change would remove or demote the last Super admin (including demoting or removing yourself when you are the last one)
-- `409 INVALID_STATUS_TRANSITION` — The student's `verification_status` is not one the requested change can start from, usually because another staff member just changed it (two people acting on the same student at once, or a stale list), or a student re-sending details while already `APPROVED`; the transition table is in `app/services/verification.py` ("This student's status has just changed. Please refresh.")
+- `409 INVALID_STATUS_TRANSITION` — The student's `verification_status` is not one the requested change can start from, usually because another staff member just changed it (two people acting on the same student at once, or a stale list). A student re-sending onboarding details while already `APPROVED` gets `400 INVALID_ONBOARDING` instead (`POST /me/onboarding`, #35); the transition table is in `app/services/verification.py` ("This student's status has just changed. Please refresh.")
 - `429 RATE_LIMITED` — Too many requests in a short time (booking, cancellation, no-show, sign-in, or upload throttles), whether from the API or from Nginx (`limit_req_status 429`, returned as the same JSON body — see [security.md](./security.md))
 
 **Framework-level codes** (raised by the exception handlers rather than by business rules):

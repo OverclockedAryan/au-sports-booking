@@ -70,7 +70,8 @@ async def test_rejects_years_outside_the_range(db_session: AsyncSession, year: i
 
 
 async def test_rejects_unknown_and_missing_programme(db_session: AsyncSession) -> None:
-    for program_id in (999_999, None):
+    # Out-of-range ids (int4 is at most 2,147,483,647) are refused before reaching PostgreSQL.
+    for program_id in (999_999, None, 0, -1, 2_147_483_648, 10**30):
         with pytest.raises(InvalidOnboardingError) as excinfo:
             await _validate(db_session, program_id=program_id)
         assert excinfo.value.message == INVALID_PROGRAM_MESSAGE

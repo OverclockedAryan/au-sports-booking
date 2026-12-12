@@ -27,6 +27,9 @@ ADMISSION_YEAR_MAX_AGE_YEARS: Final = 10
 """Largest allowed ``programs.duration_years``; the oldest admission year still plausible."""
 
 INVALID_PROGRAM_MESSAGE: Final = "Choose your programme from the list."
+# ``programs.id`` is a 4-byte ``integer``: anything outside 1..max is unknown, and is refused here
+# rather than sent to PostgreSQL, which would fail with a DataError (a 500).
+PROGRAM_ID_MAX: Final = 2_147_483_647
 INVALID_ADMISSION_YEAR_MESSAGE: Final = "Choose the year you joined AU."
 CONSENT_REQUIRED_MESSAGE: Final = "Please tick the box to agree to us keeping your photos."
 
@@ -58,7 +61,13 @@ async def validate_onboarding_details(
     unknown or inactive, the year is outside ``admission_year_range()``, or ``require_consent``
     is set and ``consent`` is not exactly ``True``. A read only: nothing is written or committed.
     """
-    program = None if program_id is None else await programs_repo.get(session, program_id)
+    program = None
+    if (
+        program_id is not None
+        and not isinstance(program_id, bool)
+        and 1 <= program_id <= PROGRAM_ID_MAX
+    ):
+        program = await programs_repo.get(session, program_id)
     if program is None or not program.is_active:
         raise InvalidOnboardingError(INVALID_PROGRAM_MESSAGE)
 

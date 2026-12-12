@@ -370,6 +370,12 @@ async def test_wrong_origin_is_refused(
         {"admission_year": "abc"},
         {"program_id": "999999"},
         {"program_id": "x"},
+        # Beyond PostgreSQL's 4-byte integer: a 400, never a DataError (500).
+        {"program_id": "2147483648"},
+        {"program_id": "99999999999999999999"},
+        # Longer than int() accepts by default (about 4,300 digits).
+        {"program_id": "9" * 5000},
+        {"admission_year": "9" * 5000},
     ],
 )
 async def test_bad_details_are_refused_and_nothing_is_written(

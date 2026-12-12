@@ -61,9 +61,35 @@ def test_dev_seed_is_refused_in_production_before_connecting() -> None:
     result = _seed("--dev", APP_ENV="production")
 
     assert result.returncode == EXIT_REFUSED == 2, result.stderr
-    assert "--dev is refused with APP_ENV=production" in result.stdout
+    assert "--dev needs APP_ENV set to development or test (got production)" in result.stdout
     assert "nothing was written" in result.stdout
     assert "pw-sentinel" not in result.stdout + result.stderr
+
+
+def test_dev_seed_is_refused_when_app_env_is_unset(tmp_path: Path) -> None:
+    # APP_ENV defaults to "development"; a server that never set it must not get dev data.
+    # Run from an empty directory so no .env file can supply APP_ENV.
+    variables = {key: value for key, value in os.environ.items() if key != "APP_ENV"}
+    variables.update(
+        LOG_LEVEL="INFO",
+        MIGRATION_DATABASE_URL=OWNER_URL,
+        DATABASE_URL=APP_URL,
+        ID_CARD_STORAGE_DIR="/data/id-cards",
+        PYTHONPATH=str(BACKEND_DIR),
+    )
+    result = subprocess.run(
+        [sys.executable, "-m", "app.seed", "--dev"],
+        cwd=tmp_path,
+        env=variables,
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert result.returncode == EXIT_REFUSED, result.stdout + result.stderr
+    assert "--dev needs APP_ENV set to development or test (got unset)" in result.stdout
+    assert "nothing was written" in result.stdout
 
 
 def test_production_seed_needs_the_owner_url() -> None:

@@ -736,7 +736,7 @@ async def test_dev_seed_in_production_exits_2_and_writes_nothing(
     )
     try:
         assert result.returncode == 2, result.stdout + result.stderr
-        assert "--dev is refused with APP_ENV=production" in result.stdout
+        assert "--dev needs APP_ENV set to development or test (got production)" in result.stdout
         async with migrated_engine.connect() as conn:
             for table in COUNTED_TABLES:
                 count = (

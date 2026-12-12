@@ -2,8 +2,9 @@
 
 Sample programmes, staff in each role, students in every verification state with placeholder ID
 photos, bookings around "now", blocks and a few Activity log rows. Never in production: the CLI
-refuses ``--dev`` with ``APP_ENV=production`` before it connects. Every account has a
-``devseed.`` email; nobody can sign in as these people with Google, they are data only.
+refuses ``--dev`` unless ``APP_ENV`` is explicitly ``development`` or ``test``, before it
+connects. Every account has a ``devseed.`` email; nobody can sign in as these people with Google,
+they are data only.
 
 A re-run creates no duplicates and changes no existing row:
 

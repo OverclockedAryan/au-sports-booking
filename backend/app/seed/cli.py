@@ -5,7 +5,8 @@ production, ``app/db/migration_url.py``), not through ``AppConfig``. Everything 
 transaction under an advisory lock, so two runs at once cannot both insert. Logs counts only.
 
 Exit codes: 0 done (also when there was nothing to do), 1 configuration, database or file error,
-2 usage error, including ``--dev`` with ``APP_ENV=production`` (refused before connecting).
+2 usage error, including ``--dev`` unless ``APP_ENV`` is explicitly set to ``development`` or
+``test`` (refused before connecting, so an unset ``APP_ENV`` on a server never gets dev data).
 
 A database or file error is logged as its type and codes only (SQLSTATE, constraint name, errno),
 never its message: asyncpg's text includes the server's DETAIL, which can quote a whole row
@@ -38,6 +39,8 @@ logger = logging.getLogger("app.seed")
 EXIT_OK: Final = 0
 EXIT_ERROR: Final = 1
 EXIT_REFUSED: Final = 2
+# The only APP_ENV values --dev runs with; the variable must also be set explicitly.
+DEV_SEED_ENVS: Final = frozenset({"development", "test"})
 
 # pg_advisory_xact_lock key for the seed ("seed" in hex digits); released at commit or rollback.
 SEED_LOCK_KEY: Final = 0x5EED
@@ -65,7 +68,7 @@ def build_parser() -> argparse.ArgumentParser:
         action="store_true",
         help=(
             "also add sample programmes, staff, students, bookings and blocks "
-            "(local development only; refused with APP_ENV=production)"
+            "(local development only; needs APP_ENV explicitly set to development or test)"
         ),
     )
     return parser
@@ -158,8 +161,14 @@ def main(argv: Sequence[str] | None = None) -> int:
     configure_logging(env.LOG_LEVEL)
 
     # Checked before connecting: production never gets dev accounts, and nothing is written.
-    if args.dev and env.APP_ENV == "production":
-        logger.error("seed: --dev is refused with APP_ENV=production; nothing was written")
+    # APP_ENV defaults to "development", so the default alone is not enough: a server with
+    # APP_ENV unset must not get dev data either.
+    app_env_set = "APP_ENV" in env.model_fields_set
+    if args.dev and not (app_env_set and env.APP_ENV in DEV_SEED_ENVS):
+        logger.error(
+            "seed: --dev needs APP_ENV set to development or test (got %s); nothing was written",
+            env.APP_ENV if app_env_set else "unset",
+        )
         return EXIT_REFUSED
     if args.dev and not _is_absolute(env.ID_CARD_STORAGE_DIR):
         logger.error("seed: ID_CARD_STORAGE_DIR must be an absolute path")
