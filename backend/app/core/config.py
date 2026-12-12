@@ -147,8 +147,14 @@ class AppConfig(BaseSettings):
     SMTP_SECURITY: Literal["starttls", "ssl", "none"] = "none"
 
     EMAIL_MAX_PER_MINUTE: int = Field(default=20, ge=1)
-    EMAIL_DAILY_LIMIT: int = Field(default=1800, ge=1)
+    # Default 400: the temporary team mailbox is a consumer Gmail account (~500/day, #145).
+    EMAIL_DAILY_LIMIT: int = Field(default=400, ge=1)
     EMAIL_MAX_ATTEMPTS: int = Field(default=8, ge=1)
+    EMAIL_POLL_INTERVAL_SECONDS: int = Field(default=5, ge=1)
+    EMAIL_BATCH_SIZE: int = Field(default=10, ge=1)
+    EMAIL_BACKOFF_BASE_SECONDS: int = Field(default=30, ge=1)
+    EMAIL_BACKOFF_MAX_SECONDS: int = Field(default=3600, ge=1)
+    EMAIL_QUOTA_PAUSE_SECONDS: int = Field(default=3600, ge=1)
 
     @field_validator("LOG_LEVEL", mode="before")
     @classmethod
@@ -251,6 +257,10 @@ class AppConfig(BaseSettings):
         has_smtp_password = self.SMTP_PASSWORD is not None
         if has_smtp_user != has_smtp_password:
             problems.append("SMTP_USER and SMTP_PASSWORD must both be set or both be omitted.")
+        if self.EMAIL_BACKOFF_MAX_SECONDS < self.EMAIL_BACKOFF_BASE_SECONDS:
+            problems.append(
+                "EMAIL_BACKOFF_MAX_SECONDS must be at least EMAIL_BACKOFF_BASE_SECONDS."
+            )
 
         # Tests may use short throwaway secrets; every real environment needs a strong one.
         if (
@@ -336,6 +346,11 @@ class AppConfig(BaseSettings):
             "EMAIL_MAX_PER_MINUTE": self.EMAIL_MAX_PER_MINUTE,
             "EMAIL_DAILY_LIMIT": self.EMAIL_DAILY_LIMIT,
             "EMAIL_MAX_ATTEMPTS": self.EMAIL_MAX_ATTEMPTS,
+            "EMAIL_POLL_INTERVAL_SECONDS": self.EMAIL_POLL_INTERVAL_SECONDS,
+            "EMAIL_BATCH_SIZE": self.EMAIL_BATCH_SIZE,
+            "EMAIL_BACKOFF_BASE_SECONDS": self.EMAIL_BACKOFF_BASE_SECONDS,
+            "EMAIL_BACKOFF_MAX_SECONDS": self.EMAIL_BACKOFF_MAX_SECONDS,
+            "EMAIL_QUOTA_PAUSE_SECONDS": self.EMAIL_QUOTA_PAUSE_SECONDS,
         }
 
 

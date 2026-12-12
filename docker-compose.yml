@@ -34,6 +34,11 @@ x-app-environment: &app-environment
   - EMAIL_MAX_PER_MINUTE
   - EMAIL_DAILY_LIMIT
   - EMAIL_MAX_ATTEMPTS
+  - EMAIL_POLL_INTERVAL_SECONDS
+  - EMAIL_BATCH_SIZE
+  - EMAIL_BACKOFF_BASE_SECONDS
+  - EMAIL_BACKOFF_MAX_SECONDS
+  - EMAIL_QUOTA_PAUSE_SECONDS
 
 services:
   db:
@@ -108,12 +113,16 @@ services:
     restart: unless-stopped
     logging: *default-logging
     command: ["python", "-m", "app.worker"]
+    # SIGTERM lets the email in flight finish (the worker exits within 15 s).
+    stop_grace_period: 20s
     environment: *app-environment
     depends_on:
       db:
         condition: service_healthy
       migrate:
         condition: service_completed_successfully
+      api:
+        condition: service_healthy
 
   nginx:
     build:

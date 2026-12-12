@@ -36,6 +36,12 @@ class EmailOutbox(UUIDPrimaryKey, CreatedAt, Base):
             "next_attempt_at",
             postgresql_where=text("status = 'PENDING'"),
         ),
+        # The worker's send-budget counts (SENT in the last minute / 24 hours).
+        Index(
+            "idx_email_outbox_sent_at",
+            "sent_at",
+            postgresql_where=text("status = 'SENT'"),
+        ),
     )
 
     to_email: Mapped[str] = mapped_column(String(320))

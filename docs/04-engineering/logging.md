@@ -41,7 +41,7 @@ The API (`create_app()` in `app/main.py`) and the worker (`python -m app.worker`
 | :--- | :--- |
 | `ts` | ISO 8601 time in IST, always ending in `+05:30` |
 | `level` | `DEBUG`, `INFO`, `WARNING`, `ERROR`, `CRITICAL` |
-| `logger` | Logger name, e.g. `app.access`, `app.core.errors`, `uvicorn.error`, `app.worker.__main__` |
+| `logger` | Logger name, e.g. `app.access`, `app.core.errors`, `uvicorn.error`, `app.worker` |
 | `msg` | The log message (JWT-looking strings masked) |
 | `request_id` | The request's ID (see below); present for every line written while handling an HTTP request |
 | `exc` | Formatted traceback, only when an exception is logged (`stack` likewise for `stack_info=True`); without messages when a database error is involved (see below) |

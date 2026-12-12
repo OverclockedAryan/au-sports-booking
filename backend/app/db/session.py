@@ -12,8 +12,10 @@ from sqlalchemy.ext.asyncio import (
 )
 
 
-def create_engine(url: str) -> AsyncEngine:
+def create_engine(url: str, *, pool_size: int = 5, max_overflow: int = 10) -> AsyncEngine:
     """Create the async SQLAlchemy engine (called inside the app lifespan).
+
+    The worker passes a small pool (``pool_size=3, max_overflow=0``).
 
     ``hide_parameters=True`` keeps bound values (emails, names, reasons) out of the text of
     database errors, which reach the logs when an unexpected error is logged (logging.md).
@@ -21,8 +23,8 @@ def create_engine(url: str) -> AsyncEngine:
     return create_async_engine(
         url,
         pool_pre_ping=True,
-        pool_size=5,
-        max_overflow=10,
+        pool_size=pool_size,
+        max_overflow=max_overflow,
         hide_parameters=True,
     )
 

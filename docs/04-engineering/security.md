@@ -62,8 +62,13 @@ Infrastructure configuration and secrets are loaded from the repo-root `.env` (c
 | `SMTP_FROM` | `str` (default `AU Sports <sports-noreply@ahduni.edu.in>`) | Must contain a valid email address with no newline characters. For now a team-controlled mailbox sends the app's emails (decided [#82](https://github.com/falakshah18/au-sports-booking/issues/82), 2026-12-12; see [#145](https://github.com/falakshah18/au-sports-booking/issues/145)). The AU mailbox is a later swap through `SMTP_*` only, with no code change. The default shown is a placeholder (#154). |
 | `SMTP_SECURITY` | `starttls` \| `ssl` \| `none` (default `none`) | `none` (Mailpit in development) is forbidden in production; use `starttls` (port `587`) or `ssl` (port `465`). |
 | `EMAIL_MAX_PER_MINUTE` | `int` (default `20`) | Must be `>= 1`. |
-| `EMAIL_DAILY_LIMIT` | `int` (default `1800`) | Must be `>= 1`. The default 1800 suits an AU Workspace mailbox (~2,000/day) but is **too high for the temporary team mailbox**: a consumer Gmail account sends far fewer a day (commonly cited ~500 — verify). Interim suggestion: `400` (as in #145; #154). Mail from a non-AU address may also land in spam for `@ahduni.edu.in` recipients. |
+| `EMAIL_DAILY_LIMIT` | `int` (default `400`) | Must be `>= 1`. Cap on emails sent in any rolling 24 hours, counted from `email_outbox` (`SENT` rows). The default 400 fits the **temporary team mailbox**: a consumer Gmail account sends far fewer a day (commonly cited ~500 — verify; #145, #154). Raise it for an AU Workspace mailbox (~2,000/day; leave headroom for anything else the mailbox sends). Mail from a non-AU address may also land in spam for `@ahduni.edu.in` recipients. |
 | `EMAIL_MAX_ATTEMPTS` | `int` (default `8`) | Must be `>= 1`. |
+| `EMAIL_POLL_INTERVAL_SECONDS` | `int` (default `5`) | Must be `>= 1`. How long the worker sleeps when no email is due or the send budget is used up. |
+| `EMAIL_BATCH_SIZE` | `int` (default `10`) | Must be `>= 1`. Most emails sent per worker tick before the budget is read again. |
+| `EMAIL_BACKOFF_BASE_SECONDS` | `int` (default `30`) | Must be `>= 1`. Retry delay after attempt `n` is `min(EMAIL_BACKOFF_MAX_SECONDS, base * 2^(n-1))` seconds with ±20 % jitter (30 s, 1, 2, 4, 8, 16, 32 min with the defaults). |
+| `EMAIL_BACKOFF_MAX_SECONDS` | `int` (default `3600`) | Must be `>= EMAIL_BACKOFF_BASE_SECONDS`. |
+| `EMAIL_QUOTA_PAUSE_SECONDS` | `int` (default `3600`) | Must be `>= 1`. How long the worker pauses when the mailbox reports its sending quota or rate limit (`550 5.4.5`, `421 4.7.0`, `454 4.7.0`). |
 
 ## Secrets Handling
 

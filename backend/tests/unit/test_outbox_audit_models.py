@@ -94,6 +94,9 @@ def test_index_definitions() -> None:
         "CREATE INDEX idx_email_outbox_pending ON email_outbox (next_attempt_at) "
         "WHERE status = 'PENDING'"
     )
+    assert _index_ddl(EmailOutbox, "idx_email_outbox_sent_at") == (
+        "CREATE INDEX idx_email_outbox_sent_at ON email_outbox (sent_at) WHERE status = 'SENT'"
+    )
     assert _index_ddl(AuditLog, "idx_audit_logs_created") == (
         "CREATE INDEX idx_audit_logs_created ON audit_logs (created_at DESC)"
     )

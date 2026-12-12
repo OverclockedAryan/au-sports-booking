@@ -3,10 +3,8 @@
 import json
 import logging
 import runpy
-import signal
 import sys
 from collections.abc import Callable
-from types import FrameType
 
 import asyncpg  # type: ignore[import-untyped]
 import httpx
@@ -239,45 +237,33 @@ def test_worker_entrypoint_configures_json_logging(
     monkeypatch: pytest.MonkeyPatch,
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    from app.worker import __main__ as worker
+    from app.worker import runner
 
-    # Deliver the stop signal as soon as the handler is installed so main() returns at once.
-    def _fake_signal(signum: int, handler: Callable[[int, FrameType | None], None]) -> None:
-        handler(signum, None)
+    async def _no_loops(*_args: object) -> None:
+        return None
 
-    monkeypatch.setattr(signal, "signal", _fake_signal)
-    monkeypatch.setattr(worker, "get_config", lambda: test_config)
+    monkeypatch.setattr(runner, "get_config", lambda: test_config)
+    monkeypatch.setattr(runner, "run_worker", _no_loops)
 
-    worker.main()
+    runner.main()
 
     entries = _parse_json_lines(capsys.readouterr().out)
     started = [e for e in entries if e.get("msg") == "worker started"]
     assert len(started) == 1
-    assert started[0]["logger"] == "app.worker.__main__"
+    assert started[0]["logger"] == "app.worker"
     assert str(started[0]["ts"]).endswith("+05:30")
     assert "request_id" not in started[0]
+    assert any(e.get("msg") == "worker stopped" for e in entries)
 
 
-def test_worker_module_execution_logs_fixed_logger_name(
-    test_config: AppConfig,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    def _fake_signal(signum: int, handler: Callable[[int, FrameType | None], None]) -> None:
-        handler(signum, None)
-
+def test_worker_module_execution_calls_main(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[str] = []
     monkeypatch.delitem(sys.modules, "app.worker.__main__", raising=False)
-    monkeypatch.setattr(signal, "signal", _fake_signal)
-    monkeypatch.setattr("app.core.config.get_config", lambda: test_config)
+    monkeypatch.setattr("app.worker.runner.main", lambda: calls.append("main"))
 
     runpy.run_module("app.worker", run_name="__main__")
 
-    entries = _parse_json_lines(capsys.readouterr().out)
-    started = [e for e in entries if e.get("msg") == "worker started"]
-    assert len(started) == 1
-    assert started[0]["logger"] == "app.worker.__main__"
-    assert str(started[0]["ts"]).endswith("+05:30")
-    assert "request_id" not in started[0]
+    assert calls == ["main"]
 
 
 # --- Database errors never reach the log with their text -----------------------------------
