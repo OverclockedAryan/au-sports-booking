@@ -24,7 +24,7 @@ def test_env_example_loads_cleanly_in_development(monkeypatch: pytest.MonkeyPatc
     assert cfg.SMTP_HOST == "mailpit"
     assert cfg.SMTP_PORT == 1025
     assert cfg.SMTP_SECURITY == "none"
-    assert cfg.SMTP_USER is None
+    assert cfg.SMTP_USERNAME is None
     assert cfg.SMTP_PASSWORD is None
 
 
@@ -361,7 +361,7 @@ def test_values_are_parsed_from_real_environment_strings(monkeypatch: pytest.Mon
     monkeypatch.setenv("LOG_LEVEL", "debug")
     monkeypatch.setenv("SUPER_ADMIN_EMAILS", " Boss@AhdUni.edu.in , second@ahduni.edu.in ")
     monkeypatch.setenv("CORS_ORIGINS", "http://localhost:5173, https://sports.ahduni.edu.in")
-    monkeypatch.setenv("SMTP_USER", "")
+    monkeypatch.setenv("SMTP_USERNAME", "")
     monkeypatch.setenv("SMTP_PASSWORD", "")
 
     cfg = AppConfig(_env_file=None)
@@ -371,7 +371,7 @@ def test_values_are_parsed_from_real_environment_strings(monkeypatch: pytest.Mon
     assert cfg.LOG_LEVEL == "DEBUG"
     assert cfg.SUPER_ADMIN_EMAILS == ["boss@ahduni.edu.in", "second@ahduni.edu.in"]
     assert cfg.CORS_ORIGINS == ["http://localhost:5173", "https://sports.ahduni.edu.in"]
-    assert cfg.SMTP_USER is None
+    assert cfg.SMTP_USERNAME is None
     assert cfg.SMTP_PASSWORD is None
 
 
@@ -436,11 +436,13 @@ def test_id_card_storage_dir_requires_absolute_path() -> None:
 
 def test_smtp_credentials_must_be_both_or_neither() -> None:
     with pytest.raises(ValidationError) as exc_info:
-        make_test_config(SMTP_USER="mailer@ahduni.edu.in", SMTP_PASSWORD=None)
-    assert "SMTP_USER" in str(exc_info.value)
+        make_test_config(
+            SMTP_USERNAME="mailer@ahduni.edu.in", SMTP_SECURITY="starttls", SMTP_PASSWORD=None
+        )
+    assert "SMTP_USERNAME" in str(exc_info.value)
 
     with pytest.raises(ValidationError) as exc_info:
-        make_test_config(SMTP_USER=None, SMTP_PASSWORD=SecretStr("smtp-secret"))
+        make_test_config(SMTP_USERNAME=None, SMTP_PASSWORD=SecretStr("smtp-secret"))
     assert "SMTP_PASSWORD" in str(exc_info.value)
 
 
@@ -464,7 +466,7 @@ def test_repr_model_dump_and_safe_summary_never_reveal_secrets() -> None:
             f"postgresql+asyncpg://owner:{mig_secret}@db:5432/au_sports"
         ),
         JWT_SECRET=SecretStr(jwt_secret),
-        SMTP_USER="sports-noreply@ahduni.edu.in",
+        SMTP_USERNAME="sports-noreply@ahduni.edu.in",
         SMTP_PASSWORD=SecretStr(smtp_secret),
     )
 
@@ -490,3 +492,23 @@ def test_repr_model_dump_and_safe_summary_never_reveal_secrets() -> None:
     assert "MIGRATION_DATABASE_URL" not in summary
     assert "JWT_SECRET" not in summary
     assert "SMTP_PASSWORD" not in summary
+
+
+def test_smtp_reply_to_is_optional_and_validated() -> None:
+    assert make_test_config().SMTP_REPLY_TO is None
+    assert make_test_config(SMTP_REPLY_TO="  ").SMTP_REPLY_TO is None
+    assert (
+        make_test_config(SMTP_REPLY_TO="office@example.test").SMTP_REPLY_TO == "office@example.test"
+    )
+    with pytest.raises(ValidationError):
+        make_test_config(SMTP_REPLY_TO="not-an-email")
+
+
+def test_smtp_credentials_are_refused_without_tls() -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        make_test_config(
+            SMTP_USERNAME="sender@example.test",
+            SMTP_PASSWORD=SecretStr("pw"),
+            SMTP_SECURITY="none",
+        )
+    assert "SMTP_SECURITY" in str(exc_info.value)

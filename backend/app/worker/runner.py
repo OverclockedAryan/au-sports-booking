@@ -14,7 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from app.core.config import AppConfig, get_config
 from app.core.logging import configure_logging
 from app.db.session import create_engine, create_session_factory
-from app.services.email.sender import ConsoleEmailSender, EmailSender
+from app.services.email.sender import EmailSender
+from app.services.email.smtp import build_smtp_sender
 from app.worker.outbox import OutboxSettings, OutboxWorker
 
 # Fixed name so `python -m app.worker` (where __name__ == "__main__") matches logging.md.
@@ -24,21 +25,18 @@ WORKER_POOL_SIZE = 3
 SHUTDOWN_TIMEOUT_SECONDS = 15
 
 
-class SenderNotConfiguredError(RuntimeError):
-    """Production needs a real sender (the SMTP sender, #145); the console one delivers nothing."""
-
-
 def build_sender(config: AppConfig) -> EmailSender:
-    """The sender the worker uses. Only the console sender exists until #145 adds SMTP.
-
-    #145 replaces the body: return its SMTP sender built from the ``SMTP_*`` settings.
-    """
-    if config.APP_ENV == "production":
-        raise SenderNotConfiguredError(
-            "No SMTP sender is available yet (#145); refusing to mark emails SENT in production."
-        )
-    logger.warning("worker.console_sender", extra={"detail": "emails are logged, not delivered"})
-    return ConsoleEmailSender()
+    """The SMTP sender (#145): Mailpit by default, the real mailbox when ``SMTP_*`` is set."""
+    logger.info(
+        "worker.smtp_sender",
+        extra={
+            "smtp_host": config.SMTP_HOST,
+            "smtp_port": config.SMTP_PORT,
+            "smtp_security": config.SMTP_SECURITY,
+            "smtp_auth": config.SMTP_USERNAME is not None,
+        },
+    )
+    return build_smtp_sender(config)
 
 
 def install_signal_handlers(stop_event: asyncio.Event) -> None:

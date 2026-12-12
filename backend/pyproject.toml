@@ -24,6 +24,7 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "aiosmtpd>=1.4.6",
     "cryptography>=51.0.1",
     "httpx",
     "mypy",

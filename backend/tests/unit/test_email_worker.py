@@ -30,7 +30,7 @@ from app.worker.outbox import (
     format_last_error,
     send_budget,
 )
-from app.worker.runner import SenderNotConfiguredError, build_sender
+from app.worker.runner import build_sender
 from tests.conftest import make_prod_config, make_test_config
 
 # --- backoff --------------------------------------------------------------------------------
@@ -147,7 +147,9 @@ def test_registered_renderer_is_used_and_cannot_be_registered_twice(
 
 
 def test_settings_from_config_carry_the_smtp_password_for_redaction() -> None:
-    config = make_test_config(SMTP_USER="u", SMTP_PASSWORD=SecretStr("s3cret-pass"))
+    config = make_test_config(
+        SMTP_USERNAME="u", SMTP_SECURITY="starttls", SMTP_PASSWORD=SecretStr("s3cret-pass")
+    )
     settings = OutboxSettings.from_config(config)
     assert settings.redact == ("s3cret-pass",)
     assert "s3cret-pass" not in repr(settings)
@@ -155,13 +157,9 @@ def test_settings_from_config_carry_the_smtp_password_for_redaction() -> None:
     assert settings.batch_size == 10
 
 
-def test_build_sender_refuses_production_until_smtp_exists() -> None:
-    with pytest.raises(SenderNotConfiguredError):
-        build_sender(make_prod_config())
-
-
-def test_build_sender_returns_the_console_sender_in_development() -> None:
-    assert type(build_sender(make_test_config())).__name__ == "ConsoleEmailSender"
+def test_build_sender_returns_the_smtp_sender() -> None:
+    assert type(build_sender(make_test_config())).__name__ == "SmtpEmailSender"
+    assert type(build_sender(make_prod_config())).__name__ == "SmtpEmailSender"
 
 
 def test_backoff_max_below_base_is_rejected() -> None:
