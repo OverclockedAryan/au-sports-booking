@@ -1,7 +1,7 @@
 """ID checks endpoints under ``/admin/users`` (api-design.md "ID Checks"; #38).
 
 Every route needs ``REVIEW_IDS`` (ID approvers: Super admin, plus Reception admin while listed in
-``id_approver_roles``). #39 adds approve; #40 and #41 add reject and bulk approve here.
+``id_approver_roles``). #39 adds approve, #40 reject; #41 adds bulk approve here.
 """
 
 import uuid
@@ -17,7 +17,12 @@ from app.auth.permissions import Permission, require_permission
 from app.models.enums import AuditAction
 from app.models.user import User
 from app.repositories.users import StudentListStatus
-from app.schemas.admin_users import AdminStudent, AdminStudentList, ApproveStudentRequest
+from app.schemas.admin_users import (
+    AdminStudent,
+    AdminStudentList,
+    ApproveStudentRequest,
+    StatusChangeRequest,
+)
 from app.services import admin_users as admin_users_service
 
 router = APIRouter(
@@ -73,27 +78,38 @@ async def get_student(
 @router.patch(
     "/{user_id}/status",
     response_model=AdminStudent,
-    summary="Approve an ID; verified_until is computed unless the approver enters a date",
-    openapi_extra=audit_actions(AuditAction.ID_APPROVED),
+    summary="Approve an ID, or reject it with a reason the student reads",
+    openapi_extra=audit_actions(AuditAction.ID_APPROVED, AuditAction.ID_REJECTED),
 )
-async def approve_student(
+async def change_student_status(
     user_id: uuid.UUID,
-    body: ApproveStudentRequest,
+    body: StatusChangeRequest,
     session: Annotated[AsyncSession, Depends(get_session)],
     actor: Annotated[User, Depends(get_current_user)],
     response: Response,
 ) -> AdminStudent:
-    """Approve a ``PENDING``, ``REVOKED`` or ``EXPIRED`` student.
+    """``status`` ``APPROVED`` approves a ``PENDING``, ``REVOKED`` or ``EXPIRED`` student;
+    ``REVOKED`` rejects a ``PENDING`` student's ID (#40).
 
-    ``404 NOT_FOUND`` (staff, unknown id), ``409 INVALID_STATUS_TRANSITION`` (already approved or
-    ``expected_status`` is stale), ``400 INVALID_ONBOARDING`` (details or photos missing),
-    ``400 VERIFICATION_EXPIRY_REQUIRED`` (no rule configured and no valid date given).
+    ``404 NOT_FOUND`` (staff, unknown id), ``409 INVALID_STATUS_TRANSITION`` (not in a state the
+    change starts from, or ``expected_status`` is stale). Approve: ``400 INVALID_ONBOARDING``
+    (details or photos missing), ``400 VERIFICATION_EXPIRY_REQUIRED`` (no rule configured and no
+    valid date given). Reject: ``422 VALIDATION_ERROR`` (missing or badly sized ``reason``).
     """
     response.headers["Cache-Control"] = NO_STORE
-    return await admin_users_service.approve_student(
+    if isinstance(body, ApproveStudentRequest):
+        return await admin_users_service.approve_student(
+            session,
+            actor=actor,
+            user_id=user_id,
+            verified_until=body.verified_until,
+            expected_status=body.expected_status,
+        )
+    return await admin_users_service.reject_student(
         session,
         actor=actor,
         user_id=user_id,
-        verified_until=body.verified_until,
+        reason_code=body.reason_code,
+        reason=body.reason,
         expected_status=body.expected_status,
     )

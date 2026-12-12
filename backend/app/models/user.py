@@ -121,7 +121,7 @@ class User(UUIDPrimaryKey, CreatedAt, Base):
     approved_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None]
     # Last ID-card rejection, shown to the student on /rejected and in the email. The message is
-    # required for OTHER and capped at 500 characters by the API (#40); it is plain text.
+    # required for OTHER and 5-300 characters, checked by the API (#40); it is plain text.
     rejection_code: Mapped[RejectionCode | None] = mapped_column(enum_column(RejectionCode, 30))
     rejection_message: Mapped[str | None] = mapped_column(Text)
     rejected_at: Mapped[datetime | None]

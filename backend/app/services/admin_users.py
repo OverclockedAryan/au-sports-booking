@@ -31,6 +31,7 @@ from app.schemas.admin_users import AdminStudent, AdminStudentList, StaffRef, St
 from app.schemas.me import MeProgram
 from app.services.audit import record_audit
 from app.services.verification import (
+    DEFAULT_REJECTION_MESSAGES,
     INVALID_STATUS_TRANSITION_MESSAGE,
     VerifiedUntilProposal,
     assert_transition,
@@ -46,11 +47,15 @@ __all__ = [
     "build_student_item",
     "get_student_detail",
     "list_students",
+    "reject_locked_student",
+    "reject_student",
 ]
 
 NOT_FOUND_MESSAGE = "We couldn't find that student."
 EXPIRING_ONLY_WITH_APPROVED = "expiring_within_days can only be used with status=APPROVED."
 SEARCH_TOO_SHORT = "Search needs at least 2 characters."
+REASON_REQUIRED_MESSAGE = "Write the message the student will see."
+REUPLOAD_PATH = "/onboarding/photos"
 ONBOARDING_INCOMPLETE_MESSAGE = "This student hasn't sent their details and photos yet."
 
 
@@ -253,6 +258,100 @@ async def approve_student(
         settings=settings,
         today=today,
         requested_until=verified_until,
+    )
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        if (mapped := map_integrity_error(exc)) is None:
+            raise
+        raise mapped from exc
+    return await get_student_detail(session, user_id)
+
+
+async def reject_locked_student(
+    session: AsyncSession,
+    *,
+    actor: User,
+    student: User,
+    today: date,
+    reason_code: RejectionCode | None,
+    reason: str | None,
+) -> None:
+    """Reject ``student``, who must already be locked ``FOR NO KEY UPDATE`` (and re-read).
+
+    Only a ``PENDING`` student can be rejected here (``409 INVALID_STATUS_TRANSITION`` otherwise;
+    revoking an approved or expired student is #42). The stored message is ``reason`` (already
+    trimmed by the request schema) or, when staff gave none, the default for ``reason_code``;
+    ``OTHER`` always needs ``reason``. All checks come before any write. Sets the status and the
+    rejection columns (photos are kept) and adds the ``ID_REJECTED`` audit row and the
+    ``VERIFICATION_REVOKED`` email to ``session``. Does not commit.
+    """
+    code = reason_code or RejectionCode.OTHER
+    message = reason if reason is not None else DEFAULT_REJECTION_MESSAGES[code]
+    if reason is None and code == RejectionCode.OTHER:
+        raise ApiError(422, ErrorCode.VALIDATION_ERROR, REASON_REQUIRED_MESSAGE)
+    current = effective_status(student, today)
+    assert_transition(current, VerificationStatus.REVOKED)
+    if current != VerificationStatus.PENDING:
+        raise ApiError(409, ErrorCode.INVALID_STATUS_TRANSITION, INVALID_STATUS_TRANSITION_MESSAGE)
+    student.verification_status = VerificationStatus.REVOKED
+    student.rejection_code = code
+    student.rejection_message = message
+    student.rejected_at = now_utc()
+    student.rejected_by = actor.id
+    await session.flush()
+    await record_audit(
+        session,
+        actor=actor,
+        action=AuditAction.ID_REJECTED,
+        target_type=AuditTarget.USER,
+        target_id=student.id,
+        before={"verification_status": current},
+        after={"verification_status": VerificationStatus.REVOKED},
+        extra={"reason_code": code, "reason": message},
+    )
+    await enqueue_email(
+        session,
+        to_email=student.email,
+        template=EmailTemplate.VERIFICATION_REVOKED,
+        payload={
+            "full_name": student.full_name,
+            "reason": message,
+            "reason_code": code,
+            "reupload_path": REUPLOAD_PATH,
+        },
+    )
+
+
+async def reject_student(
+    session: AsyncSession,
+    *,
+    actor: User,
+    user_id: uuid.UUID,
+    reason_code: RejectionCode | None = None,
+    reason: str | None = None,
+    expected_status: VerificationStatus | None = None,
+) -> AdminStudent:
+    """Reject one waiting student in one transaction and return the updated item (#40).
+
+    Locks the student ``FOR NO KEY UPDATE`` (``404 NOT_FOUND`` for staff and unknown ids), refuses
+    a stale ``expected_status`` with ``409 INVALID_STATUS_TRANSITION``, then
+    ``reject_locked_student``. Commits at the end; any error rolls the status change, audit row
+    and email back together.
+    """
+    student = await users_repo.get_student_for_no_key_update(session, user_id)
+    if student is None:
+        raise ApiError(404, ErrorCode.NOT_FOUND, NOT_FOUND_MESSAGE)
+    today = today_ist()
+    if expected_status is not None and expected_status != effective_status(student, today):
+        raise ApiError(409, ErrorCode.INVALID_STATUS_TRANSITION, INVALID_STATUS_TRANSITION_MESSAGE)
+    await reject_locked_student(
+        session,
+        actor=actor,
+        student=student,
+        today=today,
+        reason_code=reason_code,
+        reason=reason,
     )
     try:
         await session.commit()
