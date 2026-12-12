@@ -59,7 +59,7 @@ Wire values: each constant's lowercase value (`view_dashboard`, `view_bookings`,
 | `manage_bookings` | – | ✓ | ✓ | – |
 | `review_ids` | – | ✓ (always) | ✓ while in `id_approver_roles` | – |
 | `delete_id_photos` | – | ✓ | – | – |
-| `block_courts` | – | ✓ | ✓ decided (#72); code pending #146 | – |
+| `block_courts` | – | ✓ | ✓ | – |
 | `manage_setup` | – | ✓ | – | – |
 | `manage_staff` | – | ✓ | – | – |
 | `view_history` | – | ✓ | ✓ | ✓ |
@@ -82,8 +82,7 @@ ALL_STAFF = frozenset({Permission.VIEW_DASHBOARD, Permission.VIEW_BOOKINGS, Perm
 ROLE_PERMISSIONS: Mapping[Role, frozenset[Permission]] = MappingProxyType({  # read-only
     Role.STUDENT: frozenset(),
     Role.VIEW_ONLY: ALL_STAFF,
-    # BLOCK_COURTS for RECEPTION_ADMIN: decided 2026-12-12 (#72); code change pending: #146
-    Role.RECEPTION_ADMIN: ALL_STAFF | {Permission.MANAGE_BOOKINGS},
+    Role.RECEPTION_ADMIN: ALL_STAFF | {Permission.MANAGE_BOOKINGS, Permission.BLOCK_COURTS},
     Role.SUPER_ADMIN: ALL_STAFF | {
         Permission.MANAGE_BOOKINGS, Permission.DELETE_ID_PHOTOS, Permission.BLOCK_COURTS,
         Permission.MANAGE_SETUP, Permission.MANAGE_STAFF, Permission.VIEW_AUDIT_LOG,

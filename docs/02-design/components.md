@@ -9,7 +9,7 @@
 | :--- | :--- | :--- | :--- |
 | `<AppHeader>` | AU-red bar with the white AU logo, app name, avatar; staff also see their role tag. | `user`, `role` | All screens |
 | `<StudentNav>` | Book (`calendar-plus`), My bookings (`calendar-check`), Profile (`circle-user`). Bottom tabs on mobile, top bar on desktop. | `active` | S5, S9, S12, SD1 |
-| `<StaffNav>` | Role-aware nav. **Desktop sidebar:** Home, Today, ID checks, Block courts, then a "More" group (History & export, Courts & spots, Programmes, Staff & roles, Booking rules, Activity log, Help & how-to, Sign out). **Mobile bottom tabs:** Super admin — Home, Today, IDs, Block, More; Reception admin — Home, Today, IDs, More; View only — Home, Today, History, More. Items the role can't use are left out. | `role`, `active` | AD1–AD11, AM1–AM12 |
+| `<StaffNav>` | Role-aware nav. **Desktop sidebar:** Home, Today, ID checks, Block courts, then a "More" group (History & export, Courts & spots, Programmes, Staff & roles, Booking rules, Activity log, Help & how-to, Sign out). **Mobile bottom tabs:** Super admin — Home, Today, IDs, Block, More; Reception admin — Home, Today, IDs, Block, More; View only — Home, Today, History, More. Items the role can't use are left out. | `role`, `active` | AD1–AD11, AM1–AM12 |
 | `<RoleTag>` | Role name + icon: Super admin (`shield-check`), Reception admin (`user-check`), View only (`eye`, gold). | `role` | Header, AD5, AD6 |
 | `<ViewOnlyBanner>` | Permanent one-sentence notice for View only users: "You can view bookings and reports but can't make changes. Ask a Super admin if something needs fixing." | — | AD11, AM12 |
 

@@ -42,7 +42,7 @@ WHO_HAS: Final[dict[str, frozenset[str]]] = {
     "manage_bookings": frozenset({SUPER_ADMIN, RECEPTION_ADMIN}),
     "review_ids": frozenset({SUPER_ADMIN, RECEPTION_ADMIN}),
     "delete_id_photos": frozenset({SUPER_ADMIN}),
-    "block_courts": frozenset({SUPER_ADMIN}),
+    "block_courts": frozenset({SUPER_ADMIN, RECEPTION_ADMIN}),
     "manage_setup": frozenset({SUPER_ADMIN}),
     "manage_staff": frozenset({SUPER_ADMIN}),
     "view_history": ALL_STAFF,
@@ -126,7 +126,7 @@ ENDPOINTS: Final[tuple[Endpoint, ...]] = (
     _row("PATCH", "/admin/users/{id}/verification", "review_ids", id=_UUID),
     _row("GET", "/admin/users/{id}/id-card/{side}", "review_ids", id=_UUID, side="front"),
     _row("DELETE", "/admin/users/{id}/id-card", "delete_id_photos", id=_UUID),
-    # Block courts [SA]
+    # Block courts [SA, RA]
     _row("GET", "/admin/blocks", "block_courts"),
     _row("POST", "/admin/blocks/preview", "block_courts"),
     _row("POST", "/admin/blocks", "block_courts"),

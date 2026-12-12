@@ -51,13 +51,13 @@ The older "v1 · …" pages (one booking = whole court, single admin role) are k
 | AD1 | Home — Super admin | "Needs you now" cards (IDs waiting, games starting soon, upcoming blocks), stat tiles, "New here?" hint. | Task-first: each card has one button; numbers second, each with a plain subtitle. |
 | AD2 | Today (live) with roster panel | Courts × hours board, "Now" column, "3/4" cells with segmented bars; roster panel with No-show per player, undo toast, "1 spot free", Cancel booking…. | Undo for no-shows; cancelling a player is a quieter action that needs a reason. |
 | AD3 | ID checks | Both photos side by side, what the student typed, 3-point checklist, Approve ID / Reject…, shortcuts A / R / →. | Compare in one view; next student opens automatically after approve. |
-| AD4 | Block courts (Super admin only) | Three questions (which courts, when, reason) and a clash check. | Shows exactly who is affected before saving: "Block & cancel 5 bookings". |
+| AD4 | Block courts (Super admin and Reception admin) | Three questions (which courts, when, reason) and a clash check. | Shows exactly who is affected before saving: "Block & cancel 5 bookings". |
 | AD5 | Staff & roles | Staff list with role tags; change role, remove. | Last Super admin can't be removed or demoted. |
 | AD6 | Add staff member (role picker) | AU email + 3 role cards ("Best for…", "Can…", "Can't…"). | Least privilege: View only pre-selected; button repeats the choice; Super admin asks once more. |
 | AD7 | Courts & spots | Courts per sport; Whole court / Shared spots; capacity stepper; open / closed. | Says that capacity changes apply to new bookings only. Not drawn yet: switching a court to Closed cancels its future bookings, so it must first warn how many bookings will be cancelled (like the block clash check — see [pages.md](./pages.md)). |
 | AD8 | Booking rules | Rules as sentences with value pills; amber "Not set yet"; sticky save bar. | Settings readable as plain rules; honest about undecided values. |
 | AD9 | History & export | Filters, booking history, Download spreadsheet. | Export in one click for month-end counts. |
-| AD10 | Home — Reception admin | AD1 without what the role can't do (no blocks). | Same layout for every role, minus hidden actions. |
+| AD10 | Home — Reception admin | AD1 without what the role can't do (IDs, games starting soon, upcoming blocks; no Setup prompts). | Same layout for every role, minus hidden actions. |
 | AD11 | Today — View only | AD2 with no buttons; gold "View only" tag and one plain sentence. | Hide, don't disable; the user always knows why there are no buttons. |
 
 ### 3.4 Staff · Mobile (page E)
@@ -69,7 +69,7 @@ The older "v1 · …" pages (one booking = whole court, single admin role) are k
 | AM4 | ID check — one at a time | Front / Back tabs, checklist, big Approve / Reject kept apart. | No swipe-to-approve — approving must be deliberate. |
 | AM5 | Reject — pick a reason | 5 one-tap reasons, short message for "other", preview of the student's message. | Staff see exactly what the student will read. |
 | AM6 | Approve several at once | Photo thumbnails, reminder to look first, exact count on the button. | Speed for the start of term without skipping the photos. |
-| AM7 | Block courts — Super admin | Upcoming and repeating blocks; New block. | List first; "New block" is the one primary button. |
+| AM7 | Block courts — Super admin and Reception admin | Upcoming and repeating blocks; New block. | List first; "New block" is the one primary button. |
 | AM8 | New block — step 2: when? | Start / end time, first day, repeat weekdays until a date. | One question per step. |
 | AM9 | New block — step 3: check & confirm | Reason and the clash count; "Block & cancel N bookings". | Impact shown on the button itself. |
 | AM10 | More — Super admin | The "More" group links for the role, plus Sign out. | Rare pages tucked away; frequent ones in the tabs. |

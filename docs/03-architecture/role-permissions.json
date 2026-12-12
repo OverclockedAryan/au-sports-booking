@@ -25,7 +25,13 @@
       "view_history",
       "view_audit_log"
     ],
-    "reception_admin": ["view_dashboard", "view_bookings", "manage_bookings", "view_history"],
+    "reception_admin": [
+      "view_dashboard",
+      "view_bookings",
+      "manage_bookings",
+      "block_courts",
+      "view_history"
+    ],
     "view_only": ["view_dashboard", "view_bookings", "view_history"]
   },
   "id_approver_permission": "review_ids",
@@ -53,6 +59,7 @@
       "view_bookings",
       "manage_bookings",
       "review_ids",
+      "block_courts",
       "view_history"
     ],
     "view_only": ["view_dashboard", "view_bookings", "view_history"]

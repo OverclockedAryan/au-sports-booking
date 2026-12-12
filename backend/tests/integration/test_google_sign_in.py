@@ -54,6 +54,7 @@ DEFAULT_SETTINGS = {
     "closing_time": "20:00",
     "slot_duration_mins": 60,
     "block_granularity_mins": 15,
+    "max_block_series_days": 183,
     "quota_scope": "per_sport",
     "max_courts_per_day": None,
     "enable_self_cancellation": True,
@@ -77,6 +78,7 @@ STAFF_PERMISSIONS = {
         "view_history",
     ],
     Role.RECEPTION_ADMIN: [
+        "block_courts",
         "manage_bookings",
         "review_ids",
         "view_bookings",

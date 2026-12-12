@@ -28,6 +28,7 @@ DEFAULT_SETTINGS = {
     "closing_time": "20:00",
     "slot_duration_mins": 60,
     "block_granularity_mins": 15,
+    "max_block_series_days": 183,
     "quota_scope": "per_sport",
     "max_courts_per_day": None,
     "enable_self_cancellation": True,
@@ -53,6 +54,7 @@ STAFF_PERMISSIONS = {
         "view_history",
     ],
     Role.RECEPTION_ADMIN: [
+        "block_courts",
         "manage_bookings",
         "review_ids",
         "view_bookings",
@@ -298,6 +300,7 @@ async def test_reception_admin_loses_review_ids_on_the_next_request(
     )
 
     assert (await _get_me(reception))["permissions"] == [
+        "block_courts",
         "manage_bookings",
         "view_bookings",
         "view_dashboard",
@@ -316,8 +319,8 @@ async def test_a_settings_change_shows_on_the_next_call(
     await db_session.execute(
         text(
             "UPDATE system_settings SET opening_time = '07:30', closing_time = '21:15', "
-            "slot_duration_mins = 45, block_granularity_mins = 30, quota_scope = 'per_court', "
-            "max_courts_per_day = 2, enable_self_cancellation = false, "
+            "slot_duration_mins = 45, block_granularity_mins = 30, max_block_series_days = 90, "
+            "quota_scope = 'per_court', max_courts_per_day = 2, enable_self_cancellation = false, "
             "self_cancel_cutoff_mins = 0, advance_booking_days = 1, no_show_after_mins = 5, "
             "default_daily_quota = 3, walk_in_cutoff_mins = 20 WHERE id = 1"
         )
@@ -328,6 +331,7 @@ async def test_a_settings_change_shows_on_the_next_call(
         "closing_time": "21:15",
         "slot_duration_mins": 45,
         "block_granularity_mins": 30,
+        "max_block_series_days": 90,
         "quota_scope": "per_court",
         "max_courts_per_day": 2,
         "enable_self_cancellation": False,

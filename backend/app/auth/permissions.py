@@ -88,7 +88,7 @@ ROLE_PERMISSIONS: Final[Mapping[Role, frozenset[Permission]]] = MappingProxyType
     {
         Role.STUDENT: frozenset(),
         Role.VIEW_ONLY: ALL_STAFF,
-        Role.RECEPTION_ADMIN: ALL_STAFF | {Permission.MANAGE_BOOKINGS},
+        Role.RECEPTION_ADMIN: ALL_STAFF | {Permission.MANAGE_BOOKINGS, Permission.BLOCK_COURTS},
         Role.SUPER_ADMIN: ALL_STAFF
         | {
             Permission.MANAGE_BOOKINGS,

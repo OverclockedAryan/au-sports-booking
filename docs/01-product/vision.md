@@ -15,7 +15,7 @@ A web-based BookMyShow-style booking system where:
 - Students reserve sports venues (Badminton, Table Tennis, Basketball, Football, Hockey, etc.) within configurable operating hours (default **8:00 AM – 8:00 PM IST**). Shared courts (e.g., a badminton court) have a set number of spots per slot and each student books their own spot, inviting friends with a link; other courts are booked as a whole.
 - Fair-usage limits (default **1 hour per sport per student per day**, configurable via `system_settings`) are enforced automatically.
 - Users are verified digitally by reception/admin staff from their AU ID card, and verification expires every 6 months (renewed at the Reception Desk, with the terms accepted again) so graduates lose access within 6 months at most.
-- Sports staff work in three roles — **Super admin** (full control: slot blocking for WSP sessions, Sonia ma'am's team training and maintenance, booking rules, courts and staff), **Reception admin** (ID checks, no-shows and day-to-day bookings), and **View only** (see everything, change nothing) — with booking history and usage analytics available to all of them.
+- Sports staff work in three roles — **Super admin** (full control: booking rules, courts, programmes, staff, court blocking and activity log), **Reception admin** (ID checks, court blocking for WSP/team training/maintenance, no-shows and day-to-day bookings), and **View only** (see everything, change nothing) — with booking history and usage analytics available to all of them.
 
 ## Target Users
 1. **Students** — Currently enrolled Ahmedabad University students (`@ahduni.edu.in`) booking sports facilities for same-day play.

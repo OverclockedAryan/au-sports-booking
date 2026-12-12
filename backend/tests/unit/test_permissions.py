@@ -53,6 +53,7 @@ EXPECTED_MATRIX: dict[str, set[str]] = {
         "view_bookings",
         "manage_bookings",
         "review_ids",
+        "block_courts",
         "view_history",
     },
     "view_only": {"view_dashboard", "view_bookings", "view_history"},
@@ -115,6 +116,13 @@ def test_role_permissions_is_read_only() -> None:
 @pytest.mark.parametrize("role", list(Role))
 def test_effective_matrix_with_default_settings(role: Role) -> None:
     assert permissions_for(User(role=role), _settings()) == EXPECTED_MATRIX[role.value]
+
+
+def test_reception_admin_has_block_courts_regardless_of_id_approvers() -> None:
+    reception = User(role=Role.RECEPTION_ADMIN)
+
+    assert Permission.BLOCK_COURTS in ROLE_PERMISSIONS[Role.RECEPTION_ADMIN]
+    assert Permission.BLOCK_COURTS in permissions_for(reception, _settings(["super_admin"]))
 
 
 # --- id_approver_roles ---------------------------------------------------------------------
@@ -189,10 +197,11 @@ def test_require_permission_refuses_unknown_values() -> None:
         require_permission(unknown)
 
 
-async def test_staff_with_the_permission_get_the_user_back() -> None:
+@pytest.mark.parametrize("needed", [Permission.MANAGE_BOOKINGS, Permission.BLOCK_COURTS])
+async def test_staff_with_the_permission_get_the_user_back(needed: Permission) -> None:
     user = User(role=Role.RECEPTION_ADMIN)
 
-    assert await require_permission(Permission.MANAGE_BOOKINGS)(user, _settings()) is user
+    assert await require_permission(needed)(user, _settings()) is user
 
 
 async def test_a_student_gets_forbidden_on_a_permission_route() -> None:
@@ -206,7 +215,8 @@ async def test_a_student_gets_forbidden_on_a_permission_route() -> None:
     ("role", "needed"),
     [
         (Role.VIEW_ONLY, Permission.MANAGE_BOOKINGS),
-        (Role.RECEPTION_ADMIN, Permission.BLOCK_COURTS),
+        (Role.VIEW_ONLY, Permission.BLOCK_COURTS),
+        (Role.RECEPTION_ADMIN, Permission.MANAGE_SETUP),
         (Role.RECEPTION_ADMIN, Permission.VIEW_AUDIT_LOG),
         (Role.VIEW_ONLY, Permission.REVIEW_IDS),
     ],
@@ -221,7 +231,7 @@ async def test_staff_without_the_permission_get_forbidden_role(
 
 
 async def test_every_listed_permission_is_needed() -> None:
-    dependency = require_permission(Permission.VIEW_DASHBOARD, Permission.BLOCK_COURTS)
+    dependency = require_permission(Permission.VIEW_DASHBOARD, Permission.MANAGE_SETUP)
 
     with pytest.raises(ApiError) as exc:
         await dependency(User(role=Role.RECEPTION_ADMIN), _settings())

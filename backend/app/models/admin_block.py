@@ -54,7 +54,8 @@ class AdminBlock(UUIDPrimaryKey, CreatedAt, Base):
     end_time: Mapped[datetime]
     # Shown to students ("Practice", "WSP") and copied into cancelled bookings; plain text.
     reason: Mapped[str] = mapped_column(Text)
-    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))  # the Super admin
+    # The staff member with BLOCK_COURTS who saved it: a Super admin or a Reception admin (#146).
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
 
     venue: Mapped[Venue] = relationship()
     creator: Mapped[User] = relationship()

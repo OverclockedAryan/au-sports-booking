@@ -141,12 +141,12 @@ async def test_harness_passes_when_every_row_is_protected_as_documented(
 async def test_harness_reports_a_route_with_the_wrong_permission(
     test_app: FastAPI, clients_by_role: dict[str, httpx.AsyncClient]
 ) -> None:
-    endpoint = _endpoint("GET", "/admin/blocks")
+    endpoint = _endpoint("GET", "/admin/staff")
     _add_route(test_app, "GET", endpoint.template, require_permission(Permission.VIEW_DASHBOARD))
 
     assert await mismatches(clients_by_role, endpoint) == [
-        'GET /admin/blocks as reception_admin: expected 403 FORBIDDEN_ROLE, got 200 {"ok":true}',
-        'GET /admin/blocks as view_only: expected 403 FORBIDDEN_ROLE, got 200 {"ok":true}',
+        'GET /admin/staff as reception_admin: expected 403 FORBIDDEN_ROLE, got 200 {"ok":true}',
+        'GET /admin/staff as view_only: expected 403 FORBIDDEN_ROLE, got 200 {"ok":true}',
     ]
 
 
@@ -311,25 +311,65 @@ async def test_a_role_change_applies_on_the_next_request(
     client_as: ClientAs,
     db_session: AsyncSession,
 ) -> None:
+    staff = _endpoint("POST", "/admin/staff")
     blocks = _endpoint("POST", "/admin/blocks")
     bookings = _endpoint("POST", "/bookings")
+    _add_route(test_app, "POST", staff.template, require_permission(Permission.MANAGE_STAFF))
     _add_route(test_app, "POST", blocks.template, require_permission(Permission.BLOCK_COURTS))
     _add_route(test_app, "POST", bookings.template, require_roles(Role.STUDENT))
     user = users_by_role[SUPER_ADMIN]
     client = client_as(user)  # the same session cookie throughout: no new sign-in
+    assert (await client.post(staff.url)).json() == OK
     assert (await client.post(blocks.url)).json() == OK
     assert (await client.post(bookings.url)).json() == FORBIDDEN_ROLE
 
     await _set_role(db_session, user.id, "reception_admin", "APPROVED")
-    assert (await client.post(blocks.url)).json() == FORBIDDEN_ROLE
+    assert (await client.post(staff.url)).json() == FORBIDDEN_ROLE
+    assert (await client.post(blocks.url)).json() == OK
 
     # Removed from staff: back to a pending student.
     await _set_role(db_session, user.id, "student", "PENDING")
+    assert (await client.post(staff.url)).json() == FORBIDDEN
     assert (await client.post(blocks.url)).json() == FORBIDDEN
     assert (await client.post(bookings.url)).json() == OK
 
     await _set_role(db_session, user.id, "super_admin", "APPROVED")
+    assert (await client.post(staff.url)).json() == OK
     assert (await client.post(blocks.url)).json() == OK
+
+
+@pytest.mark.db
+async def test_block_courts_follows_the_reception_admin_role_on_every_request(
+    test_app: FastAPI,
+    users_by_role: dict[str, User],
+    client_as: ClientAs,
+    db_session: AsyncSession,
+) -> None:
+    """#146: a Reception admin may block courts whatever ``id_approver_roles`` says, and loses
+    it on the next request once demoted to View only."""
+    blocks = [_endpoint(method, "/admin/blocks") for method in ("GET", "POST")]
+    for endpoint in blocks:
+        _add_route(
+            test_app,
+            endpoint.method,
+            endpoint.template,
+            require_permission(Permission.BLOCK_COURTS),
+        )
+    user = users_by_role[RECEPTION_ADMIN]
+    client = client_as(user)
+
+    await db_session.execute(text("UPDATE system_settings SET id_approver_roles = '{super_admin}'"))
+    for endpoint in blocks:
+        assert (await client.request(endpoint.method, endpoint.url)).json() == OK
+
+    await _set_role(db_session, user.id, "view_only", "APPROVED")
+    for endpoint in blocks:
+        resp = await client.request(endpoint.method, endpoint.url)
+        assert (resp.status_code, resp.json()) == (403, FORBIDDEN_ROLE)
+
+    await _set_role(db_session, user.id, "reception_admin", "APPROVED")
+    for endpoint in blocks:
+        assert (await client.request(endpoint.method, endpoint.url)).json() == OK
 
 
 # --- Dependency behaviour on real requests --------------------------------------------------

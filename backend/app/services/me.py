@@ -27,6 +27,7 @@ def build_me_settings(settings: SystemSettings) -> MeSettings:
         closing_time=_hhmm(settings.closing_time),
         slot_duration_mins=settings.slot_duration_mins,
         block_granularity_mins=settings.block_granularity_mins,
+        max_block_series_days=settings.max_block_series_days,
         quota_scope=settings.quota_scope,
         max_courts_per_day=settings.max_courts_per_day,
         enable_self_cancellation=settings.enable_self_cancellation,
