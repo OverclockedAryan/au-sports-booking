@@ -75,6 +75,12 @@ describe('ProfilePage (S12)', () => {
     expect(screen.getByText('ID approved')).toBeInTheDocument();
     expect(screen.getByText('30 June 2027')).toBeInTheDocument();
     expect(screen.getByText('BTech · joined 2024')).toBeInTheDocument();
+    // ADR-012: the same 6-month renewal for everyone, not the end of the programme.
+    expect(
+      screen.getByText(
+        "Everyone renews their ID check every 6 months. We'll email you a reminder before yours ends.",
+      ),
+    ).toBeInTheDocument();
 
     const rules = within(screen.getByRole('region', { name: 'How booking works' }))
       .getAllByRole('listitem')

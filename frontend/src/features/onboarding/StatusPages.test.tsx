@@ -75,6 +75,11 @@ describe('ReverifyPage (S13)', () => {
       makeMe({ verification_status: 'EXPIRED', verified_until: '2027-06-30' }),
     );
     expect(screen.getByText('30 June 2027')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Everyone renews their ID check every 6 months, so courts stay for current AU students\./,
+      ),
+    ).toBeInTheDocument();
     // The cancelled count isn't on /me yet (or is 0): no claim about cancelled bookings.
     expect(screen.queryByText(/were cancelled/)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Re-check my ID' })).toHaveAttribute(

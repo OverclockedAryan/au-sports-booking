@@ -1,6 +1,7 @@
 import { CalendarClock, IdCard, TriangleAlert } from 'lucide-react';
 import { useSession } from '@/auth/useSession';
 import { ButtonLink, Card } from '@/components/ui';
+import { ID_CHECK_RENEWAL_MONTHS } from '@/lib/constants';
 import { formatLongDate, istDateTime } from '@/lib/time';
 import { ActionBar } from './ActionBar';
 import { StatusHero } from './StatusHero';
@@ -42,7 +43,8 @@ export default function ReverifyPage() {
         ) : (
           'Your booking access has ended.'
         )}{' '}
-        Courts are kept for current students, so we check ID cards again from time to time.
+        Everyone renews their ID check every {ID_CHECK_RENEWAL_MONTHS} months, so courts stay for
+        current AU students.
       </StatusHero>
 
       {cancelledCount > 0 && endedOn && (
