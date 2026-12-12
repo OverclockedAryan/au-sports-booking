@@ -378,11 +378,19 @@ function DeletePhotosSheet({ student, onClose }: { student: AdminStudent; onClos
   const [error, setError] = useState<string | null>(null);
   const first = firstName(studentName(student));
 
+  // api-design.md: APPROVED / PENDING students go back to /onboarding (an APPROVED one loses
+  // access and their bookings); REVOKED / EXPIRED students keep their status and only lose photos.
+  const status = student.verification_status;
+  const endsAccess = status === 'APPROVED' || status === 'PENDING';
+
   async function submit() {
     try {
       await remove.mutateAsync(student.id);
       toast.show({
-        message: `${studentName(student)}'s ID photos were deleted. Their bookings were cancelled and we've emailed them.`,
+        message:
+          status === 'APPROVED'
+            ? `${studentName(student)}'s ID photos were deleted. Their bookings were cancelled and we've emailed them.`
+            : `${studentName(student)}'s ID photos were deleted.`,
       });
       onClose();
     } catch (e) {
@@ -400,7 +408,7 @@ function DeletePhotosSheet({ student, onClose }: { student: AdminStudent; onClos
       footer={
         <>
           <Button variant="danger" loading={remove.isPending} onClick={() => void submit()}>
-            Delete photos and end access
+            {endsAccess ? 'Delete photos and end access' : 'Delete photos'}
           </Button>
           <Button variant="secondary" onClick={onClose}>
             Keep photos
@@ -412,14 +420,24 @@ function DeletePhotosSheet({ student, onClose }: { student: AdminStudent; onClos
         {error && <Banner tone="danger" text={error} />}
         <ul className="list-disc space-y-1.5 pl-5 text-ink">
           <li>Both photos are deleted for good. This can&apos;t be undone.</li>
-          <li>
-            {first} goes back to waiting: their access end date and photo consent are cleared, and
-            they have to send new ID photos before booking again.
-          </li>
-          <li>
-            Every booking of theirs that hasn&apos;t ended yet is cancelled and goes back to their
-            daily limit. {first} gets an email about it.
-          </li>
+          {endsAccess ? (
+            <li>
+              {first} goes back to waiting: their access end date and photo consent are cleared, and
+              they have to send new ID photos before booking again.
+            </li>
+          ) : (
+            <li>
+              {first} stays {status === 'EXPIRED' ? 'expired' : 'rejected'} and still can&apos;t
+              book. Their photo consent is cleared, and they have to send new ID photos to be
+              checked again.
+            </li>
+          )}
+          {status === 'APPROVED' && (
+            <li>
+              Every booking of theirs that hasn&apos;t ended yet is cancelled and goes back to their
+              daily limit. {first} gets an email about it.
+            </li>
+          )}
         </ul>
       </div>
     </Sheet>

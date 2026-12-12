@@ -332,7 +332,8 @@ export function toMe(user: DbUser): Me {
     email: user.email,
     full_name: user.full_name ?? user.email,
     role: user.role,
-    verification_status: user.verification_status,
+    // The effective status: an approval past verified_until reads EXPIRED before the sweep runs.
+    verification_status: staff ? user.verification_status : effectiveStatus(user),
     verified_until: staff ? null : user.verified_until,
     // Only these three keys: GET /me does not send `is_active`.
     program: program
@@ -354,9 +355,18 @@ export function toMe(user: DbUser): Me {
       default_daily_quota: s.default_daily_quota,
       walk_in_cutoff_mins: s.walk_in_cutoff_mins,
     },
-    ...(staff ? { permissions: permissionsFor(user) } : {}),
-    rejection_reason: user.rejection_reason,
-    id_card_uploaded_at: user.id_card_uploaded_at,
+    // Every key is always present (MeResponse); students get [] and null for staff-only values.
+    permissions: permissionsFor(user),
+    id_card_uploaded_at: staff ? null : toIst(user.id_card_uploaded_at),
+    rejection:
+      !staff && user.verification_status === 'REVOKED'
+        ? {
+            // The mock keeps only the message; the API falls back to OTHER the same way.
+            reason_code: 'OTHER',
+            message: user.rejection_reason ?? '',
+            rejected_at: toIst(user.rejected_at),
+          }
+        : null,
   };
 }
 

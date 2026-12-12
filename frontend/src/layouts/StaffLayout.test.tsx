@@ -15,7 +15,7 @@ const SUMMARY: StaffHomeSummary = {
 function renderAs(role: StaffRole) {
   const queryClient = createTestQueryClient();
   queryClient.setQueryData(queryKeys.admin.home, SUMMARY);
-  // No `permissions` list → the role table fallback is used (same result as the server's list).
+  // makeMe gives staff the server's permission list for the role (as GET /me does).
   const me = makeMe({ role, full_name: 'Sonia Mehta', verified_until: null });
   renderRoutes(
     [

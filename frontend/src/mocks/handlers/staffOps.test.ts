@@ -365,4 +365,25 @@ describe('ID checks', () => {
       cancellation_reason: OFFICE_CANCEL_REASON.idPhotosDeleted,
     });
   });
+
+  it('keeps a REVOKED or EXPIRED student in their status and only removes the photos', async () => {
+    as('super_admin');
+    await deleteIdCardPhotos('u-student-expired');
+    await deleteIdCardPhotos('u-student-rejected');
+    const vikram = db.users.find((u) => u.id === 'u-student-expired')!;
+    const rohan = db.users.find((u) => u.id === 'u-student-rejected')!;
+    expect(vikram).toMatchObject({
+      verification_status: 'EXPIRED',
+      verified_until: addDays(mockToday(), -1),
+      id_card_uploaded_at: null,
+      id_card_consent_at: null,
+      onboarding_complete: false,
+    });
+    expect(rohan).toMatchObject({ verification_status: 'REVOKED', id_card_uploaded_at: null });
+    // No photos left: a second delete is 404.
+    await expect(errorOf(deleteIdCardPhotos('u-student-rejected'))).resolves.toEqual({
+      status: 404,
+      code: 'NOT_FOUND',
+    });
+  });
 });

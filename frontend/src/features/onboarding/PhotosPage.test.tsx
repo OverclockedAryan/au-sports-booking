@@ -139,7 +139,11 @@ describe('PhotosPage (S03)', () => {
       makeMe({
         id: 'u-rohan',
         verification_status: 'REVOKED',
-        rejection_reason: 'The photo is blurry.',
+        rejection: {
+          reason_code: 'PHOTO_UNCLEAR',
+          message: 'The photo is blurry.',
+          rejected_at: '2026-12-10T16:40:00+05:30',
+        },
       }),
     );
 

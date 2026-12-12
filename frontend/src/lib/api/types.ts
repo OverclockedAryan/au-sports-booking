@@ -79,21 +79,15 @@ export interface Me {
   onboarding_complete: boolean;
   settings: PublicSettings;
   /**
-   * Staff only: effective permissions computed by the server from the role matrix and
-   * `id_approver_roles`, as lowercase values ("view_dashboard", "block_courts", …) — see
-   * `Permission` in auth/permissions.ts. Read through `can()` / `useCan()`.
+   * Effective permissions computed by the server from the role matrix and `id_approver_roles`,
+   * as sorted lowercase values ("view_dashboard", "block_courts", …) — see `Permission` in
+   * auth/permissions.ts. Students get `[]`. Read through `can()` / `useCan()`.
    */
-  permissions?: string[];
-  /**
-   * The reason staff gave when rejecting the ID photos (status REVOKED); shown on S11.
-   * @deprecated The API sends `rejection.message` instead (api-design.md `GET /me`); pages still
-   * reading this field move to `rejection` in the frontend follow-up.
-   */
-  rejection_reason?: string | null;
-  /** When both ID photos were last sent (ISO 8601, IST; S04 "Sent"); null for staff. */
-  id_card_uploaded_at?: IsoDateTime | null;
+  permissions: string[];
+  /** When both ID photos were last sent (ISO 8601, IST; S04 "Sent"); null until then and for staff. */
+  id_card_uploaded_at: IsoDateTime | null;
   /** Set only while REVOKED (S11); plain text, never HTML; no staff name. Null otherwise. */
-  rejection?: MeRejection | null;
+  rejection: MeRejection | null;
 }
 
 export interface MeRejection {

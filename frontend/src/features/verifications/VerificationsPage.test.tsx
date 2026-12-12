@@ -294,6 +294,27 @@ describe('ID checks — other statuses', () => {
     });
   });
 
+  it('deleting an expired student\'s photos keeps them expired (no "end access")', async () => {
+    setViewport(1440);
+    const user = renderIdChecks('super_admin');
+    await reviewHeading('Riya Shah');
+    await user.click(screen.getByRole('button', { name: /^Expired/ }));
+    expect(await reviewHeading('Vikram Nair')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Delete ID photos…' }));
+    const sheet = screen.getByRole('alertdialog', { name: "Delete Vikram's ID photos?" });
+    expect(
+      within(sheet).getByText(/Vikram stays expired and still can't book/),
+    ).toBeInTheDocument();
+    expect(within(sheet).queryByText(/goes back to waiting/)).not.toBeInTheDocument();
+    expect(within(sheet).queryByText(/hasn't ended yet is cancelled/)).not.toBeInTheDocument();
+    await user.click(within(sheet).getByRole('button', { name: 'Delete photos' }));
+    expect(await screen.findByText("Vikram Nair's ID photos were deleted.")).toBeInTheDocument();
+    expect(findUser('u-student-expired')).toMatchObject({
+      verification_status: 'EXPIRED',
+      id_card_uploaded_at: null,
+    });
+  });
+
   it('shows the empty state when nobody is waiting', async () => {
     for (const u of db.users)
       if (u.verification_status === 'PENDING') u.onboarding_complete = false;

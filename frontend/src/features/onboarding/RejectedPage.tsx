@@ -12,7 +12,7 @@ import { StatusHero } from './StatusHero';
 export default function RejectedPage() {
   const { me } = useSession();
   if (!me) return null;
-  const reason = me.rejection_reason?.trim();
+  const reason = me.rejection?.message.trim();
 
   return (
     <div>

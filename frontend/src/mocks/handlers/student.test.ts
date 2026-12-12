@@ -77,7 +77,7 @@ describe('POST /me/onboarding', () => {
     as('student_rejected');
     const me = await submitOnboarding(input({ program_id: 7 }));
     expect(me.verification_status).toBe('PENDING');
-    expect(me.rejection_reason).toBeNull();
+    expect(me.rejection).toBeNull();
     expect(db.users.find((u) => u.id === 'u-student-rejected')!.is_resubmission).toBe(true);
   });
 
@@ -118,5 +118,35 @@ describe('POST /me/onboarding', () => {
     ).resolves.toEqual({ status: 400, code: 'INVALID_ID_CARD_FILE' });
     // Nothing changed after the failed attempts.
     expect(db.users.find((u) => u.id === 'u-student-new')!.onboarding_complete).toBe(false);
+  });
+});
+
+describe('GET /me', () => {
+  it('sends every MeResponse key: rejection while REVOKED, [] permissions for students', async () => {
+    as('student_rejected');
+    const me = (await getMe())!;
+    expect(me).toMatchObject({
+      verification_status: 'REVOKED',
+      permissions: [],
+      rejection: { reason_code: 'OTHER', message: expect.stringMatching(/blurry/) as string },
+    });
+    expect(me).not.toHaveProperty('rejection_reason');
+    expect(me.rejection?.rejected_at).toMatch(/\+05:30$/);
+
+    as('student_approved');
+    expect(await getMe()).toMatchObject({ rejection: null, permissions: [] });
+  });
+
+  it('reads an approval past verified_until as EXPIRED (effective status)', async () => {
+    db.users.find((u) => u.id === 'u-student-approved')!.verified_until = '2020-01-01';
+    as('student_approved');
+    expect((await getMe())!.verification_status).toBe('EXPIRED');
+  });
+
+  it('sends null ID-card fields and the permission list for staff', async () => {
+    as('super_admin');
+    const me = (await getMe())!;
+    expect(me).toMatchObject({ id_card_uploaded_at: null, rejection: null, verified_until: null });
+    expect(me.permissions.length).toBeGreaterThan(0);
   });
 });

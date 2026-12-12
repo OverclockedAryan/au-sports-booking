@@ -667,23 +667,34 @@ export const staffOpsHandlers = [
     if (user instanceof Response) return user;
     const student = findStudent(params.id);
     if (!student?.id_card_uploaded_at) return apiError(404, 'NOT_FOUND', 'No ID photos stored.');
+    const status = effectiveStatus(student);
     const before = {
-      verification_status: student.verification_status,
+      verification_status: status,
       verified_until: student.verified_until,
     };
+    // Both cases: the photos, the upload time and the consent go; without photos the student is
+    // back on /onboarding (never in the waiting queue).
     student.id_card_uploaded_at = null;
-    student.onboarding_complete = false;
-    student.verification_status = 'PENDING';
-    student.verified_until = null;
     student.id_card_consent_at = null;
+    student.onboarding_complete = false;
     delete student.id_card_photos;
     student.is_resubmission = false;
-    const now = mockNow().getTime();
-    const cancelled = cancelStudentBookings(
-      student.id,
-      (b) => ts(b.end_time) > now,
-      OFFICE_CANCEL_REASON.idPhotosDeleted,
-    );
+    let cancelled = 0;
+    if (status === 'APPROVED' || status === 'PENDING') {
+      // api-design.md: reset to PENDING and clear the end date; an APPROVED student loses access
+      // at once, so their bookings that haven't ended are cancelled (and emailed, in the real API).
+      student.verification_status = 'PENDING';
+      student.verified_until = null;
+      const now = mockNow().getTime();
+      cancelled = cancelStudentBookings(
+        student.id,
+        (b) => ts(b.end_time) > now,
+        OFFICE_CANCEL_REASON.idPhotosDeleted,
+      );
+    } else {
+      // REVOKED / EXPIRED: keep the status and verified_until; they already cannot book.
+      student.verification_status = status;
+    }
     logAudit({
       actor_id: user.id,
       actor_name: actorName(user),
@@ -693,7 +704,10 @@ export const staffOpsHandlers = [
       summary: `${actorName(user)} deleted ${student.full_name}'s ID photos on request.`,
       details: {
         before,
-        after: { verification_status: 'PENDING', verified_until: null },
+        after: {
+          verification_status: student.verification_status,
+          verified_until: student.verified_until,
+        },
         cancelled_bookings: cancelled,
       },
     });

@@ -1,2 +1,4 @@
 *.sh text eol=lf
 Dockerfile text eol=lf
+# Prettier enforces LF (frontend/.prettierrc.json), so keep LF in Windows checkouts too.
+frontend/** text=auto eol=lf

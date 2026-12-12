@@ -2,14 +2,20 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { render, type RenderOptions } from '@testing-library/react';
 import { type ReactElement, type ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider, type RouteObject } from 'react-router';
+import { rolePermissions } from '@/auth/permissions';
 import { SessionContext, type Session } from '@/auth/sessionContext';
 import { ToastProvider } from '@/components/ui';
 import type { Me } from '@/lib/api/types';
 import { isStaffRole } from '@/lib/api/types';
 
-/** A realistic `Me` for tests; override any field. */
+/**
+ * A realistic `Me` for tests; override any field. Like `GET /me`, `permissions` is the server's
+ * list for the role (default `id_approver_roles`), and `[]` for students.
+ */
 export function makeMe(overrides: Partial<Me> = {}): Me {
+  const role = overrides.role ?? 'student';
   return {
+    permissions: isStaffRole(role) ? [...rolePermissions(role)].sort() : [],
     id: 'u-test',
     email: 'test.user@ahduni.edu.in',
     full_name: 'Test User',
@@ -19,8 +25,8 @@ export function makeMe(overrides: Partial<Me> = {}): Me {
     program: { id: 1, name: 'BTech', duration_years: 4, is_active: true },
     admission_year: 2024,
     verified_until: '2027-05-31',
-    rejection_reason: null,
     id_card_uploaded_at: '2026-08-01T10:00:00+05:30',
+    rejection: null,
     settings: {
       opening_time: '08:00',
       closing_time: '20:00',
