@@ -1,0 +1,254 @@
+---
+title: "AU Sports Booking - backend layers and RBAC: routers, services and worker jobs, repositories (coding-standards.md, permissions.md section 4)"
+config:
+  theme: default
+  htmlLabels: false
+  # Fixed seed: shapes are otherwise drawn with random control points, so every export would differ.
+  handDrawnSeed: 1
+  class:
+    hideEmptyMembersBox: true
+  # Mermaid's class renderer reads its size settings from the state-diagram config block.
+  state:
+    useMaxWidth: false
+---
+%% Planned modules. Folders and the RBAC names come from coding-standards.md, permissions.md section 4
+%% and database.md; file and function names inside app/services and app/worker follow the
+%% implementation issues. Arrow = "calls / depends on" (solid, because Mermaid drops the dash pattern on long dashed edges).
+%% Router rows read "endpoint: dependency" (endpoints and tags from api-design.md); :id stands for {id}.
+%% Re-export after editing (from this folder), with the pinned versions:
+%%   npx -p @mermaid-js/mermaid-cli@12.2.0 -p mermaid@12.4.1 mmdc -i class-diagram.mmd -o class-diagram.svg -b white
+classDiagram
+    direction TB
+
+    namespace app_api_v1_routers {
+        class BookingsRouter["router: student pages"] {
+            <<router>>
+            +GET /slots: get_current_user()
+            +POST /bookings: require_roles(Role.STUDENT)
+            +POST /bookings/:id/cancel: require_roles(Role.STUDENT)
+            +POST /me/onboarding: require_roles(Role.STUDENT)
+        }
+        class AdminBookingsRouter["router /admin/bookings"] {
+            <<router>>
+            +GET /admin/bookings/today: require_permission(VIEW_BOOKINGS)
+            +GET /admin/bookings/roster: require_permission(VIEW_BOOKINGS)
+            +GET /admin/bookings/history: require_permission(VIEW_HISTORY)
+            +POST /admin/bookings/:id/override: require_permission(MANAGE_BOOKINGS)
+            +POST /admin/bookings/manual: require_permission(MANAGE_BOOKINGS)
+        }
+        class AdminBlocksRouter["router /admin/blocks"] {
+            <<router>>
+            +GET /admin/blocks: require_permission(BLOCK_COURTS)
+            +POST /admin/blocks/preview: require_permission(BLOCK_COURTS)
+            +POST /admin/blocks: require_permission(BLOCK_COURTS)
+            +PATCH, DELETE /admin/blocks/:id: require_permission(BLOCK_COURTS)
+        }
+        class AdminUsersRouter["router /admin/users"] {
+            <<router>>
+            +GET /admin/users: require_permission(REVIEW_IDS)
+            +POST /admin/users/bulk-approve: require_permission(REVIEW_IDS)
+            +PATCH /admin/users/:id/status: require_permission(REVIEW_IDS)
+            +PATCH /admin/users/:id/verification: require_permission(REVIEW_IDS)
+            +GET /admin/users/:id/id-card/:side: require_permission(REVIEW_IDS)
+            +DELETE /admin/users/:id/id-card: require_permission(DELETE_ID_PHOTOS)
+        }
+        class AdminStaffRouter["router /admin/staff"] {
+            <<router>>
+            +GET, POST /admin/staff: require_permission(MANAGE_STAFF)
+            +PATCH, DELETE /admin/staff/:id: require_permission(MANAGE_STAFF)
+        }
+        class AdminSettingsRouter["router /admin/settings"] {
+            <<router>>
+            +GET, PATCH /admin/settings: require_permission(MANAGE_SETUP)
+        }
+    }
+
+    namespace app_auth_rbac {
+        class PermissionDeps["app/auth/permissions.py"] {
+            <<module>>
+            +permissions_for(user, settings) frozenset~Permission~
+            +require_permission(*needed) Depends
+            +require_roles(*roles) Depends
+            student on /admin/* gets 403 FORBIDDEN
+            staff without the permission gets 403 FORBIDDEN_ROLE
+        }
+        class RolePermissions["ROLE_PERMISSIONS (role to permission map)"] {
+            <<map>>
+            ALL_STAFF = VIEW_DASHBOARD, VIEW_BOOKINGS, VIEW_HISTORY
+            student = none
+            view_only = ALL_STAFF
+            reception_admin = ALL_STAFF + MANAGE_BOOKINGS
+            super_admin = ALL_STAFF + MANAGE_BOOKINGS, DELETE_ID_PHOTOS
+            super_admin also = BLOCK_COURTS, MANAGE_SETUP, MANAGE_STAFF, VIEW_AUDIT_LOG
+            REVIEW_IDS = added by permissions_for for each role in id_approver_roles
+        }
+        class Role["Role (app/models/enums.py)"] {
+            <<enumeration>>
+            STUDENT = student
+            SUPER_ADMIN = super_admin
+            RECEPTION_ADMIN = reception_admin
+            VIEW_ONLY = view_only
+            STAFF_ROLES = the three staff roles
+        }
+        class Permission["Permission"] {
+            <<enumeration>>
+            VIEW_DASHBOARD
+            VIEW_BOOKINGS
+            MANAGE_BOOKINGS
+            REVIEW_IDS
+            DELETE_ID_PHOTOS
+            BLOCK_COURTS
+            MANAGE_SETUP
+            MANAGE_STAFF
+            VIEW_HISTORY
+            VIEW_AUDIT_LOG
+        }
+        class RequestDeps["request dependencies"] {
+            <<FastAPI Depends>>
+            +get_current_user() User
+            +get_settings() SystemSettings
+            +get_session() AsyncSession
+            role and id_approver_roles read from PostgreSQL on every request
+        }
+    }
+
+    namespace app_services {
+        class BookingService["services/booking.py"] {
+            <<service>>
+            +book_spot(session, student, venue_id, start, end, now) Booking
+            +override(booking_id, action, reason)
+            locks users NO KEY UPDATE, sports SHARE, venues UPDATE
+            one write path for book, manual book and undo no-show
+            NO_SHOW frees the spot, UNDO_NO_SHOW goes through book_spot locks
+        }
+        class BlocksService["services/blocks.py"] {
+            <<service>>
+            +preview, create, update, delete
+            recurrence expanded to one row per court per date
+            scope = single or series
+        }
+        class BlocksPreemption["services/blocks_preemption.py"] {
+            <<service>>
+            +lock_venues(session, venue_ids)
+            +find_affected_bookings(session, venue_ids, intervals, now, lock)
+            +preempt(session, intervals, venue_ids, reason, now) PreemptionResult
+        }
+        class VerificationService["services/verification.py"] {
+            <<service>>
+            +compute_verified_until(user, program, settings, today_ist)
+            +approve, bulk approve, reject or revoke, correct, extend
+            revoke and shortened expiry cancel future bookings
+        }
+        class StaffService["services/staff.py"] {
+            <<service>>
+            +add by email, change role, remove
+            locks super_admin rows ORDER BY id FOR NO KEY UPDATE
+            409 LAST_SUPER_ADMIN
+        }
+        class SettingsService["settings service (/admin/settings)"] {
+            <<service>>
+            PATCH locks the system_settings row FOR UPDATE, validates, audits
+            id_approver_roles validator lives in services/settings_rules.py
+            +validate_id_approver_roles(value) list~str~
+        }
+        class Notifications["services/notifications.py"] {
+            <<service>>
+            +enqueue_booking_cancelled(session, student, bookings, reason, cause)
+        }
+    }
+
+    namespace app_worker_jobs {
+        class OutboxWorker["worker/outbox.py"] {
+            <<worker loop>>
+            claims PENDING rows FOR UPDATE SKIP LOCKED
+            sends via services/email/sender.py over SMTP
+            exponential backoff, FAILED after EMAIL_MAX_ATTEMPTS
+            throttled by EMAIL_MAX_PER_MINUTE and EMAIL_DAILY_LIMIT
+        }
+        class DailyJobs["worker/scheduler.py and worker/jobs"] {
+            <<worker jobs>>
+            +expiry_reminders
+            +expire_verifications
+            +sweep_orphan_id_cards
+            daily at about 00:05 IST, one advisory lock per job
+        }
+    }
+
+    namespace app_repositories {
+        class LockRepos["repositories users, sports, venues"] {
+            <<repository>>
+            +get_user_for_no_key_update(session, user_id) User
+            +get_sport_for_share(session, sport_id) Sport
+            +get_venue_for_update(session, venue_id) Venue
+        }
+        class BookingsRepo["repositories/bookings.py"] {
+            <<repository>>
+            +count_confirmed_overlapping(session, venue_id, start, end) int
+            +taken_spot_numbers(session, venue_id, start, end) set~int~
+            +lowest_free_spot(taken, capacity) int
+        }
+        class AdminBlocksRepo["repositories/admin_blocks.py"] {
+            <<repository>>
+            +find_overlapping(session, venue_ids, start, end) list~AdminBlock~
+            +list_for_day(session, venue_ids, block_date) list~AdminBlock~
+            +list_series(session, recurrence_group_id) list~AdminBlock~
+        }
+        class SettingsRepo["repositories/system_settings.py"] {
+            <<repository>>
+            +get_system_settings(session, for_update) SystemSettings
+        }
+        class OutboxRepo["repositories/email_outbox.py"] {
+            <<repository>>
+            +enqueue_email(session, to_email, template, payload) EmailOutbox
+            flushes in the caller's transaction, never commits
+        }
+        class AuditRepo["repositories/audit_logs.py"] {
+            <<repository>>
+            +add_audit_log(session, actor_id, action, target_type, target_id, before, after) AuditLog
+            flushes in the caller's transaction, never commits
+        }
+    }
+
+    BookingsRouter --> PermissionDeps
+    AdminBookingsRouter --> PermissionDeps
+    AdminBlocksRouter --> PermissionDeps
+    AdminUsersRouter --> PermissionDeps
+    AdminStaffRouter --> PermissionDeps
+    AdminSettingsRouter --> PermissionDeps
+    PermissionDeps --> RolePermissions
+    PermissionDeps --> RequestDeps
+    RolePermissions --> Role
+    RolePermissions --> Permission
+    RequestDeps --> SettingsRepo : get_settings
+
+    BookingsRouter --> BookingService
+    AdminBookingsRouter --> BookingService
+    AdminBlocksRouter --> BlocksService
+    AdminUsersRouter --> VerificationService
+    AdminStaffRouter --> StaffService
+    AdminSettingsRouter --> SettingsService
+
+    BookingService --> LockRepos
+    BookingService --> BookingsRepo
+    BookingService --> AdminBlocksRepo
+    BookingService --> AuditRepo
+    BookingService --> Notifications : staff CANCEL
+    BlocksService --> BlocksPreemption
+    BlocksService --> AdminBlocksRepo
+    BlocksService --> AuditRepo
+    BlocksPreemption --> Notifications
+    VerificationService --> LockRepos
+    VerificationService --> BookingsRepo : cancel bookings
+    VerificationService --> OutboxRepo
+    VerificationService --> AuditRepo
+    VerificationService --> Notifications
+    StaffService --> LockRepos
+    StaffService --> AuditRepo
+    SettingsService --> SettingsRepo
+    SettingsService --> AuditRepo
+    Notifications --> OutboxRepo
+
+    OutboxWorker --> OutboxRepo
+    DailyJobs --> LockRepos
+    DailyJobs --> BookingsRepo : expiry sweep
+    DailyJobs --> OutboxRepo
