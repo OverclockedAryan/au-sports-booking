@@ -1,0 +1,162 @@
+---
+title: "AU Sports Booking - PostgreSQL 16 schema from docs/03-architecture/database.md. Columns marked NULL are nullable; unmarked columns are NOT NULL. Solid line = NOT NULL foreign key, dashed line = nullable foreign key. UNIQUE, CHECK, EXCLUDE and TRIGGER rows are constraints, not columns; only the main named constraints are shown (database.md lists them all, with every index)."
+config:
+  theme: default
+  htmlLabels: false
+  # Fixed seed: shapes are otherwise drawn with random control points, so every export would differ.
+  handDrawnSeed: 1
+  er:
+    useMaxWidth: false
+    layoutDirection: TB
+---
+%% Re-export after editing (from this folder), with the pinned versions:
+%%   npx -p @mermaid-js/mermaid-cli@12.2.0 -p mermaid@12.4.1 mmdc -i er-diagram.mmd -o er-diagram.svg -b white
+erDiagram
+    system_settings {
+        int id PK "singleton: CHECK id = 1"
+        time opening_time "default 08:00 IST"
+        time closing_time "default 20:00 IST"
+        int slot_duration_mins "default 60"
+        int block_granularity_mins "default 15"
+        int max_block_series_days "default 183"
+        varchar(10) quota_scope "per_sport | per_court, default per_sport"
+        int default_daily_quota "default 1"
+        int max_courts_per_day "NULL = unlimited (default)"
+        int walk_in_cutoff_mins "default 15"
+        boolean enable_self_cancellation "default true"
+        int self_cancel_cutoff_mins "default 30"
+        int advance_booking_days "default 0 = same day"
+        int no_show_after_mins "default 10"
+        text[] id_approver_roles "default {super_admin,reception_admin}"
+        int verification_validity_months "NULL, no default"
+        smallint academic_year_end_month "NULL, no default"
+        smallint academic_year_end_day "NULL, no default"
+        int expiry_reminder_days "default 30"
+        uuid updated_by FK "NULL, users.id, last Super admin to save"
+        timestamptz updated_at "default now()"
+        CHECK ck_system_settings_id_approver_roles_valid "super_admin always in, only super_admin and reception_admin"
+    }
+
+    programs {
+        serial id PK
+        varchar(100) name UK "uq_programs_name"
+        smallint duration_years "CHECK 1..10"
+        boolean is_active "default true"
+    }
+
+    users {
+        uuid id PK
+        varchar(320) email UK "uq_users_email, stored lowercase"
+        varchar(200) full_name "NULL until first sign-in"
+        int program_id FK "NULL, programs.id"
+        smallint admission_year "NULL"
+        text id_card_front_path "NULL, relative random .webp path"
+        text id_card_back_path "NULL, set and cleared with the front path"
+        timestamptz id_card_uploaded_at "NULL"
+        timestamptz id_card_consent_at "NULL, required while photos are stored"
+        varchar(20) role "student | super_admin | reception_admin | view_only, default student"
+        varchar(10) verification_status "PENDING | APPROVED | REVOKED | EXPIRED, default PENDING"
+        date verified_until "NULL for staff, required for APPROVED students"
+        timestamptz expiry_reminder_sent_at "NULL"
+        uuid approved_by FK "NULL, users.id"
+        timestamptz approved_at "NULL"
+        varchar(30) rejection_code "NULL, PHOTO_UNCLEAR | NOT_AU_ID | NAME_MISMATCH | PROGRAM_YEAR_MISMATCH | OTHER"
+        text rejection_message "NULL, required for OTHER"
+        timestamptz rejected_at "NULL"
+        uuid rejected_by FK "NULL, users.id"
+        timestamptz last_sign_in_at "NULL = never signed in"
+        timestamptz created_at "default now()"
+        CHECK ck_users_approved_student_has_expiry "APPROVED student has verified_until"
+        CHECK ck_users_staff_always_approved "staff: APPROVED, verified_until NULL"
+        CHECK ck_users_id_card_paths_together "front and back set together"
+        CHECK ck_users_id_card_requires_consent "photos need id_card_consent_at"
+    }
+
+    sports {
+        serial id PK
+        varchar(50) name UK "uq_sports_name"
+        int daily_quota_override "NULL or >= 1"
+        int slot_duration_override "NULL or > 0, minutes"
+        boolean is_active "default true"
+    }
+
+    venues {
+        serial id PK "a court in the UI"
+        int sport_id FK "sports.id"
+        varchar(100) name
+        smallint capacity "players per slot, default 1, CHECK >= 1"
+        boolean is_active "default true"
+        UNIQUE uq_venues_sport_id_name "(sport_id, name)"
+    }
+
+    bookings {
+        uuid id PK "one row = one player's spot"
+        uuid user_id FK "users.id, the student"
+        int venue_id FK "venues.id"
+        int sport_id FK "sports.id, copied from the court"
+        date booking_date "IST date of start_time"
+        timestamptz start_time
+        timestamptz end_time
+        smallint spot_no "1..capacity, lowest free, set by the server"
+        varchar(20) status "CONFIRMED | CANCELLED_BY_USER | CANCELLED_BY_ADMIN | NO_SHOW, default CONFIRMED"
+        text cancellation_reason "NULL, required for CANCELLED_BY_ADMIN"
+        timestamptz no_show_at "NULL, set when status = NO_SHOW"
+        uuid no_show_by FK "NULL, users.id, staff who marked it"
+        timestamptz created_at "default now(), starts the 3-minute grace window"
+        UNIQUE uq_bookings_venue_start_user "(venue_id, start_time, user_id) WHERE status = 'CONFIRMED'"
+        UNIQUE uq_bookings_venue_start_spot "(venue_id, start_time, spot_no) WHERE status = 'CONFIRMED'"
+        CHECK ck_bookings_time_order "start_time < end_time"
+        CHECK ck_bookings_no_show_at "(status = 'NO_SHOW') = (no_show_at IS NOT NULL)"
+    }
+
+    admin_blocks {
+        uuid id PK "one row per court per date"
+        int venue_id FK "venues.id"
+        uuid recurrence_group_id "NULL = one-off, else shared by a recurring series"
+        date block_date "IST date"
+        timestamptz start_time
+        timestamptz end_time
+        text reason "shown to students, copied to cancellation_reason"
+        uuid created_by FK "users.id, the Super admin"
+        timestamptz created_at "default now()"
+        EXCLUDE ex_admin_blocks_no_overlap "per court: gist (venue_id WITH =, tstzrange(start_time, end_time) WITH &&), btree_gist"
+        CHECK ck_admin_blocks_time_order "start_time < end_time"
+        CHECK ck_admin_blocks_reason_not_blank "length(btrim(reason)) > 0"
+    }
+
+    audit_logs {
+        uuid id PK
+        uuid actor_id FK "users.id, the staff member"
+        varchar(64) action_type "AuditAction, no CHECK"
+        varchar(32) target_type "AuditTarget, no CHECK"
+        varchar(64) target_id "target id as text"
+        jsonb details "default {}, before / after, reason, effective_at"
+        timestamptz created_at "default now()"
+        TRIGGER trg_audit_logs_append_only "BEFORE UPDATE OR DELETE: raises, rows are append-only"
+    }
+
+    email_outbox {
+        uuid id PK
+        varchar(320) to_email "stored lowercase, no FK"
+        varchar(40) template "VERIFICATION_APPROVED | VERIFICATION_REVOKED | VERIFICATION_EXPIRING | BOOKING_CANCELLED_BY_ADMIN"
+        jsonb payload "default {}, template variables only"
+        varchar(10) status "PENDING | SENT | FAILED, default PENDING"
+        int attempts "default 0"
+        timestamptz next_attempt_at "default now()"
+        text last_error "NULL"
+        timestamptz created_at "default now()"
+        timestamptz sent_at "NULL"
+    }
+
+    programs |o..o{ users : "program_id"
+    users |o..o{ users : "approved_by"
+    users |o..o{ users : "rejected_by"
+    users |o..o{ system_settings : "updated_by"
+    sports ||--o{ venues : "sport_id"
+    users ||--o{ bookings : "user_id"
+    venues ||--o{ bookings : "venue_id"
+    sports ||--o{ bookings : "sport_id"
+    users |o..o{ bookings : "no_show_by"
+    venues ||--o{ admin_blocks : "venue_id"
+    users ||--o{ admin_blocks : "created_by"
+    users ||--o{ audit_logs : "actor_id"
