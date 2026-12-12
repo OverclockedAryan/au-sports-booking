@@ -93,6 +93,12 @@ export interface Me {
   id_card_uploaded_at: IsoDateTime | null;
   /** Set only while REVOKED (S11); plain text, never HTML; no staff name. Null otherwise. */
   rejection: MeRejection | null;
+  /**
+   * Re-verify page (S13). TODO(contract): added to `GET /me` by #43; not on `main` yet, so both
+   * may be absent. Until then the page falls back to `verified_until` and hides the cancelled count.
+   */
+  expired_on?: IsoDate | null;
+  cancelled_after_expiry_count?: number | null;
 }
 
 export interface MeRejection {

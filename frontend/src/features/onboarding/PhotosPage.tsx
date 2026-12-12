@@ -1,26 +1,24 @@
 import { Info, MessageCircle, Send } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
-import { Link, Navigate, useNavigate } from 'react-router';
+import { Navigate, useNavigate } from 'react-router';
 import { useSession } from '@/auth/useSession';
 import { Banner, Button, Checkbox, PageHeader } from '@/components/ui';
-import { isApiError } from '@/lib/api/client';
-import { getErrorMessage } from '@/lib/api/errors';
 import type { IdCardSide, Me } from '@/lib/api/types';
 import { ActionBar } from './ActionBar';
 import {
   clearOnboardingDraft,
   completeDetails,
   loadPhotoDraft,
-  revokePreview,
   savePhotoDraft,
   type OnboardingDetails,
   type PhotoSet,
 } from './draft';
 import { IdPhotoTile } from './IdPhotoTile';
 import { PhotoTipsRow } from './PhotoTips';
-import { PhotoError, prepareIdPhoto } from './prepareIdPhoto';
+import { PhotoError, prepareIdPhoto, UNREADABLE_MESSAGE } from './imagePipeline';
 import { useSubmitOnboarding } from './queries';
+import { mapSubmitError } from './submitErrors';
 
 const SIDES: readonly IdCardSide[] = ['front', 'back'];
 
@@ -63,41 +61,47 @@ function PhotosForm({ me, details }: { me: Me; details: OnboardingDetails }) {
   const submitErrorRef = useRef<HTMLDivElement>(null);
   /** Latest pick per side, so a slow earlier pick can't overwrite a newer one. */
   const picks = useRef<Record<IdCardSide, number>>({ front: 0, back: 0 });
+  /** One photo at a time (memory on low-end phones): picks wait for the one before. */
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  /**
+   * Set from the first tap until the request settles: `submit.isPending` (and the disabled
+   * button) only arrive with the next render, too late for a quick second tap.
+   */
+  const sending = useRef(false);
 
-  async function handleFile(side: IdCardSide, file: File) {
+  function handleFile(side: IdCardSide, file: File) {
     const pick = ++picks.current[side];
     const isLatest = () => picks.current[side] === pick;
     setProcessing((current) => ({ ...current, [side]: true }));
     setPhotoErrors((current) => ({ ...current, [side]: undefined }));
-    try {
-      const blob = await prepareIdPhoto(file, side);
-      if (!isLatest()) return;
-      const previewUrl =
-        typeof URL.createObjectURL === 'function' ? URL.createObjectURL(blob) : null;
-      // The draft module is always current, so two sides finishing together can't clobber each other.
-      const latest = loadPhotoDraft(me.id);
-      revokePreview(latest[side]);
-      const next: PhotoSet = { ...latest, [side]: { blob, previewUrl } };
-      savePhotoDraft(me.id, next);
-      setPhotos(next);
-    } catch (error) {
-      if (!isLatest()) return;
-      setPhotoErrors((current) => ({
-        ...current,
-        [side]:
-          error instanceof PhotoError
-            ? error.message
-            : "We couldn't read this photo. Please take it again.",
-      }));
-    } finally {
-      if (isLatest()) setProcessing((current) => ({ ...current, [side]: false }));
-    }
+    queue.current = queue.current.then(async () => {
+      try {
+        if (!isLatest()) return;
+        const prepared = await prepareIdPhoto(file);
+        if (!isLatest()) return;
+        const next: PhotoSet = { ...loadPhotoDraft(me.id), [side]: prepared };
+        savePhotoDraft(me.id, next);
+        setPhotos(next);
+        // Drops a "still getting ready" message from a Send tapped meanwhile.
+        setPhotoErrors((current) => ({ ...current, [side]: undefined }));
+      } catch (error) {
+        if (!isLatest()) return;
+        setPhotoErrors((current) => ({
+          ...current,
+          [side]: error instanceof PhotoError ? error.message : UNREADABLE_MESSAGE,
+        }));
+      } finally {
+        if (isLatest()) setProcessing((current) => ({ ...current, [side]: false }));
+      }
+    });
   }
 
   function handleSubmit() {
+    if (sending.current) return;
     const missing: SideErrors = {};
     for (const side of SIDES) {
-      if (photos[side]) continue;
+      // A retake still getting ready must not send the photo it replaces.
+      if (photos[side] && !processing[side]) continue;
       missing[side] = processing[side]
         ? 'This photo is still getting ready. Wait a moment, then try again.'
         : `Add a photo of the ${side} of your ID card.`;
@@ -116,21 +120,36 @@ function PhotosForm({ me, details }: { me: Me; details: OnboardingDetails }) {
       return;
     }
 
+    sending.current = true;
     submit.mutate(
       {
         program_id: details.program_id,
         admission_year: details.admission_year,
         consent: true,
-        front_image: photos.front!.blob,
-        back_image: photos.back!.blob,
+        front_image: photos.front!,
+        back_image: photos.back!,
       },
       {
         onSuccess: () => {
           clearOnboardingDraft();
           void navigate('/pending', { replace: true });
         },
-        onError: () => {
-          requestAnimationFrame(() => submitErrorRef.current?.focus());
+        onError: (error) => {
+          const failure = mapSubmitError(error);
+          if (failure.kind === 'details') {
+            void navigate('/onboarding/details', { state: { notice: failure.message } });
+          } else if (failure.kind === 'photos') {
+            setPhotoErrors((current) => ({
+              ...current,
+              ...Object.fromEntries(failure.sides.map((side) => [side, failure.message])),
+            }));
+            requestAnimationFrame(() => tileRefs[failure.sides[0]].current?.focus());
+          } else {
+            requestAnimationFrame(() => submitErrorRef.current?.focus());
+          }
+        },
+        onSettled: () => {
+          sending.current = false;
         },
       },
     );
@@ -171,7 +190,7 @@ function PhotosForm({ me, details }: { me: Me; details: OnboardingDetails }) {
             processing={processing[side]}
             error={photoErrors[side]}
             buttonRef={tileRefs[side]}
-            onSelectFile={(file) => void handleFile(side, file)}
+            onSelectFile={(file) => handleFile(side, file)}
           />
         ))}
       </div>
@@ -192,22 +211,12 @@ function PhotosForm({ me, details }: { me: Me; details: OnboardingDetails }) {
         {RETENTION_TEXT}
       </p>
 
-      {submit.isError && (
+      {submit.isError && mapSubmitError(submit.error).kind !== 'photos' && (
         <div ref={submitErrorRef} tabIndex={-1} className="mt-5 rounded-xl">
           <Banner
             tone="danger"
             title="Your photos weren't sent"
-            text={getErrorMessage(submit.error)}
-            action={
-              isApiError(submit.error, 'INVALID_ONBOARDING') && (
-                <Link
-                  to="/onboarding/details"
-                  className="inline-flex min-h-11 items-center font-semibold text-au-red underline underline-offset-2"
-                >
-                  Check your details
-                </Link>
-              )
-            }
+            text={mapSubmitError(submit.error).message}
           />
         </div>
       )}
@@ -221,7 +230,7 @@ function PhotosForm({ me, details }: { me: Me; details: OnboardingDetails }) {
         }
       >
         <Button fullWidth leadingIcon={Send} loading={submit.isPending} onClick={handleSubmit}>
-          Send for approval
+          {submit.isPending ? 'Sending…' : 'Send for approval'}
         </Button>
       </ActionBar>
     </div>

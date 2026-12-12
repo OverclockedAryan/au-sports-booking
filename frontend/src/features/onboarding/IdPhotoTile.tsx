@@ -1,16 +1,16 @@
 import { Camera, CircleAlert, CircleCheck, IdCard, RotateCw } from 'lucide-react';
-import { useId, useRef, type Ref } from 'react';
+import { useEffect, useId, useRef, useState, type Ref } from 'react';
 import { Spinner } from '@/components/ui';
 import type { IdCardSide } from '@/lib/api/types';
 import { cn } from '@/lib/cn';
-import type { PreparedPhoto } from './draft';
 
-/** What the file picker offers. HEIC/HEIF are converted on the device before upload. */
-export const PHOTO_ACCEPT = 'image/jpeg,image/png,image/webp,image/heic,image/heif,.heic,.heif';
+/** What the file picker offers. No `capture`, so phones offer the camera and the gallery. */
+export const PHOTO_ACCEPT = 'image/*,.heic,.heif';
 
 export interface IdPhotoTileProps {
   side: IdCardSide;
-  photo: PreparedPhoto | undefined;
+  /** The prepared file; the tile makes (and revokes) its own thumbnail URL. */
+  photo: Blob | undefined;
   /** The picked file is being converted/compressed. */
   processing: boolean;
   /** Plain-English problem with this side (missing on submit, unreadable file, …). */
@@ -37,6 +37,20 @@ export function IdPhotoTile({
   const sideWord = side === 'front' ? 'front' : 'back';
   const SideWord = side === 'front' ? 'Front' : 'Back';
   const openPicker = () => inputRef.current?.click();
+  const [preview, setPreview] = useState<{ blob: Blob; url: string } | null>(null);
+  const [brokenUrl, setBrokenUrl] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!photo || typeof URL.createObjectURL !== 'function') return;
+    const url = URL.createObjectURL(photo);
+    // Syncs React with an external resource (a blob URL) that must be revoked on cleanup.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setPreview({ blob: photo, url });
+    return () => {
+      URL.revokeObjectURL(url); // replaced or unmounted
+    };
+  }, [photo]);
+  const previewUrl = preview && preview.blob === photo ? preview.url : null;
 
   const input = (
     <input
@@ -66,12 +80,15 @@ export function IdPhotoTile({
 
   if (processing) {
     return (
-      <div className="flex min-h-36 items-center justify-center gap-3 rounded-xl border-2 border-line bg-white p-5 text-charcoal">
+      <div className="flex min-h-36 flex-col items-center justify-center rounded-xl border-2 border-line bg-white p-5 text-charcoal">
         {input}
-        <Spinner size={24} label={null} className="text-au-red" />
-        <p role="status" className="font-semibold">
-          Getting your {sideWord} photo ready…
-        </p>
+        <div className="flex items-center gap-3">
+          <Spinner size={24} label={null} className="text-au-red" />
+          <p role="status" className="font-semibold">
+            Getting your photo ready…
+          </p>
+        </div>
+        {errorLine}
       </div>
     );
   }
@@ -84,9 +101,10 @@ export function IdPhotoTile({
         {input}
         <div className="flex items-center gap-4">
           <div className="flex h-28 w-36 shrink-0 items-center justify-center overflow-hidden rounded-lg bg-booked text-slate sm:w-44">
-            {photo.previewUrl ? (
+            {previewUrl && brokenUrl !== previewUrl ? (
               <img
-                src={photo.previewUrl}
+                onError={() => setBrokenUrl(previewUrl)}
+                src={previewUrl}
                 alt={`${SideWord} of your ID card, as you took it`}
                 className="size-full object-cover"
               />

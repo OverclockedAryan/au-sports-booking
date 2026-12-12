@@ -1,11 +1,13 @@
+import { http, HttpResponse } from 'msw';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { isApiError } from '@/lib/api/client';
+import { apiFetch, isApiError } from '@/lib/api/client';
 import { getMe, submitOnboarding } from '@/lib/api/endpoints';
 import type { Me, OnboardingInput } from '@/lib/api/types';
 import { db, resetDb } from '../db';
 import { server } from '../node';
 import { setPersonaId, type PersonaId } from '../personas';
-import { ensureMockCsrfCookie } from '../utils';
+import { toMe } from '../rules';
+import { api, ensureMockCsrfCookie } from '../utils';
 
 /**
  * jsdom's FormData/File/Blob don't work with Node's fetch (which MSW intercepts in tests), so this
@@ -41,6 +43,16 @@ function input(overrides: Partial<OnboardingInput> = {}): OnboardingInput {
     back_image: photo(),
     ...overrides,
   };
+}
+
+async function messageOf(promise: Promise<unknown>) {
+  try {
+    await promise;
+  } catch (error) {
+    if (isApiError(error)) return `${error.code}: ${error.message}`;
+    throw error;
+  }
+  throw new Error('expected the request to fail');
 }
 
 async function errorOf(promise: Promise<unknown>) {
@@ -118,6 +130,101 @@ describe('POST /me/onboarding', () => {
     ).resolves.toEqual({ status: 400, code: 'INVALID_ID_CARD_FILE' });
     // Nothing changed after the failed attempts.
     expect(db.users.find((u) => u.id === 'u-student-new')!.onboarding_complete).toBe(false);
+  });
+
+  // The pages show these messages and pick the tile from "front"/"back" in them, so the mock
+  // answers exactly as backend/app/api/v1/me.py, services/onboarding.py and id_card_images.py.
+  it("answers with the real API's codes and messages, in the API's order", async () => {
+    /** The multipart body as the page sends it, minus `omit`. */
+    function rawForm(omit: string[] = []) {
+      const form = new FormData();
+      const fields: Record<string, string | Blob> = {
+        program_id: '1',
+        admission_year: '2025',
+        consent: 'true',
+        front_image: photo(),
+        back_image: photo(),
+      };
+      for (const [key, value] of Object.entries(fields)) {
+        if (omit.includes(key)) continue;
+        if (typeof value === 'string') form.append(key, value);
+        else form.append(key, value, `${key}.jpg`);
+      }
+      return messageOf(apiFetch('/me/onboarding', { method: 'POST', body: form }));
+    }
+
+    as('student_new');
+    await expect(rawForm(['back_image'])).resolves.toBe(
+      'INVALID_ID_CARD_FILE: The back photo is missing. Please choose one.',
+    );
+    await expect(rawForm(['consent'])).resolves.toBe(
+      'INVALID_ONBOARDING: Please tick the box to agree to us keeping your photos.',
+    );
+    await expect(messageOf(submitOnboarding(input({ program_id: 999 })))).resolves.toBe(
+      'INVALID_ONBOARDING: Choose your programme from the list.',
+    );
+    await expect(messageOf(submitOnboarding(input({ admission_year: 1990 })))).resolves.toBe(
+      'INVALID_ONBOARDING: Choose the year you joined AU.',
+    );
+    await expect(
+      messageOf(submitOnboarding(input({ front_image: photo('image/jpeg', 0) }))),
+    ).resolves.toBe('INVALID_ID_CARD_FILE: The front photo is empty. Please choose a photo.');
+    await expect(
+      messageOf(submitOnboarding(input({ front_image: photo('image/jpeg', 5 * 1024 * 1024 + 1) }))),
+    ).resolves.toBe(
+      'INVALID_ID_CARD_FILE: The front photo is too big. Please use a photo under 5 MB.',
+    );
+    // The type error names no side (the server sniffs the bytes), so both tiles show it.
+    await expect(
+      messageOf(submitOnboarding(input({ back_image: photo('image/gif') }))),
+    ).resolves.toBe('INVALID_ID_CARD_FILE: Please send a JPEG, PNG, WebP or HEIC photo.');
+
+    as('student_approved');
+    await expect(messageOf(submitOnboarding(input()))).resolves.toBe(
+      'INVALID_ONBOARDING: Your ID is already approved.',
+    );
+    // The photos are read before the caller's status is checked.
+    await expect(rawForm(['front_image'])).resolves.toBe(
+      'INVALID_ID_CARD_FILE: The front photo is missing. Please choose one.',
+    );
+  });
+
+  it('gets each photo with a file name that matches its type', async () => {
+    as('student_new');
+    const names: Record<string, string> = {};
+    server.use(
+      http.post(api('/me/onboarding'), async ({ request }) => {
+        const form = await request.formData();
+        for (const key of ['front_image', 'back_image']) {
+          names[key] = (form.get(key) as File).name;
+        }
+        expect([...form.keys()].sort()).toEqual([
+          'admission_year',
+          'back_image',
+          'consent',
+          'front_image',
+          'program_id',
+        ]);
+        expect(form.get('consent')).toBe('true');
+        return HttpResponse.json(toMe(db.users.find((u) => u.id === 'u-student-new')!));
+      }),
+    );
+    await submitOnboarding(input({ front_image: photo('image/heic'), back_image: photo('') }));
+    expect(names).toEqual({ front_image: 'front.heic', back_image: 'back.jpg' });
+    await submitOnboarding(
+      input({ front_image: photo('image/png'), back_image: photo('image/webp') }),
+    );
+    expect(names).toEqual({ front_image: 'front.png', back_image: 'back.webp' });
+  });
+});
+
+describe('POST /me/onboarding with the effective status', () => {
+  it('lets a student whose approval has lapsed (before the sweep) send new photos', async () => {
+    as('student_approved');
+    // Still APPROVED in the row, but verified_until has passed: the API reads it as EXPIRED.
+    db.users.find((u) => u.id === 'u-student-approved')!.verified_until = '2020-01-01';
+    const me = await submitOnboarding(input());
+    expect(me.verification_status).toBe('PENDING');
   });
 });
 

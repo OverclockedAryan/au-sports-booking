@@ -1,8 +1,9 @@
 /**
  * What the student has entered so far, kept between the two onboarding routes:
- * - step 1 (programme + admission year) in sessionStorage, so a reload keeps it;
- * - step 2 photos in memory only (large blobs; never written to storage).
- * Everything is keyed by user id so a shared device never shows someone else's draft.
+ * - step 1 (programme id + admission year only) in sessionStorage under `onboarding-draft`, so a
+ *   reload on step 2 keeps it; cleared after a successful submit;
+ * - step 2 photos in memory only (large files; never written to storage), for one user id.
+ * Both are cleared after a successful submit, on sign-out and when the session ends.
  */
 import type { IdCardSide, Me } from '@/lib/api/types';
 
@@ -11,16 +12,10 @@ export interface OnboardingDetails {
   admission_year: number;
 }
 
-export interface PreparedPhoto {
-  /** The compressed image that will be uploaded. */
-  blob: Blob;
-  /** `blob:` URL for the thumbnail (revoked when replaced or cleared). */
-  previewUrl: string | null;
-}
+/** The files that will be uploaded, per side. Thumbnails are made (and revoked) by the tile. */
+export type PhotoSet = Partial<Record<IdCardSide, File>>;
 
-export type PhotoSet = Partial<Record<IdCardSide, PreparedPhoto>>;
-
-const DETAILS_KEY = 'au-onboarding-details';
+const DETAILS_KEY = 'onboarding-draft';
 
 function session(): Storage | null {
   try {
@@ -30,12 +25,11 @@ function session(): Storage | null {
   }
 }
 
-export function loadDetailsDraft(userId: string): OnboardingDetails | null {
+export function loadDetailsDraft(): OnboardingDetails | null {
   try {
     const raw = session()?.getItem(DETAILS_KEY);
     if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<OnboardingDetails> & { user_id?: string };
-    if (parsed.user_id !== userId) return null;
+    const parsed = JSON.parse(raw) as Partial<OnboardingDetails>;
     if (!Number.isInteger(parsed.program_id) || !Number.isInteger(parsed.admission_year)) {
       return null;
     }
@@ -45,9 +39,12 @@ export function loadDetailsDraft(userId: string): OnboardingDetails | null {
   }
 }
 
-export function saveDetailsDraft(userId: string, details: OnboardingDetails): void {
+export function saveDetailsDraft(details: OnboardingDetails): void {
   try {
-    session()?.setItem(DETAILS_KEY, JSON.stringify({ user_id: userId, ...details }));
+    session()?.setItem(
+      DETAILS_KEY,
+      JSON.stringify({ program_id: details.program_id, admission_year: details.admission_year }),
+    );
   } catch {
     // Private mode / storage full: the photos step falls back to the details in `me`.
   }
@@ -58,7 +55,7 @@ export function saveDetailsDraft(userId: string, details: OnboardingDetails): vo
  * (rejected, expired or waiting students re-checking their ID), else nothing.
  */
 export function currentDetails(me: Me): Partial<OnboardingDetails> {
-  const draft = loadDetailsDraft(me.id);
+  const draft = loadDetailsDraft();
   if (draft) return draft;
   return {
     program_id: me.program?.id ?? undefined,
@@ -74,19 +71,15 @@ export function completeDetails(me: Me): OnboardingDetails | null {
     : null;
 }
 
-/** How many admission years the dropdown offers (5-year programmes plus gap/repeat years). */
-const YEARS_SHOWN = 9;
+/** Same as the API: `backend/app/services/onboarding.py` accepts this year minus 10 to this year (IST). */
+export const ADMISSION_YEAR_MAX_AGE_YEARS = 10;
 
-/**
- * Admission-year options, newest first; keeps an older saved year selectable.
- * TODO(contract): api-design.md only says "implausible admission year" is refused (no range).
- */
-export function admissionYears(currentYear: number, saved?: number): number[] {
-  const years = Array.from({ length: YEARS_SHOWN }, (_, i) => currentYear - i);
-  if (saved !== undefined && !years.includes(saved) && saved <= currentYear) years.push(saved);
-  return years;
+/** Admission-year options, newest first: exactly the range `POST /me/onboarding` accepts. */
+export function admissionYears(currentYear: number): number[] {
+  return Array.from({ length: ADMISSION_YEAR_MAX_AGE_YEARS + 1 }, (_, i) => currentYear - i);
 }
 
+/** Kept per user id, so on a shared device one student's ID photos never show for the next. */
 let photoDraft: { userId: string; photos: PhotoSet } | null = null;
 
 export function loadPhotoDraft(userId: string): PhotoSet {
@@ -97,18 +90,12 @@ export function savePhotoDraft(userId: string, photos: PhotoSet): void {
   photoDraft = { userId, photos: { ...photos } };
 }
 
-export function revokePreview(photo: PreparedPhoto | undefined): void {
-  if (photo?.previewUrl && typeof URL.revokeObjectURL === 'function') {
-    URL.revokeObjectURL(photo.previewUrl);
-  }
-}
-
-/** After a successful submit (or sign-out): forget everything. */
+/** After a successful submit, a sign-out or the end of the session: forget everything. */
 export function clearOnboardingDraft(): void {
-  session()?.removeItem(DETAILS_KEY);
-  if (photoDraft) {
-    revokePreview(photoDraft.photos.front);
-    revokePreview(photoDraft.photos.back);
+  try {
+    session()?.removeItem(DETAILS_KEY);
+  } catch {
+    // Storage unavailable: nothing was saved there either.
   }
   photoDraft = null;
 }

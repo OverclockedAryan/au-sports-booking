@@ -13,7 +13,7 @@ type StepState = 'done' | 'current' | 'todo';
 /** S04 — Waiting for approval: timeline + "We'll email you". Moves on by itself once approved. */
 export default function PendingPage() {
   const { me } = useSession();
-  // Re-check GET /me every minute: once approved, the route guard sends the student to /book.
+  // Re-check GET /me every 30 s and on focus: once approved, the guard sends the student to /book.
   useMeRecheck();
   if (!me) return null;
 

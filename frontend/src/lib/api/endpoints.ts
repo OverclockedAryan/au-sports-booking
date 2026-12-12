@@ -89,15 +89,24 @@ export async function getMe(opts?: RequestOpts): Promise<Me | null> {
 /** `GET /programs` — active programmes (onboarding dropdown, correcting a student's programme). */
 export const getPrograms = (opts?: RequestOpts) => apiFetch<Program[]>('/programs', opts);
 
+const PHOTO_EXTENSIONS: Record<string, string> = {
+  'image/jpeg': 'jpg',
+  'image/png': 'png',
+  'image/webp': 'webp',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+};
+
 /** `POST /me/onboarding` — students only; multipart details + consent + front/back photos. */
 export function submitOnboarding(input: OnboardingInput) {
   const form = new FormData();
   form.append('program_id', String(input.program_id));
   form.append('admission_year', String(input.admission_year));
   form.append('consent', 'true');
-  form.append('front_image', input.front_image, 'front.jpg');
-  form.append('back_image', input.back_image, 'back.jpg');
-  // TODO(contract): response body not in api-design.md; assumed the updated `Me`.
+  for (const side of ['front', 'back'] as const) {
+    const blob = input[`${side}_image`];
+    form.append(`${side}_image`, blob, `${side}.${PHOTO_EXTENSIONS[blob.type] ?? 'jpg'}`);
+  }
   return apiFetch<Me>('/me/onboarding', { method: 'POST', body: form });
 }
 

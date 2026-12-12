@@ -75,11 +75,32 @@ describe('ReverifyPage (S13)', () => {
       makeMe({ verification_status: 'EXPIRED', verified_until: '2027-06-30' }),
     );
     expect(screen.getByText('30 June 2027')).toBeInTheDocument();
-    expect(screen.getByText(/Any bookings after 30 June were cancelled\./)).toBeInTheDocument();
+    // The cancelled count isn't on /me yet (or is 0): no claim about cancelled bookings.
+    expect(screen.queryByText(/were cancelled/)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Re-check my ID' })).toHaveAttribute(
       'href',
       '/onboarding/details',
     );
+  });
+});
+
+describe('ReverifyPage cancelled bookings', () => {
+  it('uses expired_on and names cancelled bookings only when there are some', () => {
+    const base = { verification_status: 'EXPIRED' as const, verified_until: '2027-06-30' };
+    const { unmount } = renderAt(
+      '/reverify',
+      <ReverifyPage />,
+      makeMe({ ...base, expired_on: '2027-07-01', cancelled_after_expiry_count: 2 }),
+    );
+    expect(screen.getByText('1 July 2027')).toBeInTheDocument();
+    expect(screen.getByText(/Bookings after 1 July were cancelled\./)).toBeInTheDocument();
+    unmount();
+    renderAt(
+      '/reverify',
+      <ReverifyPage />,
+      makeMe({ ...base, expired_on: '2027-07-01', cancelled_after_expiry_count: 0 }),
+    );
+    expect(screen.queryByText(/were cancelled/)).not.toBeInTheDocument();
   });
 });
 

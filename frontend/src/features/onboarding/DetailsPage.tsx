@@ -1,7 +1,7 @@
 import { ArrowRight, Info, Lock, RefreshCw } from 'lucide-react';
 import { useRef, useState, type FormEvent } from 'react';
 import { flushSync } from 'react-dom';
-import { useNavigate } from 'react-router';
+import { useLocation, useNavigate } from 'react-router';
 import { useSession } from '@/auth/useSession';
 import { Avatar, Banner, Button, PageHeader, Select, Skeleton } from '@/components/ui';
 import { usePrograms } from '@/lib/api/queries';
@@ -23,23 +23,28 @@ export default function DetailsPage() {
 }
 
 function DetailsForm({ me }: { me: Me }) {
+  const currentYear = Number(toIstDateString().slice(0, 4));
   const navigate = useNavigate();
   const { signOut } = useSession();
   const programsQuery = usePrograms();
+  const notice = (useLocation().state as { notice?: unknown } | null)?.notice;
   const [initial] = useState(() => currentDetails(me));
   const [programId, setProgramId] = useState(
     initial.program_id === undefined ? '' : String(initial.program_id),
   );
-  const [year, setYear] = useState(
-    initial.admission_year === undefined ? '' : String(initial.admission_year),
+  // A saved year outside the range the API accepts counts as "not chosen".
+  const [year, setYear] = useState(() =>
+    initial.admission_year !== undefined &&
+    admissionYears(currentYear).includes(initial.admission_year)
+      ? String(initial.admission_year)
+      : '',
   );
   const [errors, setErrors] = useState<DetailsErrors>({});
   const programRef = useRef<HTMLSelectElement>(null);
   const yearRef = useRef<HTMLSelectElement>(null);
 
   const programs: Program[] = programsQuery.data ?? [];
-  const currentYear = Number(toIstDateString().slice(0, 4));
-  const years = admissionYears(currentYear, initial.admission_year);
+  const years = admissionYears(currentYear);
   // A saved programme that is no longer offered counts as "not chosen".
   const programValue = programs.some((p) => String(p.id) === programId) ? programId : '';
 
@@ -54,7 +59,7 @@ function DetailsForm({ me }: { me: Me }) {
       (next.program ? programRef : yearRef).current?.focus();
       return;
     }
-    saveDetailsDraft(me.id, { program_id: Number(programValue), admission_year: Number(year) });
+    saveDetailsDraft({ program_id: Number(programValue), admission_year: Number(year) });
     void navigate('/onboarding/photos');
   }
 
@@ -64,6 +69,11 @@ function DetailsForm({ me }: { me: Me }) {
         title="Tell us about your course"
         subtitle="Sports office staff check this against your ID card. It also decides how long your access lasts."
       />
+
+      {typeof notice === 'string' && notice && (
+        // A danger Banner is already role="alert"; a second one would announce it twice.
+        <Banner tone="danger" className="mb-4" title="Check your details" text={notice} />
+      )}
 
       <div className="flex items-center gap-4 rounded-xl bg-offwhite p-4">
         <Avatar name={me.full_name} tone="gold" size="lg" />
@@ -98,6 +108,11 @@ function DetailsForm({ me }: { me: Me }) {
               </Button>
             }
           />
+        ) : programs.length === 0 ? (
+          <p className="rounded-xl bg-offwhite p-4 text-ink">
+            Programmes haven&apos;t been set up yet. Please try again later or visit the sports
+            office.
+          </p>
         ) : (
           <Select
             ref={programRef}
@@ -152,7 +167,12 @@ function DetailsForm({ me }: { me: Me }) {
       </div>
 
       <ActionBar>
-        <Button type="submit" fullWidth trailingIcon={ArrowRight} disabled={programsQuery.isError}>
+        <Button
+          type="submit"
+          fullWidth
+          trailingIcon={ArrowRight}
+          disabled={programsQuery.isError || programs.length === 0}
+        >
           Next: ID card photos
         </Button>
       </ActionBar>

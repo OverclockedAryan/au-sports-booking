@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react';
+import { fireEvent, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { submitOnboarding } from '@/lib/api/endpoints';
@@ -8,12 +8,13 @@ import { queryKeys } from '@/lib/api/queryKeys';
 import type { Me } from '@/lib/api/types';
 import { createTestQueryClient, makeMe, makeSession, renderRoutes } from '@/test/utils';
 import { clearOnboardingDraft, saveDetailsDraft } from './draft';
-import type * as PrepareIdPhoto from './prepareIdPhoto';
+import { prepareIdPhoto } from './imagePipeline';
+import type * as ImagePipeline from './imagePipeline';
 import PhotosPage, { CONSENT_TEXT, RETENTION_TEXT } from './PhotosPage';
 
 // Canvas/HEIC work can't run in jsdom: hand the picked file straight back.
-vi.mock('./prepareIdPhoto', async (importOriginal) => ({
-  ...(await importOriginal<typeof PrepareIdPhoto>()),
+vi.mock('./imagePipeline', async (importOriginal) => ({
+  ...(await importOriginal<typeof ImagePipeline>()),
   prepareIdPhoto: vi.fn((file: File) => Promise.resolve(file)),
 }));
 
@@ -67,7 +68,7 @@ describe('PhotosPage (S03)', () => {
 
   it('highlights the missing photo instead of disabling the button', async () => {
     const user = userEvent.setup();
-    saveDetailsDraft('u-new', { program_id: 1, admission_year: 2024 });
+    saveDetailsDraft({ program_id: 1, admission_year: 2024 });
     renderPhotos();
 
     expect(screen.getByText('All 4 corners')).toBeInTheDocument();
@@ -92,7 +93,7 @@ describe('PhotosPage (S03)', () => {
 
   it('asks for both photos and the consent tick', async () => {
     const user = userEvent.setup();
-    saveDetailsDraft('u-new', { program_id: 1, admission_year: 2024 });
+    saveDetailsDraft({ program_id: 1, admission_year: 2024 });
     renderPhotos();
 
     await user.click(screen.getByRole('button', { name: 'Send for approval' }));
@@ -108,7 +109,7 @@ describe('PhotosPage (S03)', () => {
 
   it('sends the details and both photos, then shows the waiting page', async () => {
     const user = userEvent.setup();
-    saveDetailsDraft('u-new', { program_id: 1, admission_year: 2024 });
+    saveDetailsDraft({ program_id: 1, admission_year: 2024 });
     const pending = { ...NEW_STUDENT, onboarding_complete: true, verification_status: 'PENDING' };
     vi.mocked(submitOnboarding).mockResolvedValue(pending as Me);
     const { queryClient } = renderPhotos();
@@ -154,9 +155,125 @@ describe('PhotosPage (S03)', () => {
     await user.click(screen.getByRole('checkbox', { name: CONSENT_TEXT }));
     await user.click(screen.getByRole('button', { name: 'Send for approval' }));
 
+    // Error on the tiles; both photos are kept for a retake.
     expect(
-      await screen.findByText('Please upload a JPEG, PNG or WebP photo under 5 MB.'),
-    ).toBeInTheDocument();
+      await screen.findAllByText('Please upload a JPEG, PNG or WebP photo under 5 MB.'),
+    ).toHaveLength(2);
+    expect(screen.getByText('Front added')).toBeInTheDocument();
+    expect(screen.getByText('Back added')).toBeInTheDocument();
     expect(screen.queryByText('Waiting page')).not.toBeInTheDocument();
+  });
+
+  async function fillAndSend(user: ReturnType<typeof userEvent.setup>) {
+    await user.upload(screen.getByLabelText('Front photo of your ID card'), jpeg('front.jpg'));
+    await user.upload(screen.getByLabelText('Back photo of your ID card'), jpeg('back.jpg'));
+    await screen.findByText('Back added');
+    await user.click(screen.getByRole('checkbox', { name: CONSENT_TEXT }));
+    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
+  }
+
+  it('says the photos did not finish sending and keeps them on a timeout', async () => {
+    const user = userEvent.setup();
+    saveDetailsDraft({ program_id: 1, admission_year: 2024 });
+    vi.mocked(submitOnboarding).mockRejectedValue(new ApiError(0, 'TIMEOUT', 'slow'));
+    renderPhotos();
+    await fillAndSend(user);
+    expect(
+      await screen.findByText(
+        "Your photos didn't finish sending. Check your connection and try again.",
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByText('Front added')).toBeInTheDocument();
+    expect(screen.getByText('Back added')).toBeInTheDocument();
+  });
+
+  it('goes back to step 1 with the message on INVALID_ONBOARDING', async () => {
+    const user = userEvent.setup();
+    saveDetailsDraft({ program_id: 1, admission_year: 2024 });
+    vi.mocked(submitOnboarding).mockRejectedValue(
+      new ApiError(400, 'INVALID_ONBOARDING', 'Choose the year you joined AU.'),
+    );
+    renderPhotos();
+    await fillAndSend(user);
+    expect(await screen.findByText('Details step')).toBeInTheDocument();
+  });
+
+  it('does not send the old photo while its retake is still getting ready', async () => {
+    const user = userEvent.setup();
+    saveDetailsDraft({ program_id: 1, admission_year: 2024 });
+    vi.mocked(submitOnboarding).mockResolvedValue({ ...NEW_STUDENT, onboarding_complete: true });
+    renderPhotos();
+    await user.upload(screen.getByLabelText('Front photo of your ID card'), jpeg('blurry.jpg'));
+    await user.upload(screen.getByLabelText('Back photo of your ID card'), jpeg('back.jpg'));
+    await screen.findByText('Back added');
+    await user.click(screen.getByRole('checkbox', { name: CONSENT_TEXT }));
+
+    // Retake the front; the new photo takes a while to get ready.
+    let finish!: (file: File) => void;
+    vi.mocked(prepareIdPhoto).mockImplementationOnce(
+      () => new Promise<File>((resolve) => (finish = resolve)),
+    );
+    await user.upload(screen.getByLabelText('Front photo of your ID card'), jpeg('sharp.jpg'));
+    expect(await screen.findByText('Getting your photo ready…')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
+
+    expect(submitOnboarding).not.toHaveBeenCalled();
+    const wait = 'This photo is still getting ready. Wait a moment, then try again.';
+    expect(screen.getByText(wait)).toBeInTheDocument();
+
+    finish(jpeg('sharp.jpg'));
+    expect(await screen.findByText('Front added')).toBeInTheDocument();
+    expect(screen.queryByText(wait)).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
+    expect(await screen.findByText('Waiting page')).toBeInTheDocument();
+    expect((vi.mocked(submitOnboarding).mock.calls[0][0].front_image as File).name).toBe(
+      'sharp.jpg',
+    );
+  });
+
+  it('sends the photos once when Send is tapped twice before the page updates', async () => {
+    const user = userEvent.setup();
+    saveDetailsDraft({ program_id: 1, admission_year: 2024 });
+    vi.mocked(submitOnboarding).mockReturnValue(new Promise<Me>(() => {}));
+    renderPhotos();
+    await user.upload(screen.getByLabelText('Front photo of your ID card'), jpeg('front.jpg'));
+    await user.upload(screen.getByLabelText('Back photo of your ID card'), jpeg('back.jpg'));
+    await screen.findByText('Back added');
+    await user.click(screen.getByRole('checkbox', { name: CONSENT_TEXT }));
+
+    const send = screen.getByRole('button', { name: 'Send for approval' });
+    fireEvent.click(send);
+    fireEvent.click(send);
+
+    await waitFor(() => expect(submitOnboarding).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(submitOnboarding).toHaveBeenCalledTimes(1);
+  });
+
+  it('lets the student send again after a failed attempt', async () => {
+    const user = userEvent.setup();
+    saveDetailsDraft({ program_id: 1, admission_year: 2024 });
+    vi.mocked(submitOnboarding)
+      .mockRejectedValueOnce(new ApiError(0, 'NETWORK_ERROR', 'offline'))
+      .mockResolvedValueOnce({ ...NEW_STUDENT, onboarding_complete: true });
+    renderPhotos();
+    await fillAndSend(user);
+    expect(await screen.findByText("Your photos weren't sent")).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Send for approval' }));
+    expect(await screen.findByText('Waiting page')).toBeInTheDocument();
+    expect(submitOnboarding).toHaveBeenCalledTimes(2);
+  });
+
+  it('says "Sending…" on the button while the photos are on their way', async () => {
+    const user = userEvent.setup();
+    saveDetailsDraft({ program_id: 1, admission_year: 2024 });
+    vi.mocked(submitOnboarding).mockReturnValue(new Promise<Me>(() => {}));
+    renderPhotos();
+    await fillAndSend(user);
+
+    const button = await screen.findByRole('button', { name: 'Sending…' });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute('aria-busy', 'true');
   });
 });

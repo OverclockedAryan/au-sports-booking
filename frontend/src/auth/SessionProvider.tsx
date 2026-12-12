@@ -3,6 +3,7 @@ import { LogIn } from 'lucide-react';
 import { useCallback, useEffect, useMemo, type ReactNode } from 'react';
 import { useNavigate } from 'react-router';
 import { useToast } from '@/components/ui/toast/useToast';
+import { clearOnboardingDraft } from '@/features/onboarding/draft';
 import { SESSION_EXPIRED_EVENT } from '@/lib/api/client';
 import { logout } from '@/lib/api/endpoints';
 import { useMe } from '@/lib/api/queries';
@@ -22,6 +23,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     function onSessionExpired() {
+      // A shared device: the next person to sign in must not get this student's ID photos.
+      clearOnboardingDraft();
       queryClient.removeQueries({ predicate: (query) => query.queryKey[0] !== queryKeys.me[0] });
       queryClient.setQueryData(queryKeys.me, null);
       toast.show({ message: 'Your session has ended. Please sign in again.', icon: LogIn });
@@ -38,6 +41,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     }
     queryClient.clear();
     queryClient.setQueryData(queryKeys.me, null);
+    clearOnboardingDraft();
     await navigate('/login', { replace: true });
   }, [navigate, queryClient]);
 
