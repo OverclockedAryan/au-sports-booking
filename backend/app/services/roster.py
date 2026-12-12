@@ -14,11 +14,13 @@ The number of SQL statements is fixed, whatever the number of courts, slots and 
 4. the courts' ``CONFIRMED`` and ``NO_SHOW`` bookings for the date, joined with the players,
    their programmes and the staff member who marked each no-show.
 
-How the Today board is meant to call it::
+``build_rosters_for_courts`` does the same for courts the caller has already loaded, skipping
+statement 2. The Today board (``app.services.today_board``) loads its courts with
+``rosters_repo.list_board_courts`` and calls it::
 
-    rosters = await build_rosters(session, court_ids, day, now, settings=settings)
+    rosters = await build_rosters_for_courts(session, courts, day, now, settings=settings)
     for (venue_id, start), slot in rosters.items():
-        ...  # courts in the order of ``court_ids``, each court's slots in time order
+        ...  # courts in the order of ``courts``, each court's slots in time order
 
 ``get_roster`` is ``GET /admin/bookings/roster``: one court, one slot.
 
@@ -49,6 +51,7 @@ __all__ = [
     "UNKNOWN_SLOT_MESSAGE",
     "RosterKey",
     "build_rosters",
+    "build_rosters_for_courts",
     "get_roster",
     "initials_for",
 ]
@@ -150,14 +153,21 @@ def _slot(
     )
 
 
-async def _rosters_for(
+async def build_rosters_for_courts(
     session: AsyncSession,
     courts: Sequence[RosterCourt],
     day: date,
     now: datetime,
-    settings: SystemSettings | None,
+    *,
+    settings: SystemSettings | None = None,
 ) -> dict[RosterKey, RosterSlot]:
-    """Rosters of already-loaded ``courts``: at most three more statements, whatever the size."""
+    """``build_rosters`` for courts the caller has already loaded, without the courts query.
+
+    ``courts`` come from ``rosters_repo.list_courts`` or ``list_board_courts``. Courts in the
+    order given, each court's slots in time order. At most three statements (settings unless
+    passed, blocks, bookings), however many courts, slots and bookings; none for an empty
+    ``courts``. Raises ``OverflowError`` as ``build_rosters`` does.
+    """
     if not courts:
         return {}
     now = to_ist(now)
@@ -217,7 +227,7 @@ async def build_rosters(
         return {}
     by_id = {court.venue_id: court for court in await rosters_repo.list_courts(session, wanted)}
     courts = [by_id[venue_id] for venue_id in wanted if venue_id in by_id]
-    return await _rosters_for(session, courts, day, now, settings)
+    return await build_rosters_for_courts(session, courts, day, now, settings=settings)
 
 
 async def get_roster(
@@ -240,7 +250,9 @@ async def get_roster(
         raise ApiError(404, ErrorCode.NOT_FOUND, UNKNOWN_COURT_MESSAGE)
     try:
         start_ist = to_ist(start)
-        rosters = await _rosters_for(session, courts, start_ist.date(), now, settings)
+        rosters = await build_rosters_for_courts(
+            session, courts, start_ist.date(), now, settings=settings
+        )
     except OverflowError:
         # A valid ISO timestamp at the very edge of the calendar (year 1 or 9999) whose IST time,
         # or start + no_show_after_mins, leaves the datetime range: no slot can start there.

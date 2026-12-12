@@ -1,11 +1,11 @@
 """Staff booking views under ``/admin/bookings`` (api-design.md "Today & Bookings").
 
-``GET /admin/bookings/roster`` (#55). The Today board (#63), the overrides (#56, #57) and the
-manual booking add their routes here; each route declares its own permission, because the views
-need ``VIEW_BOOKINGS`` and the actions ``MANAGE_BOOKINGS``.
+``GET /admin/bookings/today`` (#63) and ``GET /admin/bookings/roster`` (#55). The overrides
+(#56, #57) and the manual booking add their routes here; each route declares its own permission,
+because the views need ``VIEW_BOOKINGS`` and the actions ``MANAGE_BOOKINGS``.
 """
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -19,9 +19,43 @@ from app.auth.permissions import Permission, require_permission
 from app.models.system_settings import SystemSettings
 from app.schemas.booking import INT4_MAX, INT4_MIN
 from app.schemas.roster import RosterSlot
+from app.schemas.today_board import TodayBoard
 from app.services.roster import get_roster
+from app.services.today_board import get_today_board
 
 router = APIRouter(prefix="/admin/bookings", tags=["admin-bookings"])
+
+
+@router.get(
+    "/today",
+    response_model=TodayBoard,
+    dependencies=[Depends(require_permission(Permission.VIEW_BOOKINGS))],
+    responses=UNAUTHENTICATED_RESPONSE
+    | {
+        403: {"description": "`FORBIDDEN`: students never see the board."},
+        404: {"description": "`NOT_FOUND`: unknown `sport_id`."},
+    },
+    summary="Today board: every court and slot of a date with counts and players",
+)
+async def read_today_board(
+    settings: Annotated[SystemSettings, Depends(get_settings)],
+    session: Annotated[AsyncSession, Depends(get_session)],
+    now: Annotated[datetime, Depends(get_now)],
+    response: Response,
+    date: Annotated[
+        date | None, Query(description="IST date (YYYY-MM-DD); defaults to today.")
+    ] = None,
+    sport_id: Annotated[
+        int | None, Query(ge=INT4_MIN, le=INT4_MAX, description="Only this sport's courts.")
+    ] = None,
+) -> TodayBoard:
+    """All staff (``VIEW_BOOKINGS``); View only gets the same data as the admins.
+
+    Each court's slots carry the roster fields and players of ``GET /admin/bookings/roster``.
+    Any date is allowed; there is no name search (the page filters ``players`` itself).
+    """
+    response.headers["Cache-Control"] = NO_STORE
+    return await get_today_board(session, settings, now, day=date, sport_id=sport_id)
 
 
 @router.get(

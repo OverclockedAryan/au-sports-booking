@@ -9,7 +9,7 @@ from collections.abc import Collection
 from datetime import date, datetime
 from typing import NamedTuple
 
-from sqlalchemy import select
+from sqlalchemy import and_, exists, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import aliased
 
@@ -32,6 +32,13 @@ class RosterCourt(NamedTuple):
     sport_id: int
     sport_name: str
     slot_duration_override: int | None
+
+
+class BoardCourt(NamedTuple):
+    """A court on the Today board: ``is_active`` is false when the court or its sport is closed."""
+
+    court: RosterCourt
+    is_active: bool
 
 
 class RosterBooking(NamedTuple):
@@ -73,6 +80,53 @@ async def list_courts(session: AsyncSession, venue_ids: Collection[int]) -> list
         .order_by(Venue.id)
     )
     return [RosterCourt(*row) for row in await session.execute(stmt)]
+
+
+async def list_board_courts(
+    session: AsyncSession, board_date: date, *, sport_id: int | None = None
+) -> list[BoardCourt] | None:
+    """The courts of the Today board for one IST date, in one query.
+
+    Every open court of an open sport, plus any other court (closed itself, or under a closed
+    sport) that has a ``CONFIRMED`` or ``NO_SHOW`` booking on ``board_date``: closing a court
+    cancels its later bookings, so what is left are the games that had ended (or were no-shows)
+    before it closed. Ordered by sport name, then court name (ids break ties).
+
+    With ``sport_id``, only that sport's courts, and ``None`` when no sport has that id (open or
+    closed). The sport check shares the query: the sport is the outer side of a left join, so a
+    known sport with no court on the board gives one row without a court, and ``[]``.
+    """
+    open_court = and_(Venue.is_active.is_(True), Sport.is_active.is_(True))
+    has_games = exists().where(
+        Booking.venue_id == Venue.id,
+        Booking.booking_date == board_date,
+        Booking.status.in_(ROSTER_STATUSES),
+    )
+    on_board = and_(Venue.sport_id == Sport.id, or_(open_court, has_games))
+    stmt = select(
+        Venue.id,
+        Venue.name,
+        Venue.capacity,
+        Sport.id,
+        Sport.name,
+        Sport.slot_duration_override,
+        Venue.is_active,
+        Sport.is_active,
+    ).order_by(Sport.name, Sport.id, Venue.name, Venue.id)
+    if sport_id is None:
+        stmt = stmt.select_from(Sport).join(Venue, on_board)
+    else:
+        stmt = stmt.select_from(Sport).outerjoin(Venue, on_board).where(Sport.id == sport_id)
+    rows = (await session.execute(stmt)).all()
+    if sport_id is not None and not rows:
+        return None
+    courts: list[BoardCourt] = []
+    for venue_id, name, capacity, court_sport_id, sport_name, override, open_, sport_open in rows:
+        if venue_id is None:  # the left-joined row of a sport with no court on the board
+            continue
+        court = RosterCourt(venue_id, name, capacity, court_sport_id, sport_name, override)
+        courts.append(BoardCourt(court, open_ and sport_open))
+    return courts
 
 
 async def list_roster_bookings(
