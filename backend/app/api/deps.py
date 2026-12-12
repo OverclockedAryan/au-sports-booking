@@ -1,11 +1,13 @@
 """Shared FastAPI dependencies for API routes."""
 
+from datetime import datetime
 from typing import Annotated, cast
 
 from fastapi import Depends, Request
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import AppConfig
+from app.core.time import now_ist
 from app.db.session import get_session
 from app.models.system_settings import SystemSettings
 from app.repositories.system_settings import get_system_settings
@@ -26,4 +28,13 @@ async def get_settings(session: Annotated[AsyncSession, Depends(get_session)]) -
     return await get_system_settings(session)
 
 
-__all__ = ["get_app_config", "get_session", "get_settings"]
+def get_now() -> datetime:
+    """Return "now" in IST (timezone-aware) for rules that compare against the clock.
+
+    Tests freeze time with ``app.dependency_overrides[get_now]``; services take ``now`` as an
+    argument rather than calling the clock themselves. Never trust a client-supplied time.
+    """
+    return now_ist()
+
+
+__all__ = ["get_app_config", "get_now", "get_session", "get_settings"]
