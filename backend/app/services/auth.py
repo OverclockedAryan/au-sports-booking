@@ -161,19 +161,23 @@ async def _find_or_create_user(
     """Return ``(user, created)`` for ``email`` (lowercase), inside the caller's transaction."""
     now = now_utc()
     role = resolve_new_user_role(email, super_admin_emails)
-    new_id = await users_repo.insert_user_if_absent(
-        session,
-        email=email,
-        full_name=full_name_from_identity(identity),
-        role=role,
-        verification_status=_initial_verification_status(role),
-        last_sign_in_at=now,
-    )
-    # Locked like every users write (booking-engine.md lock order), so two sign-ins of one
-    # existing user apply one after the other.
-    user = await users_repo.get_user_by_email(session, email, for_no_key_update=True)
-    if user is None:  # pragma: no cover - the row was inserted or found just above
-        raise RuntimeError("users row missing right after the sign-in upsert")
+    # ON CONFLICT DO NOTHING does not lock the winning invite. It can be
+    # withdrawn before our locking read. Retry once with a fresh READ COMMITTED
+    # snapshot; repeated churn should yield a retryable response, not a 500.
+    for _ in range(2):
+        new_id = await users_repo.insert_user_if_absent(
+            session,
+            email=email,
+            full_name=full_name_from_identity(identity),
+            role=role,
+            verification_status=_initial_verification_status(role),
+            last_sign_in_at=now,
+        )
+        user = await users_repo.get_user_by_email(session, email, for_no_key_update=True)
+        if user is not None:
+            break
+    else:
+        raise SignInError(ErrorCode.SERVICE_UNAVAILABLE, SIGN_IN_UNAVAILABLE_MESSAGE)
     if new_id is None:
         # Returning user, or a staff row added on Staff & roles: keep the role and status.
         if not (user.full_name or "").strip():

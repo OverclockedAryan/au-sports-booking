@@ -2,6 +2,9 @@
 
 Onboarding uses ``get_for_update`` and ``replace_id_card``. Sign-in and staff bootstrap use
 ``insert_user_if_absent``, ``get_user_by_email``, ``super_admin_exists`` and ``add_staff_user``.
+Staff & roles (#68) uses ``list_staff``, ``get_user_by_id``, ``get_staff_by_id_for_no_key_update``,
+``lock_super_admins_for_no_key_update``, ``count_signed_in_super_admins`` and
+``has_user_references``.
 The ID checks pages use the student queries below: they only ever return ``role = 'student'``
 rows (staff live on Staff & roles), and their status filters use the *effective* status of
 ``app.services.verification.effective_status`` in SQL: an ``APPROVED`` student whose
@@ -14,12 +17,16 @@ from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import Any, Final
 
-from sqlalchemy import ColumnElement, and_, func, or_, select
+from sqlalchemy import ColumnElement, and_, case, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
+from app.models.admin_block import AdminBlock
+from app.models.audit_log import AuditLog
+from app.models.booking import Booking
 from app.models.enums import Role, VerificationStatus
+from app.models.system_settings import SystemSettings
 from app.models.user import User, normalize_email
 
 __all__ = [
@@ -28,13 +35,19 @@ __all__ = [
     "StudentListStatus",
     "StudentPage",
     "add_staff_user",
+    "count_signed_in_super_admins",
     "escape_like",
     "get_for_update",
+    "get_staff_by_id_for_no_key_update",
     "get_student",
     "get_student_for_no_key_update",
     "get_user_by_email",
+    "get_user_by_id",
+    "has_user_references",
     "insert_user_if_absent",
+    "list_staff",
     "list_students",
+    "lock_super_admins_for_no_key_update",
     "pending_queue",
     "replace_id_card",
     "super_admin_exists",
@@ -45,17 +58,17 @@ async def insert_user_if_absent(
     session: AsyncSession,
     *,
     email: str,
-    full_name: str,
+    full_name: str | None,
     role: Role,
     verification_status: VerificationStatus,
-    last_sign_in_at: datetime,
+    last_sign_in_at: datetime | None,
 ) -> uuid.UUID | None:
     """``INSERT ... ON CONFLICT (email) DO NOTHING``; return the new id, or ``None`` if it exists.
 
     ``email`` is stored stripped and lowercase (``normalize_email``): this Core insert skips the
     model's ``@validates``. A concurrent insert of the same email waits for the other transaction
-    and then does nothing, so two sign-ins racing for a new account create one row and never
-    raise a unique violation.
+    and then does nothing. Invitations pass a null name and sign-in time. Avoiding a unique
+    violation also keeps the conflicting email out of PostgreSQL's error log.
     """
     statement = (
         pg_insert(User)
@@ -91,6 +104,12 @@ async def get_user_by_email(
     return (await session.execute(statement)).scalar_one_or_none()
 
 
+async def get_user_by_id(session: AsyncSession, user_id: uuid.UUID) -> User | None:
+    """Re-read the user row by primary key (no lock), or ``None``."""
+    statement = select(User).where(User.id == user_id).execution_options(populate_existing=True)
+    return (await session.execute(statement)).scalar_one_or_none()
+
+
 async def super_admin_exists(session: AsyncSession) -> bool:
     """True when at least one ``super_admin`` row exists."""
     statement = select(select(User.id).where(User.role == Role.SUPER_ADMIN).exists())
@@ -112,6 +131,86 @@ async def add_staff_user(session: AsyncSession, *, email: str, role: Role) -> Us
     session.add(user)
     await session.flush()
     return user
+
+
+def _staff_role_order() -> ColumnElement[int]:
+    return case(
+        (User.role == Role.SUPER_ADMIN, 0),
+        (User.role == Role.RECEPTION_ADMIN, 1),
+        (User.role == Role.VIEW_ONLY, 2),
+        else_=3,
+    )
+
+
+async def list_staff(session: AsyncSession) -> list[User]:
+    """All staff rows (``role <> 'student'``), ordered SA -> RA -> VO, then name/email."""
+    stmt = (
+        select(User)
+        .where(User.role != Role.STUDENT)
+        .order_by(
+            _staff_role_order(),
+            func.lower(User.full_name).asc().nulls_last(),
+            User.email.asc(),
+            User.id.asc(),
+        )
+        .execution_options(populate_existing=True)
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+async def get_staff_by_id_for_no_key_update(
+    session: AsyncSession, user_id: uuid.UUID
+) -> User | None:
+    """Lock and re-read one staff row ``FOR NO KEY UPDATE``; ``None`` for students/unknown ids."""
+    stmt = (
+        select(User)
+        .where(User.id == user_id, User.role != Role.STUDENT)
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    return (await session.execute(stmt)).scalar_one_or_none()
+
+
+async def lock_super_admins_for_no_key_update(session: AsyncSession) -> list[User]:
+    """Lock every ``super_admin`` row ``ORDER BY id FOR NO KEY UPDATE`` and return them.
+
+    Never ``FOR UPDATE`` on ``users`` (booking-engine.md §2): foreign-key checks take
+    ``FOR KEY SHARE`` on the referenced user row and would wait on ``FOR UPDATE``.
+    """
+    stmt = (
+        select(User)
+        .where(User.role == Role.SUPER_ADMIN)
+        .order_by(User.id.asc())
+        .with_for_update(key_share=True)
+        .execution_options(populate_existing=True)
+    )
+    return list((await session.scalars(stmt)).all())
+
+
+async def count_signed_in_super_admins(session: AsyncSession) -> int:
+    """Count ``super_admin`` rows that have signed in at least once."""
+    stmt = (
+        select(func.count())
+        .select_from(User)
+        .where(User.role == Role.SUPER_ADMIN, User.last_sign_in_at.is_not(None))
+    )
+    return (await session.execute(stmt)).scalar_one()
+
+
+async def has_user_references(session: AsyncSession, user_id: uuid.UUID) -> bool:
+    """True when any foreign key in the database points to ``user_id``."""
+    stmt = select(
+        or_(
+            select(AuditLog.id).where(AuditLog.actor_id == user_id).exists(),
+            select(AdminBlock.id).where(AdminBlock.created_by == user_id).exists(),
+            select(Booking.id).where(Booking.user_id == user_id).exists(),
+            select(Booking.id).where(Booking.no_show_by == user_id).exists(),
+            select(User.id).where(User.approved_by == user_id).exists(),
+            select(User.id).where(User.rejected_by == user_id).exists(),
+            select(SystemSettings.id).where(SystemSettings.updated_by == user_id).exists(),
+        )
+    )
+    return bool((await session.execute(stmt)).scalar_one())
 
 
 LIKE_ESCAPE: Final = "\\"

@@ -76,12 +76,16 @@ async def add_audit_log(
     whole user rows; keys that name a secret or an ID photo path raise ``ValueError`` before
     anything is added to the session.
     """
+    details = build_audit_details(before=before, after=after, **extra)
+    if action == AuditAction.STAFF_ADDED and before is None:
+        # #68 distinguishes a new invitation (explicit null) from a promotion.
+        details["before"] = None
     row = AuditLog(
         actor_id=actor_id,
         action_type=AuditAction(action).value,
         target_type=AuditTarget(target_type).value,
         target_id=str(target_id),
-        details=build_audit_details(before=before, after=after, **extra),
+        details=details,
     )
     session.add(row)
     await session.flush()
