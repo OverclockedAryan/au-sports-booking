@@ -64,13 +64,14 @@ apply. It creates a ruleset on `main` that requires:
 - a pull request, with 1 approving review and Code Owner review
 - stale approvals dismissed on new pushes
 - all conversations resolved
-- status checks `backend / lint`, `backend / test`, `backend / docker-build` (from the backend
-  CI workflow, #5) and `Lint, typecheck, test, build` (the job in
-  `.github/workflows/frontend.yml`), with branches up to date before merging
+- status checks `lint`, `test`, `docker-build` (from the backend CI workflow, #5),
+  `Lint, typecheck, test, build` (the job in `.github/workflows/frontend.yml`) and
+  `python-deps`, `frontend-deps`, `secrets`, `images (api)`, `images (nginx)`, `actionlint`
+  (from `.github/workflows/security.yml`, #108), with branches up to date before merging
 - no force pushes, no deletions, linear history (squash merge only)
 
-Run as a repo admin, after the backend CI workflow has run at least once so the check names
-exist:
+Run as a repo admin, after the backend CI and security workflows have run at least once so the
+check names exist:
 
 ```bash
 gh api --method POST repos/falakshah18/au-sports-booking/rulesets --input - <<'JSON'
@@ -99,10 +100,16 @@ gh api --method POST repos/falakshah18/au-sports-booking/rulesets --input - <<'J
       "parameters": {
         "strict_required_status_checks_policy": true,
         "required_status_checks": [
-          { "context": "backend / lint" },
-          { "context": "backend / test" },
-          { "context": "backend / docker-build" },
-          { "context": "Lint, typecheck, test, build" }
+          { "context": "lint" },
+          { "context": "test" },
+          { "context": "docker-build" },
+          { "context": "Lint, typecheck, test, build" },
+          { "context": "python-deps" },
+          { "context": "frontend-deps" },
+          { "context": "secrets" },
+          { "context": "images (api)" },
+          { "context": "images (nginx)" },
+          { "context": "actionlint" }
         ]
       }
     }
@@ -119,4 +126,10 @@ Caveats:
 - `frontend.yml` only runs when `frontend/**` changes. A required check that never runs blocks
   the PR, so either remove the `paths` filter from the frontend workflow or drop that check
   from the ruleset until it does. Check the backend workflow for the same issue.
+  `security.yml` has no `paths` filter, so its checks run on every PR.
+- A required check's `context` is the job's check-run name, the part after `workflow /` on the
+  PR's checks list (`lint`, not `backend / lint`); compare with a recent PR before saving.
+- `trivy-config (warn only)` in `security.yml` never fails, so it is not a required check.
 - Code Owner review only works once `.github/CODEOWNERS` contains real usernames or teams.
+- Settings for Dependabot, secret scanning, push protection, CodeQL and private vulnerability
+  reporting: [docs/07-operations/security-scanning.md](docs/07-operations/security-scanning.md#repository-settings-repo-owner).

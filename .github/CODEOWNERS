@@ -16,6 +16,12 @@
 /.github/                          <devops-owners>
 /docs/                             <docs-owners>
 
+# Scanner allowlists and exceptions (#108): a change here can hide a real finding.
+/.gitleaks.toml                    <devops-owners>
+/.gitleaksignore                   <devops-owners>
+/.trivyignore                      <devops-owners>
+/SECURITY.md                       <devops-owners>
+
 # Risky areas: reviewed by the backend lead.
 /backend/alembic/                  <backend-lead>
 /docs/03-architecture/database.md  <backend-lead>
