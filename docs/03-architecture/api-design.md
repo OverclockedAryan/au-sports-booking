@@ -103,7 +103,8 @@ Each tag is backed by a permission constant from [permissions.md §4](./permissi
     "block_reason": null, "no_show_allowed_from": "2026-12-11T16:10:00+05:30",
     "is_now": true, "is_past": false, "server_time": "2026-12-11T16:05:00+05:30",
     "players": [
-      { "booking_id": "8d0c…", "user_id": "41f2…", "full_name": "Aarav Patel", "initials": "AP",
+      { "booking_id": "8d0c6a1e-2b7f-4c3d-9e10-5f6a7b8c9d0e",
+        "user_id": "41f2b3c4-d5e6-4f70-8a91-b2c3d4e5f607", "full_name": "Aarav Patel", "initials": "AP",
         "email": "aarav.p@ahduni.edu.in", "program": { "id": 2, "name": "B.Tech" },
         "admission_year": 2024, "spot_no": 1, "status": "CONFIRMED",
         "no_show_at": null, "no_show_by_name": null, "created_at": "2026-12-11T09:12:00+05:30" } ] }
