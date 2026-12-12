@@ -102,35 +102,61 @@ export interface MeRejection {
   rejected_at: IsoDateTime | null;
 }
 
-/** A student row as seen by ID approvers (`GET /admin/users`). */
-export interface AdminUser {
+/** A staff member named on a student: who approved (`approved_by`) or rejected. */
+export interface StaffRef {
   id: string;
-  email: string;
-  full_name: string;
-  verification_status: VerificationStatus;
-  program: Program | null;
-  admission_year: number | null;
-  verified_until: IsoDate | null;
-  created_at: IsoDateTime; // TODO(contract): not in api-design.md
-  rejection_reason?: string | null; // TODO(contract): not in api-design.md
+  /** Null for staff added by email who have not signed in yet. */
+  full_name: string | null;
+}
+
+/** The `/me` rejection plus who rejected (staff may see it; students never do). */
+export interface StudentRejection extends MeRejection {
+  rejected_by: StaffRef | null;
 }
 
 /**
- * One row of the ID checks queue (`GET /admin/users?status=PENDING`).
- * TODO(contract): api-design.md only lists program, admission year and `verified_until`;
- * everything below is what the ID checks screens (AD03, AM04–AM06) need.
+ * Which rule produced `proposed_verified_until`: `validity_months` = approval date + the re-check
+ * period (ADR-012, 6 months). `programme_end` goes away with ADR-012 (#148).
  */
-export interface VerificationQueueItem extends AdminUser {
+export type ProposedUntilSource = 'validity_months' | 'programme_end';
+
+/**
+ * One student on the ID checks pages: an item of `GET /admin/users`, `GET /admin/users/{id}`,
+ * and what approve / reject / correct return (api-design.md "ID Checks", `AdminStudent`).
+ */
+export interface AdminStudent {
+  id: string;
+  email: string;
+  full_name: string | null;
+  program: Program | null;
+  admission_year: number | null;
+  /** Effective status: an approval past `verified_until` reads `EXPIRED`. */
+  verification_status: VerificationStatus;
+  verified_until: IsoDate | null;
+  /** When both ID photos were sent (IST); null until then. */
   id_card_uploaded_at: IsoDateTime | null;
-  /** Re-upload after a rejection or expiry. */
-  is_resubmission: boolean;
-  /** Expiry the server would set on approval; null = staff must enter one. */
-  suggested_verified_until: IsoDate | null;
-  /**
-   * Which booking rule produced `suggested_verified_until` ("from programme length" on AD03):
-   * `validity_months` = re-check period, `course_end` = admission year + programme length.
-   */
-  suggested_verified_until_source?: 'validity_months' | 'course_end' | null; // TODO(contract): not in api-design.md
+  has_front_photo: boolean;
+  has_back_photo: boolean;
+  /** `GET /admin/users/{id}/id-card/{side}` (with the `/api/v1` prefix); null when missing. */
+  front_photo_url: string | null;
+  back_photo_url: string | null;
+  approved_at: IsoDateTime | null;
+  approved_by: StaffRef | null;
+  /** Set only while `REVOKED`. */
+  rejection: StudentRejection | null;
+  /** The end date approving now would store; null while no rule is set (staff must pick one). */
+  proposed_verified_until: IsoDate | null;
+  proposed_verified_until_source: ProposedUntilSource | null;
+}
+
+/**
+ * `GET /admin/users` — a page of students plus the waiting-queue header. `waiting_count` and
+ * `oldest_waiting_since` always describe the `PENDING` queue, whatever the filter.
+ */
+export interface AdminStudentList extends Page<AdminStudent> {
+  waiting_count: number;
+  /** IST; null when nobody waits. */
+  oldest_waiting_since: IsoDateTime | null;
 }
 
 export type IdCardSide = 'front' | 'back';
@@ -148,6 +174,8 @@ export interface OnboardingInput {
 export interface ApproveUserInput {
   status: 'APPROVED';
   verified_until?: IsoDate | null;
+  /** The status the approver saw; a stale click is `409 INVALID_STATUS_TRANSITION`. */
+  expected_status?: VerificationStatus | null;
 }
 
 /** … or reject/revoke with the `reason` the student will read. */
@@ -176,11 +204,20 @@ export interface UpdateVerificationInput {
   verified_until?: IsoDate | null;
 }
 
-/** `GET /admin/users?status=&expiring_within_days=&q=` */
+/** `status` of `GET /admin/users`; `ALL` also lists students still on `/onboarding`. */
+export type StudentListStatus = VerificationStatus | 'ALL';
+
+/** `GET /admin/users?status=&expiring_within_days=&q=&page=&page_size=` */
 export interface UserListParams {
-  status?: VerificationStatus;
+  /** Defaults to `PENDING` (the waiting queue). */
+  status?: StudentListStatus;
+  /** 1-365; only valid with `APPROVED` (else `422`). */
   expiring_within_days?: number;
+  /** 2-100 characters after trimming (else `422`). */
   q?: string;
+  page?: number;
+  /** At most 100; defaults to 25. */
+  page_size?: number;
 }
 
 /* ───────────────────────────── Settings ───────────────────────────── */

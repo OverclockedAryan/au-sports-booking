@@ -14,7 +14,7 @@ import type {
   UserListParams,
 } from '@/lib/api/types';
 import { POLL_STAFF_SUMMARY_MS } from '@/lib/constants';
-import { FILTERS } from './verificationModel';
+import { FILTERS, paramsFor } from './verificationModel';
 
 function userListOptions(params: UserListParams) {
   return {
@@ -31,15 +31,14 @@ export function useUserList(params: UserListParams) {
 }
 
 /**
- * Counts for the filter chips: one list request per chip (same cache entries the list uses).
- * TODO(contract): a counts endpoint (or `total` on a paginated list) would avoid 5 list requests.
+ * Counts for the filter chips: each chip's `total`, from the first page of its list (the same
+ * cache entry the list uses when that chip is open on page 1).
  */
 export function useFilterCounts(q: string) {
-  const query = q.trim();
   return useQueries({
-    queries: FILTERS.map((f) => userListOptions(query ? { ...f.params, q: query } : f.params)),
+    queries: FILTERS.map((f) => userListOptions(paramsFor(f.id, q))),
     combine: (results) =>
-      Object.fromEntries(FILTERS.map((f, i) => [f.id, results[i].data?.length])) as Record<
+      Object.fromEntries(FILTERS.map((f, i) => [f.id, results[i].data?.total])) as Record<
         (typeof FILTERS)[number]['id'],
         number | undefined
       >,

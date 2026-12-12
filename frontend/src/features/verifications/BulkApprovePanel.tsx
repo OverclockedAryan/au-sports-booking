@@ -2,14 +2,14 @@ import { Check, ChevronRight, Eye, X } from 'lucide-react';
 import { useState } from 'react';
 import { Banner, Button, IconButton, Input, useToast } from '@/components/ui';
 import { getErrorMessage } from '@/lib/api/errors';
-import type { VerificationQueueItem } from '@/lib/api/types';
+import type { AdminStudent } from '@/lib/api/types';
 import { cn } from '@/lib/cn';
 import { IdThumb, IdZoomSheet } from './IdPhoto';
 import { useBulkApprove } from './queries';
-import { programmeYear } from './verificationModel';
+import { programmeYear, studentName } from './verificationModel';
 
 export interface BulkApprovePanelProps {
-  students: VerificationQueueItem[];
+  students: AdminStudent[];
   today: string | undefined;
   layout: 'desktop' | 'mobile';
   onClose: () => void;
@@ -30,12 +30,12 @@ export function BulkApprovePanel({ students, today, layout, onClose }: BulkAppro
   const [date, setDate] = useState('');
   const [dateError, setDateError] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [preview, setPreview] = useState<VerificationQueueItem | null>(null);
+  const [preview, setPreview] = useState<AdminStudent | null>(null);
 
   const chosen = students.filter((s) => selected.has(s.id));
   const count = chosen.length;
   // When no booking rule gives an end date, one date is needed (and is used for everyone picked).
-  const needsDate = chosen.some((s) => s.suggested_verified_until === null);
+  const needsDate = chosen.some((s) => s.proposed_verified_until === null);
   const allSelected = students.length > 0 && count === students.length;
 
   function toggle(id: string, on: boolean) {
@@ -69,7 +69,7 @@ export function BulkApprovePanel({ students, today, layout, onClose }: BulkAppro
       if (result.needs_verified_until.length > 0) {
         const names = students
           .filter((s) => result.needs_verified_until.includes(s.id))
-          .map((s) => s.full_name);
+          .map((s) => studentName(s));
         setSelected(new Set(result.needs_verified_until));
         setProblem(
           `${names.join(', ')} ${names.length === 1 ? 'was' : 'were'} not approved because no end date could be worked out. Pick a date and try again.`,
@@ -123,7 +123,7 @@ export function BulkApprovePanel({ students, today, layout, onClose }: BulkAppro
                   onChange={(event) => toggle(student.id, event.target.checked)}
                   className="size-6 cursor-pointer accent-au-red"
                 />
-                <span className="sr-only">Select {student.full_name}</span>
+                <span className="sr-only">Select {studentName(student)}</span>
               </label>
               <IdThumb userId={student.id} />
               <button
@@ -132,7 +132,9 @@ export function BulkApprovePanel({ students, today, layout, onClose }: BulkAppro
                 className="flex min-h-11 min-w-0 flex-1 items-center gap-2 rounded-lg px-2 text-left hover:bg-black/5"
               >
                 <span className="min-w-0 flex-1">
-                  <span className="block truncate font-semibold text-ink">{student.full_name}</span>
+                  <span className="block truncate font-semibold text-ink">
+                    {studentName(student)}
+                  </span>
                   <span className="block truncate text-sm text-slate">
                     {programmeYear(student)}
                   </span>
@@ -191,7 +193,7 @@ export function BulkApprovePanel({ students, today, layout, onClose }: BulkAppro
       {preview && (
         <IdZoomSheet
           userId={preview.id}
-          name={preview.full_name}
+          name={studentName(preview)}
           detail={programmeYear(preview)}
           initialSide="front"
           onClose={() => setPreview(null)}

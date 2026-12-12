@@ -26,12 +26,12 @@ import {
   type TagTone,
 } from '@/components/ui';
 import { getErrorMessage } from '@/lib/api/errors';
-import type { IdCardSide, VerificationQueueItem, VerificationStatus } from '@/lib/api/types';
+import type { AdminStudent, IdCardSide, VerificationStatus } from '@/lib/api/types';
 import { formatShortDate, minutesBetween } from '@/lib/time';
 import { CorrectDetailsForm } from './CorrectDetailsForm';
 import { IdPhoto, IdZoomSheet } from './IdPhoto';
 import { useDeleteIdPhotos, useUpdateUserStatus, useUpdateVerification } from './queries';
-import { firstName, programmeYear } from './verificationModel';
+import { firstName, programmeYear, studentName } from './verificationModel';
 
 const STATUS_TAG: Record<
   VerificationStatus,
@@ -53,7 +53,7 @@ export function StatusTag({ status }: { status: VerificationStatus }) {
 }
 
 export interface ManagePanelProps {
-  student: VerificationQueueItem;
+  student: AdminStudent;
   today: string | undefined;
   layout: 'desktop' | 'mobile';
 }
@@ -74,7 +74,7 @@ export function ManagePanel({ student, today, layout }: ManagePanelProps) {
   const [deleteOpen, setDeleteOpen] = useState(false);
   const [zoomSide, setZoomSide] = useState<IdCardSide | null>(null);
   const status = student.verification_status;
-  const hasPhotos = Boolean(student.id_card_uploaded_at);
+  const hasPhotos = student.has_front_photo || student.has_back_photo;
   const thisYear = Number((today ?? '2026').slice(0, 4));
   const daysLeft =
     status === 'APPROVED' && student.verified_until && today
@@ -101,7 +101,7 @@ export function ManagePanel({ student, today, layout }: ManagePanelProps) {
     try {
       await verification.mutateAsync({ userId: student.id, input: { verified_until: date } });
       toast.show({
-        message: `${student.full_name} can book until ${formatShortDate(date)}.`,
+        message: `${studentName(student)} can book until ${formatShortDate(date)}.`,
         tone: 'success',
       });
       setEditingDate(false);
@@ -118,10 +118,10 @@ export function ManagePanel({ student, today, layout }: ManagePanelProps) {
       className={layout === 'mobile' ? 'flex flex-col gap-5' : 'flex flex-col gap-5'}
     >
       <div className="flex items-start gap-3">
-        <Avatar name={student.full_name} tone="gold" size="lg" />
+        <Avatar name={studentName(student)} tone="gold" size="lg" />
         <div className="min-w-0 flex-1">
           <h2 id="manage-student-name" className="text-xl font-bold text-ink">
-            {student.full_name}
+            {studentName(student)}
           </h2>
           <p className="truncate text-sm text-slate">{student.email}</p>
           <div className="mt-1.5 flex flex-wrap gap-2">
@@ -154,7 +154,7 @@ export function ManagePanel({ student, today, layout }: ManagePanelProps) {
         </div>
       </dl>
 
-      {status === 'REVOKED' && student.rejection_reason && (
+      {status === 'REVOKED' && student.rejection?.message && (
         <p className="flex items-start gap-3 rounded-xl bg-offwhite px-4 py-3 text-[0.9375rem] text-ink">
           <Eye
             aria-hidden="true"
@@ -163,7 +163,7 @@ export function ManagePanel({ student, today, layout }: ManagePanelProps) {
             className="mt-0.5 shrink-0 text-slate"
           />
           <span>
-            {firstName(student.full_name)} was told: &ldquo;{student.rejection_reason}&rdquo;
+            {firstName(studentName(student))} was told: &ldquo;{student.rejection.message}&rdquo;
           </span>
         </p>
       )}
@@ -174,7 +174,7 @@ export function ManagePanel({ student, today, layout }: ManagePanelProps) {
             <IdPhoto
               key={side}
               userId={student.id}
-              name={student.full_name}
+              name={studentName(student)}
               side={side}
               zoomHint={layout === 'desktop' ? 'Click to zoom' : 'Tap to zoom'}
               onZoom={() => setZoomSide(side)}
@@ -275,7 +275,7 @@ export function ManagePanel({ student, today, layout }: ManagePanelProps) {
       {zoomSide && (
         <IdZoomSheet
           userId={student.id}
-          name={student.full_name}
+          name={studentName(student)}
           detail={programmeYear(student)}
           initialSide={zoomSide}
           onClose={() => setZoomSide(null)}
@@ -285,18 +285,12 @@ export function ManagePanel({ student, today, layout }: ManagePanelProps) {
   );
 }
 
-function RevokeSheet({
-  student,
-  onClose,
-}: {
-  student: VerificationQueueItem;
-  onClose: () => void;
-}) {
+function RevokeSheet({ student, onClose }: { student: AdminStudent; onClose: () => void }) {
   const toast = useToast();
   const update = useUpdateUserStatus();
   const [reason, setReason] = useState('');
   const [error, setError] = useState<string | null>(null);
-  const first = firstName(student.full_name);
+  const first = firstName(studentName(student));
 
   async function submit() {
     if (!reason.trim()) {
@@ -309,7 +303,7 @@ function RevokeSheet({
         input: { status: 'REVOKED', reason: reason.trim() },
       });
       toast.show({
-        message: `${student.full_name}'s access was revoked. Their bookings were cancelled and we've emailed them why.`,
+        message: `${studentName(student)}'s access was revoked. Their bookings were cancelled and we've emailed them why.`,
       });
       onClose();
     } catch (e) {
@@ -378,23 +372,17 @@ function RevokeSheet({
   );
 }
 
-function DeletePhotosSheet({
-  student,
-  onClose,
-}: {
-  student: VerificationQueueItem;
-  onClose: () => void;
-}) {
+function DeletePhotosSheet({ student, onClose }: { student: AdminStudent; onClose: () => void }) {
   const toast = useToast();
   const remove = useDeleteIdPhotos();
   const [error, setError] = useState<string | null>(null);
-  const first = firstName(student.full_name);
+  const first = firstName(studentName(student));
 
   async function submit() {
     try {
       await remove.mutateAsync(student.id);
       toast.show({
-        message: `${student.full_name}'s ID photos were deleted. Their bookings were cancelled and we've emailed them.`,
+        message: `${studentName(student)}'s ID photos were deleted. Their bookings were cancelled and we've emailed them.`,
       });
       onClose();
     } catch (e) {

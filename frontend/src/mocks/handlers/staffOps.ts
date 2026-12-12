@@ -18,10 +18,10 @@ import type {
   RosterSlot,
   SlotRoster,
   TodayBoard,
+  AdminStudentList,
+  StudentListStatus,
   UpdateVerificationInput,
   Venue,
-  VerificationQueueItem,
-  VerificationStatus,
 } from '@/lib/api/types';
 import {
   addDays,
@@ -39,18 +39,19 @@ import {
   buildStaffHomeSummary,
   cancelByOffice,
   confirmedInSlot,
+  effectiveStatus,
   findProgram,
   findSport,
   findUser,
   findVenue,
   nextSpotNo,
   OFFICE_CANCEL_REASON,
+  proposedVerifiedUntil,
   slotWindows,
-  toAdminUser,
+  toAdminStudent,
   toBooking,
-  toQueueItem,
 } from '../rules';
-import { api, apiError, checkCsrf, readJson, requireStaff } from '../utils';
+import { api, apiError, checkCsrf, paginate, readJson, requireStaff } from '../utils';
 
 const ts = (iso: string) => Date.parse(iso);
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -140,39 +141,17 @@ function rosterCourt(venue: Venue, date: string): RosterCourt {
 
 /* ───────────────────────────── ID check helpers ───────────────────────────── */
 
-type ExpirySource = 'validity_months' | 'course_end';
+const LIST_STATUSES: readonly StudentListStatus[] = [
+  'PENDING',
+  'APPROVED',
+  'REVOKED',
+  'EXPIRED',
+  'ALL',
+];
 
-/**
- * booking-engine.md §5: the earliest configured limit wins. Same rule as rules.ts
- * `suggestedVerifiedUntil`, but it also says which setting produced the date.
- */
-function suggestedExpiry(user: DbUser): { date: string | null; source: ExpirySource | null } {
-  const s = db.settings;
-  const candidates: Array<{ date: string; source: ExpirySource }> = [];
-  if (s.verification_validity_months !== null) {
-    const d = new Date(`${mockToday()}T00:00:00Z`);
-    d.setUTCMonth(d.getUTCMonth() + s.verification_validity_months);
-    candidates.push({ date: d.toISOString().slice(0, 10), source: 'validity_months' });
-  }
-  const program = findProgram(user.program_id);
-  if (s.academic_year_end_month && s.academic_year_end_day && program && user.admission_year) {
-    const year = user.admission_year + program.duration_years;
-    const mm = String(s.academic_year_end_month).padStart(2, '0');
-    const dd = String(s.academic_year_end_day).padStart(2, '0');
-    candidates.push({ date: `${year}-${mm}-${dd}`, source: 'course_end' });
-  }
-  candidates.sort((a, b) => a.date.localeCompare(b.date));
-  return candidates[0] ?? { date: null, source: null };
-}
-
-function toQueueRow(user: DbUser): VerificationQueueItem {
-  const { date, source } = suggestedExpiry(user);
-  return {
-    ...toQueueItem(user),
-    suggested_verified_until: date,
-    suggested_verified_until_source: source,
-  };
-}
+/** The ID check waiting queue: PENDING students who finished onboarding (both photos on file). */
+const isWaiting = (u: DbUser) =>
+  u.role === 'student' && u.verification_status === 'PENDING' && u.onboarding_complete;
 
 function findStudent(id: unknown): DbUser | undefined {
   const user = findUser(String(id));
@@ -407,19 +386,38 @@ export const staffOpsHandlers = [
     const user = requireStaff('review_ids');
     if (user instanceof Response) return user;
     const url = new URL(request.url);
-    const status = url.searchParams.get('status') as VerificationStatus | null;
-    const q = url.searchParams.get('q')?.trim().toLowerCase();
-    const within = url.searchParams.get('expiring_within_days');
+    const status = (url.searchParams.get('status') ?? 'PENDING') as StudentListStatus;
+    const rawQ = url.searchParams.get('q');
+    const q = rawQ?.trim().toLowerCase();
+    const withinRaw = url.searchParams.get('expiring_within_days');
+    const within = withinRaw === null ? null : Number(withinRaw);
+    const page = Number(url.searchParams.get('page') ?? 1);
+    const pageSize = Number(url.searchParams.get('page_size') ?? 25);
     const today = mockToday();
 
-    let rows = db.users.filter((u) => u.role === 'student');
-    if (status) {
-      rows = rows.filter(
-        (u) => u.verification_status === status && (status !== 'PENDING' || u.onboarding_complete),
-      );
+    // Same 422s as the real API (api-design.md "ID Checks").
+    if (!LIST_STATUSES.includes(status)) return invalid('Unknown status.');
+    if (within !== null) {
+      if (!Number.isInteger(within) || within < 1 || within > 365) {
+        return invalid('expiring_within_days must be 1-365.');
+      }
+      if (status !== 'APPROVED') {
+        return invalid('expiring_within_days only works with status=APPROVED.');
+      }
     }
-    if (within) {
-      const limit = addDays(today, Number(within));
+    if (q !== undefined && (q.length < 2 || q.length > 100)) {
+      return invalid('Search needs 2 to 100 characters.');
+    }
+    if (!Number.isInteger(page) || page < 1) return invalid('page must be 1 or more.');
+    if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > 100) {
+      return invalid('page_size must be 1-100.');
+    }
+
+    let rows = db.users.filter((u) => u.role === 'student');
+    if (status === 'PENDING') rows = rows.filter(isWaiting);
+    else if (status !== 'ALL') rows = rows.filter((u) => effectiveStatus(u, today) === status);
+    if (within !== null) {
+      const limit = addDays(today, within);
       rows = rows.filter(
         (u) => u.verified_until !== null && u.verified_until >= today && u.verified_until <= limit,
       );
@@ -429,15 +427,38 @@ export const staffOpsHandlers = [
         (u) => (u.full_name ?? '').toLowerCase().includes(q) || u.email.toLowerCase().includes(q),
       );
     }
-    const sentAt = (u: DbUser) => u.id_card_uploaded_at ?? u.created_at;
-    rows.sort((a, b) =>
-      status === 'PENDING'
-        ? ts(sentAt(a)) - ts(sentAt(b))
-        : within
-          ? (a.verified_until ?? '').localeCompare(b.verified_until ?? '')
-          : (a.full_name ?? a.email).localeCompare(b.full_name ?? b.email),
-    );
-    return HttpResponse.json(rows.map(toQueueRow));
+    const byName = (a: DbUser, b: DbUser) => (a.full_name ?? '').localeCompare(b.full_name ?? '');
+    rows.sort((a, b) => {
+      switch (status) {
+        case 'PENDING':
+          return ts(a.id_card_uploaded_at!) - ts(b.id_card_uploaded_at!);
+        case 'APPROVED':
+        case 'EXPIRED':
+          return (a.verified_until ?? '').localeCompare(b.verified_until ?? '') || byName(a, b);
+        case 'REVOKED':
+          return ts(b.rejected_at ?? '1970-01-01') - ts(a.rejected_at ?? '1970-01-01');
+        default:
+          return byName(a, b);
+      }
+    });
+
+    const waiting = db.users.filter(isWaiting);
+    const oldest = waiting.map((u) => u.id_card_uploaded_at!).sort((a, b) => ts(a) - ts(b))[0];
+    const body: AdminStudentList = {
+      ...paginate(rows.map(toAdminStudent), page, pageSize),
+      waiting_count: waiting.length,
+      oldest_waiting_since: oldest ? toIstIso(oldest) : null,
+    };
+    return HttpResponse.json(body, { headers: { 'Cache-Control': 'no-store' } });
+  }),
+
+  /** [ID approvers] One student's ID check record (deep links, refresh after an action). */
+  http.get(api('/admin/users/:id'), ({ params }) => {
+    const user = requireStaff('review_ids');
+    if (user instanceof Response) return user;
+    const student = findStudent(params.id);
+    if (!student) return notAStudent();
+    return HttpResponse.json(toAdminStudent(student), { headers: { 'Cache-Control': 'no-store' } });
   }),
 
   /** [ID approvers] Front/back ID card image (an SVG placeholder in the mock). */
@@ -470,7 +491,7 @@ export const staffOpsHandlers = [
     for (const id of body.user_ids) {
       const student = findStudent(id);
       if (!student?.onboarding_complete || student.verification_status === 'APPROVED') continue;
-      const until = override ?? suggestedExpiry(student).date;
+      const until = override ?? proposedVerifiedUntil().date;
       if (!until) {
         result.needs_verified_until.push(student.id);
         continue;
@@ -492,12 +513,23 @@ export const staffOpsHandlers = [
     const body = await readJson<{
       status?: string;
       verified_until?: string | null;
+      expected_status?: string | null;
       reason?: string;
     }>(request);
 
     if (body.status === 'APPROVED') {
-      if (!student.onboarding_complete) return invalid("This student hasn't sent ID photos yet.");
-      const until = body.verified_until ?? suggestedExpiry(student).date;
+      const current = effectiveStatus(student);
+      if (current === 'APPROVED' || (body.expected_status && body.expected_status !== current)) {
+        return apiError(
+          409,
+          'INVALID_STATUS_TRANSITION',
+          'Someone else already decided on this student. The list has been refreshed.',
+        );
+      }
+      if (!student.onboarding_complete) {
+        return apiError(400, 'INVALID_ONBOARDING', "This student hasn't sent ID photos yet.");
+      }
+      const until = body.verified_until ?? proposedVerifiedUntil().date;
       if (!until) {
         return apiError(
           400,
@@ -509,7 +541,7 @@ export const staffOpsHandlers = [
         return invalid('The end date must be today or later.');
       }
       approveStudent(student, until, user);
-      return HttpResponse.json(toAdminUser(student));
+      return HttpResponse.json(toAdminStudent(student));
     }
 
     if (body.status === 'REVOKED') {
@@ -546,7 +578,7 @@ export const staffOpsHandlers = [
         },
       });
       // The real API also queues the revocation email with the reason (business rule 7).
-      return HttpResponse.json(toAdminUser(student));
+      return HttpResponse.json(toAdminStudent(student));
     }
 
     return invalid('Status must be APPROVED or REVOKED.');
@@ -586,17 +618,11 @@ export const staffOpsHandlers = [
       }
     }
 
-    const detailsChanged =
-      (body.program_id !== undefined && body.program_id !== student.program_id) ||
-      (body.admission_year !== undefined && body.admission_year !== student.admission_year);
     if (body.program_id !== undefined) student.program_id = body.program_id;
     if (body.admission_year !== undefined) student.admission_year = Number(body.admission_year);
 
-    let until = body.verified_until ?? undefined;
-    if (until === undefined && detailsChanged && student.verification_status === 'APPROVED') {
-      // Re-computed when programme/year is corrected (booking-engine.md §5), if a rule applies.
-      until = suggestedExpiry(student).date ?? undefined;
-    }
+    // ADR-012: correcting the programme or year no longer changes verified_until.
+    const until = body.verified_until ?? undefined;
     if (until !== undefined) {
       const newUntil = until;
       student.verified_until = newUntil;
@@ -630,7 +656,7 @@ export const staffOpsHandlers = [
         },
       },
     });
-    return HttpResponse.json(toAdminUser(student));
+    return HttpResponse.json(toAdminStudent(student));
   }),
 
   /** [SA] Delete a student's ID photos on request: they must send new photos before booking. */

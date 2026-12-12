@@ -1,12 +1,12 @@
 import { CalendarDays } from 'lucide-react';
 import { type RefObject } from 'react';
 import { Button, Input, Tag } from '@/components/ui';
-import type { VerificationQueueItem } from '@/lib/api/types';
+import type { AdminStudent } from '@/lib/api/types';
 import { formatShortDate } from '@/lib/time';
 import { sourceLabel } from './verificationModel';
 
 export interface ExpiryLineProps {
-  student: VerificationQueueItem;
+  student: AdminStudent;
   /** The date the approver picked (overrides the suggestion), or null. */
   value: string | null;
   onChange: (value: string | null) => void;
@@ -18,7 +18,7 @@ export interface ExpiryLineProps {
 }
 
 /**
- * "If approved, access lasts until 30 Jun 2027 (from programme length)" + Change (AD03).
+ * "If approved, access lasts until 30 Jun 2027 (from the re-check period)" + Change (AD03).
  * When no booking rule gives a date ("Not set yet"), the approver must pick one.
  */
 export function ExpiryLine({
@@ -31,7 +31,7 @@ export function ExpiryLine({
   minDate,
   inputRef,
 }: ExpiryLineProps) {
-  const suggested = student.suggested_verified_until;
+  const suggested = student.proposed_verified_until;
   const chosen = value ?? suggested;
   const mustPick = suggested === null;
   const showInput = editing || mustPick;
@@ -50,7 +50,7 @@ export function ExpiryLine({
           <>
             <strong className="text-ink">{formatShortDate(chosen)}</strong>
             <span className="text-slate">
-              ({value ? 'you picked this' : sourceLabel(student.suggested_verified_until_source)})
+              ({value ? 'you picked this' : sourceLabel(student.proposed_verified_until_source)})
             </span>
           </>
         ) : (

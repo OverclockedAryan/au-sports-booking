@@ -1,28 +1,19 @@
 import { Check, ChevronLeft, ChevronRight, Pencil, X } from 'lucide-react';
 import { useEffect, useEffectEvent, useRef, useState } from 'react';
-import {
-  Avatar,
-  Button,
-  Card,
-  Checkbox,
-  IconButton,
-  Segmented,
-  Tag,
-  useToast,
-} from '@/components/ui';
+import { Avatar, Button, Card, Checkbox, IconButton, Segmented, useToast } from '@/components/ui';
 import { isApiError } from '@/lib/api/client';
 import { getErrorMessage } from '@/lib/api/errors';
-import type { IdCardSide, VerificationQueueItem } from '@/lib/api/types';
+import type { AdminStudent, IdCardSide } from '@/lib/api/types';
 import { cn } from '@/lib/cn';
 import { CorrectDetailsForm } from './CorrectDetailsForm';
 import { ExpiryLine } from './ExpiryLine';
 import { IdPhoto, IdZoomSheet } from './IdPhoto';
 import { useUpdateUserStatus } from './queries';
 import { RejectSheet } from './RejectSheet';
-import { firstName, programmeYear, sentLine, waitedShort } from './verificationModel';
+import { firstName, programmeYear, sentLine, studentName, waitedShort } from './verificationModel';
 
 export interface ReviewPanelProps {
-  student: VerificationQueueItem;
+  student: AdminStudent;
   /** 0-based position in the waiting queue and the queue length ("1 of 7"). */
   index: number;
   total: number;
@@ -73,13 +64,13 @@ export function ReviewPanel({
   const [correcting, setCorrecting] = useState(false);
   const expiryRef = useRef<HTMLInputElement>(null);
   const desktop = layout === 'desktop';
-  const first = firstName(student.full_name);
+  const first = firstName(studentName(student));
   const details = programmeYear(student);
   const thisYear = Number((today ?? '2026').slice(0, 4));
 
   async function approve() {
     if (status.isPending) return;
-    const until = expiry ?? student.suggested_verified_until;
+    const until = expiry ?? student.proposed_verified_until;
     if (!until) {
       setExpiryError('Pick the date until which this student can book.');
       expiryRef.current?.focus();
@@ -88,10 +79,15 @@ export function ReviewPanel({
     try {
       await status.mutateAsync({
         userId: student.id,
-        input: { status: 'APPROVED', ...(expiry ? { verified_until: expiry } : {}) },
+        input: {
+          status: 'APPROVED',
+          ...(expiry ? { verified_until: expiry } : {}),
+          // A stale click (someone else already decided) comes back as 409.
+          expected_status: 'PENDING',
+        },
       });
       toast.show({
-        message: `${student.full_name} approved. We've emailed them.`,
+        message: `${studentName(student)} approved. We've emailed them.`,
         icon: Check,
         tone: 'success',
       });
@@ -100,6 +96,9 @@ export function ReviewPanel({
       if (isApiError(error, 'VERIFICATION_EXPIRY_REQUIRED')) {
         setExpiryError(getErrorMessage(error));
         setEditingExpiry(true);
+      } else if (isApiError(error, 'INVALID_STATUS_TRANSITION')) {
+        toast.show({ message: getErrorMessage(error), tone: 'danger' });
+        onDecided();
       } else {
         toast.show({ message: getErrorMessage(error), tone: 'danger' });
       }
@@ -152,8 +151,8 @@ export function ReviewPanel({
       description: desktop ? 'Logo, photo and hologram visible' : undefined,
     },
     {
-      label: desktop ? 'Name matches' : `Name matches: ${student.full_name}`,
-      description: desktop ? student.full_name : undefined,
+      label: desktop ? 'Name matches' : `Name matches: ${studentName(student)}`,
+      description: desktop ? studentName(student) : undefined,
     },
     {
       label: desktop ? 'Programme and year match' : `${details} matches`,
@@ -212,7 +211,7 @@ export function ReviewPanel({
     <>
       {rejectOpen && (
         <RejectSheet
-          studentName={student.full_name}
+          studentName={studentName(student)}
           submitting={status.isPending}
           onReject={(message) => void reject(message)}
           onClose={() => setRejectOpen(false)}
@@ -221,7 +220,7 @@ export function ReviewPanel({
       {zoomSide && (
         <IdZoomSheet
           userId={student.id}
-          name={student.full_name}
+          name={studentName(student)}
           detail={details}
           initialSide={zoomSide}
           onClose={() => setZoomSide(null)}
@@ -249,20 +248,15 @@ export function ReviewPanel({
           )}
         </div>
         <div className="flex items-center gap-3">
-          <Avatar name={student.full_name} tone="gold" size="lg" />
+          <Avatar name={studentName(student)} tone="gold" size="lg" />
           <div className="min-w-0">
-            <h2 className="text-xl font-bold text-ink">{student.full_name}</h2>
+            <h2 className="text-xl font-bold text-ink">{studentName(student)}</h2>
             <p className="text-[0.9375rem] text-slate">
               {student.program?.name ?? 'No programme'} · joined {student.admission_year ?? '—'}
               {waited && ` · sent ${waited} ago`}
             </p>
           </div>
         </div>
-        {student.is_resubmission && (
-          <Tag tone="blue" size="sm" className="self-start">
-            New photos after a rejection
-          </Tag>
-        )}
         <Segmented
           options={[
             { value: 'front', label: 'Front' },
@@ -275,7 +269,7 @@ export function ReviewPanel({
         />
         <IdPhoto
           userId={student.id}
-          name={student.full_name}
+          name={studentName(student)}
           side={mobileSide}
           zoomHint="Tap to zoom"
           caption={false}
@@ -322,19 +316,14 @@ export function ReviewPanel({
       className="flex flex-col gap-5"
     >
       <div className="flex items-start gap-3">
-        <Avatar name={student.full_name} tone="gold" size="lg" />
+        <Avatar name={studentName(student)} tone="gold" size="lg" />
         <div className="min-w-0 flex-1">
           <h2 id="review-student-name" className="text-xl font-bold text-ink">
-            {student.full_name}
+            {studentName(student)}
           </h2>
           <p className="text-sm text-slate">
             {student.email} · {sentLine(student.id_card_uploaded_at, nowMs)}
           </p>
-          {student.is_resubmission && (
-            <Tag tone="blue" size="sm" className="mt-1">
-              New photos after a rejection
-            </Tag>
-          )}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <span className="text-sm text-slate tabular-nums">
@@ -362,7 +351,7 @@ export function ReviewPanel({
           <IdPhoto
             key={side}
             userId={student.id}
-            name={student.full_name}
+            name={studentName(student)}
             side={side}
             zoomHint="Click to zoom"
             onZoom={() => setZoomSide(side)}

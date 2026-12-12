@@ -164,6 +164,64 @@ describe('ID checks — approve several at once (AM06)', () => {
   });
 });
 
+describe('ID checks — list, paging and the waiting-queue header', () => {
+  it('takes the header from waiting_count / oldest_waiting_since, whatever the filter', async () => {
+    setViewport(1440);
+    const user = renderIdChecks();
+    await reviewHeading('Riya Shah');
+    expect(screen.getByText(/^7 students waiting/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: /^Approved/ }));
+    await screen.findByRole('navigation', { name: 'Pages of students' });
+    expect(screen.getByText(/^7 students waiting/)).toBeInTheDocument();
+  });
+
+  it('pages through a long list with the total from the API', async () => {
+    setViewport(1440);
+    const user = renderIdChecks();
+    await reviewHeading('Riya Shah');
+    await user.click(screen.getByRole('button', { name: /^Approved/ }));
+    const pager = await screen.findByRole('navigation', { name: 'Pages of students' });
+    const total = db.users.filter(
+      (u) =>
+        u.role === 'student' &&
+        u.verification_status === 'APPROVED' &&
+        u.verified_until !== null &&
+        u.verified_until >= mockToday(),
+    ).length;
+    expect(within(pager).getByText(`1–25 of ${total}`)).toBeInTheDocument();
+    expect(within(pager).getByRole('button', { name: 'Previous' })).toBeDisabled();
+    expect(
+      screen.getByRole('button', { name: new RegExp(`^Approved\\s*${total}`) }),
+    ).toBeInTheDocument();
+
+    await user.click(within(pager).getByRole('button', { name: 'Next' }));
+    expect(await screen.findByText(`26–50 of ${total}`)).toBeInTheDocument();
+  });
+
+  it('shows what a rejected student was told, from rejection.message', async () => {
+    setViewport(1440);
+    const user = renderIdChecks();
+    await reviewHeading('Riya Shah');
+    await user.click(screen.getByRole('button', { name: /^Rejected/ }));
+    expect(await reviewHeading('Rohan Gupta')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Rohan was told: “The photo is blurry or too dark/),
+    ).toBeInTheDocument();
+  });
+
+  it('does not send a one-letter search (the API needs 2), and says so', async () => {
+    setViewport(1440);
+    const user = renderIdChecks();
+    await reviewHeading('Riya Shah');
+    await user.type(screen.getByRole('searchbox', { name: 'Search name or email' }), 'm');
+    expect(screen.getByText('Type at least 2 letters to search.')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Riya Shah' })).toBeInTheDocument();
+    await user.type(screen.getByRole('searchbox', { name: 'Search name or email' }), 'ee');
+    expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
+    expect(screen.queryByText('Type at least 2 letters to search.')).not.toBeInTheDocument();
+  });
+});
+
 describe('ID checks — other statuses', () => {
   it('extends an expired student; only Super admins see "Delete ID photos…"', async () => {
     setViewport(1440);

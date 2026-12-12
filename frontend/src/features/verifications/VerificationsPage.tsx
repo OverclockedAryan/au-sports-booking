@@ -9,7 +9,7 @@ import { ManagePanel } from './ManagePanel';
 import { useFilterCounts, useUserList } from './queries';
 import { QueueList } from './QueueList';
 import { ReviewPanel } from './ReviewPanel';
-import { paramsFor, waitedLong, type FilterId } from './verificationModel';
+import { PAGE_SIZE, paramsFor, searchTerm, waitedLong, type FilterId } from './verificationModel';
 
 /**
  * AD03 (desktop), AM04–AM06 (mobile) — ID checks.
@@ -23,6 +23,7 @@ export default function VerificationsPage() {
   const [filter, setFilter] = useState<FilterId>('waiting');
   const [query, setQuery] = useState('');
   const deferredQuery = useDeferredValue(query);
+  const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
   const [mobileList, setMobileList] = useState(false);
@@ -33,10 +34,21 @@ export default function VerificationsPage() {
   const today = summary ? toIstDateString(summary.server_time) : undefined;
 
   const counts = useFilterCounts(deferredQuery);
+  // First page of the waiting queue: the students "Approve several at once" offers.
   const waitingQuery = useUserList(paramsFor('waiting', ''));
-  const listQuery = useUserList(paramsFor(filter, deferredQuery));
-  const students = listQuery.data;
-  const waiting = waitingQuery.data ?? [];
+  const listQuery = useUserList(paramsFor(filter, deferredQuery, page));
+  const students = listQuery.data?.items;
+  const total = listQuery.data?.total ?? 0;
+  const waiting = waitingQuery.data?.items ?? [];
+  // Every list response carries the waiting-queue header, whatever the filter.
+  const queue = waitingQuery.data ?? listQuery.data;
+  const waitingCount = queue?.waiting_count ?? 0;
+  const oldest = queue?.oldest_waiting_since ?? null;
+
+  // The last students on a later page were approved or rejected: show the new last page.
+  if (page > 1 && listQuery.data && listQuery.data.items.length === 0) {
+    setPage(Math.max(1, Math.ceil(listQuery.data.total / PAGE_SIZE)));
+  }
 
   const selected = students?.find((s) => s.id === selectedId) ?? students?.[0] ?? null;
   const selectedIndex = selected && students ? students.indexOf(selected) : -1;
@@ -62,23 +74,22 @@ export default function VerificationsPage() {
     setSelectedId(next?.id ?? null);
   }
 
-  const oldest = waiting[0]?.id_card_uploaded_at;
   const subtitle =
-    waiting.length === 0
+    waitingCount === 0
       ? 'No one is waiting right now'
-      : `${waiting.length} student${waiting.length === 1 ? '' : 's'} waiting${
+      : `${waitingCount} student${waitingCount === 1 ? '' : 's'} waiting${
           oldest && nowMs !== null ? ` · oldest sent ${waitedLong(oldest, nowMs)} ago` : ''
         }`;
 
   const bulkButton =
-    waiting.length >= 2 && !selecting ? (
+    waitingCount >= 2 && !selecting ? (
       <Button variant="secondary" leadingIcon={ListChecks} onClick={() => setSelecting(true)}>
         Approve several at once
       </Button>
     ) : undefined;
 
   const emptyList =
-    deferredQuery.trim() !== '' ? (
+    searchTerm(deferredQuery) !== '' ? (
       <EmptyState
         icon={SearchX}
         title="No students match your search"
@@ -99,12 +110,23 @@ export default function VerificationsPage() {
       filter={filter}
       onFilter={(f) => {
         setFilter(f);
+        setPage(1);
         setSelectedId(null);
       }}
       counts={counts}
       query={query}
-      onQuery={setQuery}
+      onQuery={(q) => {
+        setQuery(q);
+        setPage(1);
+      }}
       students={students}
+      page={page}
+      pageSize={PAGE_SIZE}
+      total={total}
+      onPage={(p) => {
+        setPage(p);
+        setSelectedId(null);
+      }}
       loading={listQuery.isPending}
       selectedId={selected?.id ?? null}
       onSelect={select}
@@ -112,7 +134,7 @@ export default function VerificationsPage() {
       empty={
         isDesktop ? (
           <p className="px-4 py-6 text-center text-[0.9375rem] text-slate">
-            {deferredQuery.trim() ? 'No students match your search.' : 'No students here.'}
+            {searchTerm(deferredQuery) ? 'No students match your search.' : 'No students here.'}
           </p>
         ) : (
           emptyList
@@ -127,8 +149,8 @@ export default function VerificationsPage() {
       <ReviewPanel
         key={selected.id}
         student={selected}
-        index={selectedIndex}
-        total={students?.length ?? 0}
+        index={(page - 1) * PAGE_SIZE + selectedIndex}
+        total={total}
         layout={layout}
         nowMs={nowMs}
         today={today}

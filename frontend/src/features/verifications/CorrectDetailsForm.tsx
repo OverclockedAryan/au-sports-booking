@@ -2,12 +2,12 @@ import { useState } from 'react';
 import { Banner, Button, Select, useToast } from '@/components/ui';
 import { getErrorMessage } from '@/lib/api/errors';
 import { usePrograms } from '@/lib/api/queries';
-import type { VerificationQueueItem } from '@/lib/api/types';
+import type { AdminStudent } from '@/lib/api/types';
 import { useUpdateVerification } from './queries';
-import { admissionYears } from './verificationModel';
+import { admissionYears, studentName } from './verificationModel';
 
 export interface CorrectDetailsFormProps {
-  student: VerificationQueueItem;
+  student: AdminStudent;
   thisYear: number;
   onDone: () => void;
 }
@@ -33,7 +33,7 @@ export function CorrectDetailsForm({ student, thisYear, onDone }: CorrectDetails
         userId: student.id,
         input: { program_id: Number(programId), admission_year: Number(year) },
       });
-      toast.show({ message: `${student.full_name}'s details were updated.`, tone: 'success' });
+      toast.show({ message: `${studentName(student)}'s details were updated.`, tone: 'success' });
       onDone();
     } catch (e) {
       setError(getErrorMessage(e));

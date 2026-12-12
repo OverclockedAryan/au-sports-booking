@@ -1,4 +1,4 @@
-import type { UserListParams, VerificationQueueItem } from '@/lib/api/types';
+import type { AdminStudent, ProposedUntilSource, UserListParams } from '@/lib/api/types';
 import { formatDate, formatTime, minutesBetween, toIstDateString } from '@/lib/time';
 
 /** "Expiring soon" window. TODO(contract): could default to the expiry_reminder_days setting. */
@@ -18,10 +18,27 @@ export const FILTERS: ReadonlyArray<{ id: FilterId; label: string; params: UserL
   },
 ];
 
-export function paramsFor(filter: FilterId, q: string): UserListParams {
-  const base = FILTERS.find((f) => f.id === filter)!.params;
+/** Students per page of the list (the API default; at most 100). */
+export const PAGE_SIZE = 25;
+
+/** The API refuses a shorter search with `422`, so shorter text searches nothing yet. */
+export const MIN_SEARCH_LENGTH = 2;
+
+/** The trimmed search text the API gets, or '' while it is too short to send. */
+export function searchTerm(q: string): string {
   const query = q.trim();
-  return query ? { ...base, q: query } : base;
+  return query.length >= MIN_SEARCH_LENGTH ? query : '';
+}
+
+export function paramsFor(filter: FilterId, q: string, page = 1): UserListParams {
+  const base = FILTERS.find((f) => f.id === filter)!.params;
+  const query = searchTerm(q);
+  return { ...base, ...(query ? { q: query } : {}), page, page_size: PAGE_SIZE };
+}
+
+/** The name to show: `full_name` can be null, so fall back to the AU email. */
+export function studentName(student: Pick<AdminStudent, 'full_name' | 'email'>): string {
+  return student.full_name ?? student.email;
 }
 
 /** The five one-tap reasons (AM05) and exactly what the student reads for each. */
@@ -60,7 +77,7 @@ export function firstName(fullName: string): string {
 }
 
 /** "BTech · 2024" */
-export function programmeYear(student: Pick<VerificationQueueItem, 'program' | 'admission_year'>) {
+export function programmeYear(student: Pick<AdminStudent, 'program' | 'admission_year'>) {
   return `${student.program?.name ?? 'No programme'} · ${student.admission_year ?? 'no year'}`;
 }
 
@@ -90,9 +107,9 @@ export function sentLine(iso: string | null, nowMs: number | null): string {
   return `sent ${day} ${formatTime(iso)}`;
 }
 
-export function sourceLabel(source: VerificationQueueItem['suggested_verified_until_source']) {
+export function sourceLabel(source: ProposedUntilSource | null) {
   if (source === 'validity_months') return 'from the re-check period';
-  if (source === 'course_end') return 'from programme length';
+  if (source === 'programme_end') return 'from programme length';
   return 'from the booking rules';
 }
 
