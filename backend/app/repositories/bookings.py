@@ -6,7 +6,10 @@ Capacity is counted over ``CONFIRMED`` bookings that overlap the requested ``[st
 slot length (ADR-008). Callers hold the venue row lock while they count and pick a spot.
 """
 
-from datetime import datetime
+import uuid
+from collections.abc import Collection
+from datetime import date, datetime
+from typing import NamedTuple
 
 from sqlalchemy import ColumnElement, and_, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,3 +57,69 @@ def lowest_free_spot(taken: set[int], capacity: int) -> int | None:
     Numbers above ``capacity`` (kept after a capacity cut) are ignored.
     """
     return next((spot for spot in range(1, capacity + 1) if spot not in taken), None)
+
+
+class DayBooking(NamedTuple):
+    """The few columns the slot grid reads from a booking; never a user's profile."""
+
+    id: uuid.UUID
+    user_id: uuid.UUID
+    venue_id: int
+    sport_id: int
+    start_time: datetime
+    end_time: datetime
+    status: BookingStatus
+
+
+async def list_confirmed_for_venues_on_day(
+    session: AsyncSession, venue_ids: Collection[int], booking_date: date
+) -> list[DayBooking]:
+    """``CONFIRMED`` bookings on the courts for one IST date (``idx_bookings_venue_date``).
+
+    Ordered by start time, then id. For counting spots and finding the caller's own booking.
+    """
+    stmt = (
+        select(
+            Booking.id,
+            Booking.user_id,
+            Booking.venue_id,
+            Booking.sport_id,
+            Booking.start_time,
+            Booking.end_time,
+            Booking.status,
+        )
+        .where(
+            Booking.venue_id.in_(list(venue_ids)),
+            Booking.booking_date == booking_date,
+            Booking.status == BookingStatus.CONFIRMED,
+        )
+        .order_by(Booking.start_time, Booking.id)
+    )
+    return [DayBooking(*row) for row in await session.execute(stmt)]
+
+
+async def list_quota_bookings_for_user_on_day(
+    session: AsyncSession, user_id: uuid.UUID, booking_date: date
+) -> list[DayBooking]:
+    """The user's ``CONFIRMED`` and ``NO_SHOW`` bookings (the ones that use quota) on one date.
+
+    Uses ``idx_bookings_user_date_sport``. Cancelled bookings are not returned.
+    """
+    stmt = (
+        select(
+            Booking.id,
+            Booking.user_id,
+            Booking.venue_id,
+            Booking.sport_id,
+            Booking.start_time,
+            Booking.end_time,
+            Booking.status,
+        )
+        .where(
+            Booking.user_id == user_id,
+            Booking.booking_date == booking_date,
+            Booking.status.in_((BookingStatus.CONFIRMED, BookingStatus.NO_SHOW)),
+        )
+        .order_by(Booking.start_time, Booking.id)
+    )
+    return [DayBooking(*row) for row in await session.execute(stmt)]
