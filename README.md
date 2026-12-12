@@ -29,7 +29,7 @@ Students sign in with their `@ahduni.edu.in` Google account, get verified from t
 - **Backend:** Python 3.13, FastAPI, SQLAlchemy 2 (async, `asyncpg`), Uvicorn, Alembic (`uv`)
 - **Database:** PostgreSQL 16
 - **Auth:** Google sign-in via a GCP OAuth client (no Firebase)
-- **Email:** AU Google Workspace SMTP through a PostgreSQL outbox + worker
+- **Email:** SMTP (a team-controlled Gmail mailbox for now, decision #82) through a PostgreSQL outbox + worker
 - **Proxy:** Nginx
 - **Deployment:** Docker Compose on Ahmedabad University's VM
 - **Testing & CI:** pytest, Vitest, Playwright, GitHub Actions

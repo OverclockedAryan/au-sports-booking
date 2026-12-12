@@ -15,6 +15,7 @@ from starlette.formparsers import MultiPartException
 from app.api.deps import get_app_config, get_session, get_settings
 from app.auth.dependencies import NO_STORE, SESSION_ENDED_MESSAGE, CurrentUser
 from app.auth.permissions import require_roles
+from app.auth.session import ensure_csrf_cookie
 from app.core.config import AppConfig
 from app.core.errors import ApiError, ErrorCode
 from app.models.enums import Role
@@ -63,14 +64,19 @@ async def read_me(
     user: CurrentUser,
     settings: Annotated[SystemSettings, Depends(get_settings)],
     session: Annotated[AsyncSession, Depends(get_session)],
+    config: Annotated[AppConfig, Depends(get_app_config)],
+    request: Request,
     response: Response,
 ) -> MeResponse:
     """Who is signed in, where the app should route them and what it may show.
 
     Any signed-in user; ``401 UNAUTHENTICATED`` otherwise. The user and the settings row are read
-    from PostgreSQL on every request and the response is never cached (``no-store``).
+    from PostgreSQL on every request and the response is never cached (``no-store``). A missing or
+    unusable ``csrf_token`` cookie is re-issued for the current session, so the SPA's retry after
+    ``403 CSRF_FAILED`` can recover (#84).
     """
     response.headers["Cache-Control"] = NO_STORE
+    ensure_csrf_cookie(request, response, config)
     return await build_me_response(user, settings, session)
 
 
