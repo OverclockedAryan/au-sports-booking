@@ -1,4 +1,4 @@
-"""``build_rosters`` called directly on PostgreSQL (#55), the way the Today board (#63) will.
+"""``build_rosters`` and ``build_rosters_for_courts`` called directly on PostgreSQL (#55, #63).
 
 ``GET /admin/bookings/roster`` itself is in tests/integration/test_admin_roster_api.py. Clock:
 Monday 2026-12-14 16:20 IST; default settings (08:00-20:00, 60-minute slots).
@@ -14,8 +14,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.time import IST
 from app.models.enums import BookingStatus, Role
+from app.repositories import rosters as rosters_repo
 from app.repositories.system_settings import get_system_settings
-from app.services.roster import build_rosters
+from app.services.roster import build_rosters, build_rosters_for_courts
 from tests.conftest import FreezeTime
 from tests.factories import (
     make_block,
@@ -204,3 +205,30 @@ async def test_statement_count_does_not_grow_with_courts_slots_or_bookings(
     assert len(rosters) > 100
     assert sum(len(slot.players) for slot in rosters.values()) == 6 * 10 * 4
     assert large == small == 4
+
+
+async def test_preloaded_courts_give_the_same_rosters_without_the_courts_query(
+    db_session: AsyncSession, statements: list[str]
+) -> None:
+    sport = await make_sport(db_session)
+    first = await make_venue(db_session, sport, capacity=4)
+    second = await make_venue(db_session, sport, capacity=1, is_active=False)
+    await make_block(db_session, first, at(18), at(19), reason="Practice")
+    await make_booking(db_session, await make_student(db_session), first, at(16))
+    await make_booking(db_session, await make_student(db_session), second, at(9))
+    settings = await get_system_settings(db_session)
+    courts = await rosters_repo.list_courts(db_session, [second.id, first.id])
+    statements.clear()
+
+    preloaded = await build_rosters_for_courts(
+        db_session, list(reversed(courts)), DAY, NOW, settings=settings
+    )
+    assert len(statements) == 2
+    statements.clear()
+    assert await build_rosters_for_courts(db_session, [], DAY, NOW) == {}
+    assert statements == []
+
+    by_ids = await build_rosters(db_session, [second.id, first.id], DAY, NOW, settings=settings)
+    assert preloaded == by_ids
+    # Courts in the order given: list_courts orders by id, reversed puts the second first.
+    assert [venue_id for venue_id, _ in preloaded][:1] == [second.id]
