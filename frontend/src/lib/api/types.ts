@@ -75,6 +75,7 @@ export type PublicSettings = Partial<Pick<Settings, 'max_block_series_days'>> &
 export interface Me {
   id: string;
   email: string;
+  /** The API sends `null` only for staff who have not signed in yet; a signed-in user always has a name. */
   full_name: string;
   role: Role;
   verification_status: VerificationStatus;

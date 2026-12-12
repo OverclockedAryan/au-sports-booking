@@ -49,5 +49,7 @@ jobs:
       - run: pnpm build
         env:
           VITE_USE_MOCKS: 'false'
+          # Not a secret (it is public in the bundle); the real value is set at deploy time.
+          VITE_GOOGLE_CLIENT_ID: ''
       - name: Check the production bundle has no mock backend
         run: pnpm check:dist

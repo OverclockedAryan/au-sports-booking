@@ -39,5 +39,9 @@ export const env = {
   useMocks: mockAreas.length > 0,
   /** Areas served by MSW; every other `/api/v1/*` request goes to the real backend. */
   mockAreas: mockAreas,
+  /** True when the `auth` area is mocked: /login then offers the mock sign-in, not Google. */
+  authMocked: mockAreas.includes('auth'),
+  /** Google OAuth client ID (same value as the backend's GOOGLE_CLIENT_ID). Empty when unset. */
+  googleClientId: (import.meta.env.VITE_GOOGLE_CLIENT_ID ?? '').trim(),
   isDev: import.meta.env.DEV,
 } as const;

@@ -9,6 +9,7 @@ import { messageForCode } from '@/lib/api/errors';
 import { getMe } from '@/lib/api/endpoints';
 import { queryKeys } from '@/lib/api/queryKeys';
 import { isStaffRole } from '@/lib/api/types';
+import { loginPathFor } from './next';
 import { homePathFor } from './stage';
 
 /** Failures that arrive together (ten polls at once) are handled once within this window. */
@@ -51,7 +52,8 @@ export function useSessionEvents(): void {
       toast.show({ message: messageForCode('UNAUTHENTICATED'), icon: LogIn });
       const { pathname, search } = where.current;
       if (pathname !== '/login') {
-        void navigate(`/login?next=${encodeURIComponent(pathname + search)}`, { replace: true });
+        // The same URL the route guards use (loginPathFor), so the two redirects agree.
+        void navigate(loginPathFor(pathname + search), { replace: true });
       }
     }
 

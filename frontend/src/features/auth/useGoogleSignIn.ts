@@ -1,39 +1,36 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { ApiError } from '@/lib/api/client';
+import { isApiError } from '@/lib/api/client';
 import { signInWithGoogle } from '@/lib/api/endpoints';
+import { getErrorMessage } from '@/lib/api/errors';
 import { queryKeys } from '@/lib/api/queryKeys';
-import { env } from '@/lib/env';
 
-/**
- * Gets a Google ID token for `POST /auth/google`.
- *
- * M7: @react-oauth/google — wrap the app in `<GoogleOAuthProvider clientId={…}>` and take the
- * `credential` (ID token) from `<GoogleLogin hosted_domain="ahduni.edu.in" onSuccess={…} />`
- * (or `useGoogleLogin` with a custom button) instead of this function. The server still checks
- * the `hd` claim / email domain and answers 403 DOMAIN_RESTRICTED for non-AU accounts.
- *
- * In mock mode any token works: MSW signs in as the current mock persona.
- */
-function getGoogleIdToken(): Promise<string> {
-  if (env.useMocks) return Promise.resolve('mock-google-id-token');
-  return Promise.reject(
-    new ApiError(
-      0,
-      'GOOGLE_NOT_CONFIGURED',
-      "Google sign-in isn't set up on this server yet. Please try again later.",
-    ),
-  );
+/** Shown for `403 DOMAIN_RESTRICTED` on /login (the wording the sign-in screen uses). */
+export const DOMAIN_RESTRICTED_COPY = 'Please sign in with your @ahduni.edu.in Google account.';
+/** `401 UNAUTHENTICATED` from `POST /auth/google`: the Google token was refused (error-handling.md). */
+export const SIGN_IN_FAILED_COPY = "Your Google sign-in didn't work. Please try again.";
+export const GOOGLE_ERROR_COPY = "Google sign-in didn't work. Please try again.";
+export const GOOGLE_NOT_LOADED_COPY =
+  "Google sign-in couldn't load. Check your connection, turn off content blockers for this site, or try another browser.";
+export const GOOGLE_NOT_CONFIGURED_COPY =
+  "Google sign-in isn't set up for this build yet (VITE_GOOGLE_CLIENT_ID is missing). Please try again later.";
+
+/** The sentence to show under the button for a failed `POST /auth/google`. */
+export function signInErrorMessage(error: unknown): string {
+  if (isApiError(error, 'DOMAIN_RESTRICTED')) return DOMAIN_RESTRICTED_COPY;
+  // Here a 401 means Google's token was not accepted, not that a session ended.
+  if (isApiError(error, 'UNAUTHENTICATED')) return SIGN_IN_FAILED_COPY;
+  return getErrorMessage(error);
 }
 
 /**
- * "Continue with AU Google account": Google ID token → `POST /auth/google` → session cookies.
- * The returned `Me` goes straight into the session cache, so /login's guard moves the user on
- * (back to the page that sent them here, or their home page).
+ * Google ID token (the `credential` from Google's button) → `POST /auth/google` → session cookies.
+ * The returned `Me` goes straight into the `['me']` cache; /login's guard then moves the user on
+ * (to `?next=` when it is a safe path, else their home page). The token is never stored.
  */
 export function useGoogleSignIn() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async () => signInWithGoogle(await getGoogleIdToken()),
+    mutationFn: (idToken: string) => signInWithGoogle(idToken),
     onSuccess: (me) => {
       queryClient.setQueryData(queryKeys.me, me);
     },
