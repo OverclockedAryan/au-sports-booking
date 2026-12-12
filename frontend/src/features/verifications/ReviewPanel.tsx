@@ -3,14 +3,21 @@ import { useEffect, useEffectEvent, useRef, useState } from 'react';
 import { Avatar, Button, Card, Checkbox, IconButton, Segmented, useToast } from '@/components/ui';
 import { isApiError } from '@/lib/api/client';
 import { getErrorMessage } from '@/lib/api/errors';
-import type { AdminStudent, IdCardSide } from '@/lib/api/types';
+import type { AdminStudent, IdCardSide, RejectionCode } from '@/lib/api/types';
 import { cn } from '@/lib/cn';
 import { CorrectDetailsForm } from './CorrectDetailsForm';
 import { ExpiryLine } from './ExpiryLine';
 import { IdPhoto, IdZoomSheet } from './IdPhoto';
 import { useUpdateUserStatus } from './queries';
 import { RejectSheet } from './RejectSheet';
-import { firstName, programmeYear, sentLine, studentName, waitedShort } from './verificationModel';
+import {
+  studentName,
+  firstName,
+  programmeYear,
+  sentLine,
+  SOMEONE_ELSE_MESSAGE,
+  waitedShort,
+} from './verificationModel';
 
 export interface ReviewPanelProps {
   student: AdminStudent;
@@ -22,7 +29,9 @@ export interface ReviewPanelProps {
   today: string | undefined;
   onPrevious: () => void;
   onNext: () => void;
-  /** After approve/reject: open the next student. */
+  /** Just before an approve/reject is sent (so the page doesn't mistake our own for someone else's). */
+  onDeciding: (id: string) => void;
+  /** After approve/reject (or a 409): open the next student. */
   onDecided: () => void;
 }
 
@@ -50,6 +59,7 @@ export function ReviewPanel({
   today,
   onPrevious,
   onNext,
+  onDeciding,
   onDecided,
 }: ReviewPanelProps) {
   const toast = useToast();
@@ -63,59 +73,96 @@ export function ReviewPanel({
   const [mobileSide, setMobileSide] = useState<IdCardSide>('front');
   const [correcting, setCorrecting] = useState(false);
   const expiryRef = useRef<HTMLInputElement>(null);
+  // Bumped to move focus to the date field once it is on screen.
+  const [focusExpiry, setFocusExpiry] = useState(0);
+  useEffect(() => {
+    if (focusExpiry > 0) expiryRef.current?.focus();
+  }, [focusExpiry]);
   const desktop = layout === 'desktop';
-  const first = firstName(studentName(student));
+  const name = studentName(student);
+  const first = firstName(name);
   const details = programmeYear(student);
   const thisYear = Number((today ?? '2026').slice(0, 4));
 
+  /** 409: another approver got there first. Tell the user and open the next student. */
+  function handleStale() {
+    toast.show({ message: SOMEONE_ELSE_MESSAGE, tone: 'danger' });
+    setRejectOpen(false);
+    onDecided();
+  }
+
+  /**
+   * Set from the first A / Approve / Reject until the request settles. `status.isPending` only
+   * arrives with a later render, so a quick second press would send a second PATCH, get a 409 and
+   * be taken for someone else's decision (and skip a student).
+   */
+  const deciding = useRef(false);
+
   async function approve() {
-    if (status.isPending) return;
+    if (deciding.current) return;
     const until = expiry ?? student.proposed_verified_until;
     if (!until) {
       setExpiryError('Pick the date until which this student can book.');
-      expiryRef.current?.focus();
+      setFocusExpiry((n) => n + 1);
       return;
     }
+    deciding.current = true;
+    onDeciding(student.id);
     try {
       await status.mutateAsync({
         userId: student.id,
         input: {
           status: 'APPROVED',
-          ...(expiry ? { verified_until: expiry } : {}),
-          // A stale click (someone else already decided) comes back as 409.
           expected_status: 'PENDING',
+          ...(expiry ? { verified_until: expiry } : {}),
         },
       });
       toast.show({
-        message: `${studentName(student)} approved. We've emailed them.`,
+        message: `Approved. ${first} will get an email.`,
         icon: Check,
         tone: 'success',
       });
       onDecided();
     } catch (error) {
-      if (isApiError(error, 'VERIFICATION_EXPIRY_REQUIRED')) {
+      if (isApiError(error, 'INVALID_STATUS_TRANSITION')) {
+        handleStale();
+      } else if (isApiError(error, 'VERIFICATION_EXPIRY_REQUIRED')) {
         setExpiryError(getErrorMessage(error));
         setEditingExpiry(true);
-      } else if (isApiError(error, 'INVALID_STATUS_TRANSITION')) {
-        toast.show({ message: getErrorMessage(error), tone: 'danger' });
-        onDecided();
+        setFocusExpiry((n) => n + 1);
       } else {
         toast.show({ message: getErrorMessage(error), tone: 'danger' });
       }
+    } finally {
+      deciding.current = false;
     }
   }
 
-  async function reject(message: string) {
+  async function reject(reasonCode: RejectionCode, message: string) {
+    if (deciding.current) return;
+    deciding.current = true;
+    onDeciding(student.id);
     try {
       await status.mutateAsync({
         userId: student.id,
-        input: { status: 'REVOKED', reason: message },
+        input: {
+          status: 'REVOKED',
+          reason_code: reasonCode,
+          reason: message,
+          expected_status: 'PENDING',
+        },
       });
       setRejectOpen(false);
-      toast.show({ message: `We've told ${first} why their photos weren't accepted.` });
+      toast.show({ message: `Rejected. ${first} will get an email.` });
       onDecided();
     } catch (error) {
-      toast.show({ message: getErrorMessage(error), tone: 'danger' });
+      if (isApiError(error, 'INVALID_STATUS_TRANSITION')) {
+        handleStale();
+      } else {
+        toast.show({ message: getErrorMessage(error), tone: 'danger' });
+      }
+    } finally {
+      deciding.current = false;
     }
   }
 
@@ -151,8 +198,8 @@ export function ReviewPanel({
       description: desktop ? 'Logo, photo and hologram visible' : undefined,
     },
     {
-      label: desktop ? 'Name matches' : `Name matches: ${studentName(student)}`,
-      description: desktop ? studentName(student) : undefined,
+      label: desktop ? 'Name matches' : `Name matches: ${name}`,
+      description: desktop ? name : undefined,
     },
     {
       label: desktop ? 'Programme and year match' : `${details} matches`,
@@ -211,16 +258,16 @@ export function ReviewPanel({
     <>
       {rejectOpen && (
         <RejectSheet
-          studentName={studentName(student)}
+          studentName={name}
           submitting={status.isPending}
-          onReject={(message) => void reject(message)}
+          onReject={(code, message) => void reject(code, message)}
           onClose={() => setRejectOpen(false)}
         />
       )}
       {zoomSide && (
         <IdZoomSheet
           userId={student.id}
-          name={studentName(student)}
+          name={name}
           detail={details}
           initialSide={zoomSide}
           onClose={() => setZoomSide(null)}
@@ -248,9 +295,9 @@ export function ReviewPanel({
           )}
         </div>
         <div className="flex items-center gap-3">
-          <Avatar name={studentName(student)} tone="gold" size="lg" />
+          <Avatar name={name} tone="gold" size="lg" />
           <div className="min-w-0">
-            <h2 className="text-xl font-bold text-ink">{studentName(student)}</h2>
+            <h2 className="text-xl font-bold text-ink">{name}</h2>
             <p className="text-[0.9375rem] text-slate">
               {student.program?.name ?? 'No programme'} · joined {student.admission_year ?? '—'}
               {waited && ` · sent ${waited} ago`}
@@ -269,7 +316,7 @@ export function ReviewPanel({
         />
         <IdPhoto
           userId={student.id}
-          name={studentName(student)}
+          name={name}
           side={mobileSide}
           zoomHint="Tap to zoom"
           caption={false}
@@ -316,10 +363,10 @@ export function ReviewPanel({
       className="flex flex-col gap-5"
     >
       <div className="flex items-start gap-3">
-        <Avatar name={studentName(student)} tone="gold" size="lg" />
+        <Avatar name={name} tone="gold" size="lg" />
         <div className="min-w-0 flex-1">
           <h2 id="review-student-name" className="text-xl font-bold text-ink">
-            {studentName(student)}
+            {name}
           </h2>
           <p className="text-sm text-slate">
             {student.email} · {sentLine(student.id_card_uploaded_at, nowMs)}
@@ -327,7 +374,7 @@ export function ReviewPanel({
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <span className="text-sm text-slate tabular-nums">
-            {index + 1} of {total}
+            Student {index + 1} of {total}
           </span>
           <IconButton
             icon={ChevronLeft}
@@ -351,7 +398,7 @@ export function ReviewPanel({
           <IdPhoto
             key={side}
             userId={student.id}
-            name={studentName(student)}
+            name={name}
             side={side}
             zoomHint="Click to zoom"
             onZoom={() => setZoomSide(side)}

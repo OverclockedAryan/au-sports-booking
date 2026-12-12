@@ -21,7 +21,8 @@ function userListOptions(params: UserListParams) {
     queryKey: queryKeys.admin.users(params),
     queryFn: ({ signal }: { signal: AbortSignal }) => listUsers(params, { signal }),
     staleTime: 10_000,
-    // The waiting queue polls so new students show up without a reload.
+    // The waiting queue refetches every 30 s so new students show up without a reload
+    // (it is also refetched after every decision, see `useInvalidateUsers`).
     refetchInterval: params.status === 'PENDING' ? POLL_STAFF_SUMMARY_MS : undefined,
   };
 }

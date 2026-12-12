@@ -275,23 +275,137 @@ describe('ID checks', () => {
     expect(approved.total).toBe(0);
   });
 
-  it('rejects with the reason the student reads', async () => {
+  // backend resolve_verified_until: a picked date must be today .. today + 10 years, else
+  // 400 VERIFICATION_EXPIRY_REQUIRED (the page then shows the date field), never a 422.
+  it('refuses an approval date before today or over 10 years ahead with VERIFICATION_EXPIRY_REQUIRED', async () => {
+    as('reception_admin');
+    for (const verified_until of [addDays(mockToday(), -1), addDays(mockToday(), 3700)]) {
+      await expect(
+        errorOf(updateUserStatus('u-aarav', { status: 'APPROVED', verified_until })),
+      ).resolves.toEqual({ status: 400, code: 'VERIFICATION_EXPIRY_REQUIRED' });
+    }
+    // The edges are allowed: today, and exactly ten years from today.
+    const today = mockToday();
+    await expect(
+      updateUserStatus('u-aarav', { status: 'APPROVED', verified_until: today }),
+    ).resolves.toMatchObject({ verification_status: 'APPROVED', verified_until: today });
+    const tenYears = `${Number(today.slice(0, 4)) + 10}${today.slice(4)}`;
+    await expect(
+      updateUserStatus('u-neha', { status: 'APPROVED', verified_until: tenYears }),
+    ).resolves.toMatchObject({ verified_until: tenYears });
+  });
+
+  it('rejects with a reason code and the reason the student reads', async () => {
     as('reception_admin');
     const rejected = await updateUserStatus('u-kabir', {
       status: 'REVOKED',
+      reason_code: 'PHOTO_UNCLEAR',
       reason: 'Your photo is blurry or too dark.',
+      expected_status: 'PENDING',
     });
     expect(rejected).toMatchObject({
       verification_status: 'REVOKED',
-      rejection: { reason_code: 'OTHER', message: 'Your photo is blurry or too dark.' },
+      rejection: { reason_code: 'PHOTO_UNCLEAR', message: 'Your photo is blurry or too dark.' },
     });
     expect(rejected.rejection?.rejected_by?.full_name).toBeTruthy();
     expect(db.audit[0].action_type).toBe('ID_REJECTED');
   });
 
+  it("stores the code's default message when no reason is sent, but OTHER needs one", async () => {
+    as('reception_admin');
+    await expect(
+      errorOf(updateUserStatus('u-kabir', { status: 'REVOKED', reason_code: 'OTHER' })),
+    ).resolves.toEqual({ status: 422, code: 'VALIDATION_ERROR' });
+    const rejected = await updateUserStatus('u-kabir', {
+      status: 'REVOKED',
+      reason_code: 'NOT_AU_ID',
+    });
+    expect(rejected.rejection?.message).toMatch(/^This doesn't look like an Ahmedabad University/);
+  });
+
+  it('cleans a reject reason like the API: control characters out, then 5-300 characters', async () => {
+    as('reception_admin');
+    // Only control characters and spaces: nothing left after cleaning.
+    await expect(
+      errorOf(
+        updateUserStatus('u-kabir', {
+          status: 'REVOKED',
+          reason_code: 'OTHER',
+          reason: '\u0001\u0002 \u0003\u0004\u0005\u0006',
+        }),
+      ),
+    ).resolves.toEqual({ status: 422, code: 'VALIDATION_ERROR' });
+    await expect(
+      errorOf(updateUserStatus('u-kabir', { status: 'REVOKED', reason: 'x'.repeat(301) })),
+    ).resolves.toEqual({ status: 422, code: 'VALIDATION_ERROR' });
+    expect(db.users.find((u) => u.id === 'u-kabir')!.verification_status).toBe('PENDING');
+
+    const rejected = await updateUserStatus('u-kabir', {
+      status: 'REVOKED',
+      reason: '  Send\u0000 both sides.\u0007  ',
+    });
+    expect(rejected.rejection).toMatchObject({ reason_code: 'OTHER', message: 'Send both sides.' });
+    // Rejecting again is a stale click.
+    await expect(
+      errorOf(updateUserStatus('u-kabir', { status: 'REVOKED', reason_code: 'NOT_AU_ID' })),
+    ).resolves.toEqual({ status: 409, code: 'INVALID_STATUS_TRANSITION' });
+  });
+
+  it('refuses nonsense paging with 422 and answers a page past the end with no items', async () => {
+    as('reception_admin');
+    for (const params of [
+      { page: 0 },
+      { page: -1 },
+      { page: 1.5 },
+      { page_size: 0 },
+      { page: Number.NaN },
+    ]) {
+      await expect(errorOf(listUsers({ status: 'APPROVED', ...params }))).resolves.toEqual({
+        status: 422,
+        code: 'VALIDATION_ERROR',
+      });
+    }
+    const far = await listUsers({ status: 'APPROVED', page: 1_000_000 });
+    expect(far.items).toEqual([]);
+    expect(far.total).toBeGreaterThan(0);
+    expect(far).toMatchObject({ page: 1_000_000, waiting_count: 7 });
+  });
+
+  it('answers 409 INVALID_STATUS_TRANSITION when expected_status is stale', async () => {
+    as('reception_admin');
+    await updateUserStatus('u-kabir', {
+      status: 'APPROVED',
+      verified_until: addDays(mockToday(), 100),
+    });
+    await expect(
+      errorOf(
+        updateUserStatus('u-kabir', {
+          status: 'REVOKED',
+          reason_code: 'PHOTO_UNCLEAR',
+          expected_status: 'PENDING',
+        }),
+      ),
+    ).resolves.toEqual({ status: 409, code: 'INVALID_STATUS_TRANSITION' });
+  });
+
+  it('pages the list and refuses a one-character search', async () => {
+    as('reception_admin');
+    const second = await listUsers({ status: 'PENDING', page: 2, page_size: 3 });
+    expect(second).toMatchObject({ total: 7, page: 2, page_size: 3 });
+    expect(second.items).toHaveLength(3);
+    await expect(errorOf(listUsers({ status: 'PENDING', q: 'a' }))).resolves.toEqual({
+      status: 422,
+      code: 'VALIDATION_ERROR',
+    });
+  });
+
   it('revoking access cancels bookings that have not ended, with a reason naming the revocation', async () => {
     as('reception_admin');
-    await updateUserStatus('u-student-approved', { status: 'REVOKED', reason: 'Not a student' });
+    await updateUserStatus('u-student-approved', {
+      status: 'REVOKED',
+      reason_code: 'OTHER',
+      reason: 'Not a student',
+    });
     const today = db.bookings.find(
       (b) => b.user_id === 'u-student-approved' && b.booking_date === mockToday(),
     )!;

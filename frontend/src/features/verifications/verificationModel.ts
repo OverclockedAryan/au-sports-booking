@@ -1,4 +1,9 @@
-import type { AdminStudent, ProposedUntilSource, UserListParams } from '@/lib/api/types';
+import type {
+  AdminStudent,
+  ProposedUntilSource,
+  RejectionCode,
+  UserListParams,
+} from '@/lib/api/types';
 import { formatDate, formatTime, minutesBetween, toIstDateString } from '@/lib/time';
 
 /** "Expiring soon" window. TODO(contract): could default to the expiry_reminder_days setting. */
@@ -23,6 +28,8 @@ export const PAGE_SIZE = 25;
 
 /** The API refuses a shorter search with `422`, so shorter text searches nothing yet. */
 export const MIN_SEARCH_LENGTH = 2;
+/** The search is sent once typing pauses this long (issue #88). */
+export const SEARCH_DEBOUNCE_MS = 300;
 
 /** The trimmed search text the API gets, or '' while it is too short to send. */
 export function searchTerm(q: string): string {
@@ -36,41 +43,54 @@ export function paramsFor(filter: FilterId, q: string, page = 1): UserListParams
   return { ...base, ...(query ? { q: query } : {}), page, page_size: PAGE_SIZE };
 }
 
-/** The name to show: `full_name` can be null, so fall back to the AU email. */
-export function studentName(student: Pick<AdminStudent, 'full_name' | 'email'>): string {
-  return student.full_name ?? student.email;
-}
+/** `reason` the server accepts (backend `REASON_MIN_LENGTH` / `REASON_MAX_LENGTH`). */
+export const REASON_MIN_LENGTH = 5;
+export const REASON_MAX_LENGTH = 300;
 
-/** The five one-tap reasons (AM05) and exactly what the student reads for each. */
-export const REJECT_REASONS = [
+/**
+ * The five one-tap reasons (AM05), their `reason_code`, and exactly what the student reads for
+ * each. `message` mirrors `DEFAULT_REJECTION_MESSAGES` in backend/app/services/verification.py
+ * word for word (a test compares them); the preview shows it and it is sent as `reason`, so the
+ * stored and emailed text is what the approver saw.
+ */
+export const REJECT_REASONS: ReadonlyArray<{
+  code: RejectionCode;
+  label: string;
+  message: string | null;
+}> = [
   {
-    id: 'blurry',
+    code: 'PHOTO_UNCLEAR',
     label: 'Photo is blurry or too dark',
-    message:
-      'Your photo is blurry or too dark. Please retake it in good light with all 4 corners showing.',
+    message: 'Your photo is blurry or too dark. Please retake it in good light.',
   },
   {
-    id: 'not_au',
+    code: 'NOT_AU_ID',
     label: 'Not an AU ID card',
     message:
-      "This isn't an Ahmedabad University ID card. Please send photos of the front and back of your AU ID card.",
+      "This doesn't look like an Ahmedabad University ID card. Please send photos of the front and back of your AU ID card.",
   },
   {
-    id: 'name',
+    code: 'NAME_MISMATCH',
     label: "Name doesn't match",
     message:
-      "The name on the card doesn't match the name on your account. Please send photos of your own AU ID card.",
+      "The name on the ID card doesn't match your AU account. Please send photos of your own AU ID card.",
   },
   {
-    id: 'programme',
+    code: 'PROGRAM_YEAR_MISMATCH',
     label: "Programme or year doesn't match",
     message:
-      "The programme or admission year you picked doesn't match your ID card. Please check your details and send the photos again.",
+      "Your programme or admission year doesn't match your ID card. Please check your details and send your photos again.",
   },
-  { id: 'other', label: 'Other — write a short message', message: null },
-] as const;
+  { code: 'OTHER', label: 'Other — write a short message', message: null },
+];
 
-export type RejectReasonId = (typeof REJECT_REASONS)[number]['id'];
+/** Shown when an approve/reject loses to another approver (`409`) or the student left the queue. */
+export const SOMEONE_ELSE_MESSAGE = 'Someone else already checked this student.';
+
+/** The name to show: `full_name` can be null (or blank), so fall back to the AU email. */
+export function studentName(student: Pick<AdminStudent, 'full_name' | 'email'>): string {
+  return student.full_name?.trim() || student.email;
+}
 
 export function firstName(fullName: string): string {
   return fullName.trim().split(/\s+/)[0] || fullName;

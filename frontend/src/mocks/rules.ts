@@ -362,8 +362,8 @@ export function toMe(user: DbUser): Me {
     rejection:
       !staff && user.verification_status === 'REVOKED'
         ? {
-            // The mock keeps only the message; the API falls back to OTHER the same way.
-            reason_code: 'OTHER',
+            // Seeded rejections keep only the message; the API falls back to OTHER the same way.
+            reason_code: user.rejection_code ?? 'OTHER',
             message: user.rejection_reason ?? '',
             rejected_at: toIst(user.rejected_at),
           }
@@ -456,8 +456,8 @@ export function toAdminStudent(user: DbUser): AdminStudent {
     rejection:
       status === 'REVOKED'
         ? {
-            // The mock keeps only the message; the API falls back to OTHER the same way.
-            reason_code: 'OTHER',
+            // Seeded rejections keep only the message; the API falls back to OTHER the same way.
+            reason_code: user.rejection_code ?? 'OTHER',
             message: user.rejection_reason ?? '',
             rejected_at: toIst(user.rejected_at),
             rejected_by: staffRef(user.rejected_by_name),

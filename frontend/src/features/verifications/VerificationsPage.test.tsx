@@ -1,5 +1,6 @@
 import { configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { http } from 'msw';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { addDays } from '@/lib/time';
 import { mockToday } from '@/mocks/clock';
@@ -7,7 +8,7 @@ import { db, resetDb } from '@/mocks/db';
 import { server } from '@/mocks/node';
 import { PERSONAS, setPersonaId, type PersonaId } from '@/mocks/personas';
 import { findUser, toMe } from '@/mocks/rules';
-import { ensureMockCsrfCookie } from '@/mocks/utils';
+import { api, apiError, ensureMockCsrfCookie } from '@/mocks/utils';
 import { createTestQueryClient, makeSession, renderRoutes } from '@/test/utils';
 import VerificationsPage from './VerificationsPage';
 
@@ -59,7 +60,7 @@ describe('ID checks — desktop review (AD03)', () => {
     setViewport(1440);
     const user = renderIdChecks();
     expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
-    expect(screen.getByText('1 of 7')).toBeInTheDocument();
+    expect(screen.getByText('Student 1 of 7')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Waiting\s*7/ })).toHaveAttribute(
       'aria-pressed',
       'true',
@@ -69,14 +70,14 @@ describe('ID checks — desktop review (AD03)', () => {
     const sheet = screen.getByRole('alertdialog', { name: 'Why are you rejecting it?' });
     expect(
       within(sheet).getByText(
-        /Riya will see: “Your photo is blurry or too dark\. Please retake it in good light/,
+        'Riya will see: “Your photo is blurry or too dark. Please retake it in good light.”',
       ),
     ).toBeInTheDocument();
 
     await user.click(within(sheet).getByRole('radio', { name: "Name doesn't match" }));
     expect(
       within(sheet).getByText(
-        /Riya will see: “The name on the card doesn't match the name on your account/,
+        "Riya will see: “The name on the ID card doesn't match your AU account. Please send photos of your own AU ID card.”",
       ),
     ).toBeInTheDocument();
 
@@ -85,7 +86,9 @@ describe('ID checks — desktop review (AD03)', () => {
       'Riya will see: your message',
     );
     await user.click(within(sheet).getByRole('button', { name: 'Reject and tell Riya' }));
-    expect(within(sheet).getByText('Write a short message for Riya.')).toBeInTheDocument();
+    expect(
+      within(sheet).getByText('Write a short message for Riya (5 to 300 characters).'),
+    ).toBeInTheDocument();
     fireEvent.change(within(sheet).getByLabelText(/Message for Riya/), {
       target: { value: 'Please send both sides of the card.' },
     });
@@ -94,11 +97,10 @@ describe('ID checks — desktop review (AD03)', () => {
     ).toBeInTheDocument();
     await user.click(within(sheet).getByRole('button', { name: 'Reject and tell Riya' }));
 
-    expect(
-      await screen.findByText("We've told Riya why their photos weren't accepted."),
-    ).toBeInTheDocument();
+    expect(await screen.findByText('Rejected. Riya will get an email.')).toBeInTheDocument();
     expect(findUser('u-riya')).toMatchObject({
       verification_status: 'REVOKED',
+      rejection_code: 'OTHER',
       rejection_reason: 'Please send both sides of the card.',
     });
     expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
@@ -119,7 +121,7 @@ describe('ID checks — desktop review (AD03)', () => {
     (document.activeElement as HTMLElement).blur();
     await user.keyboard('a');
 
-    expect(await screen.findByText("Riya Shah approved. We've emailed them.")).toBeInTheDocument();
+    expect(await screen.findByText('Approved. Riya will get an email.')).toBeInTheDocument();
     expect(findUser('u-riya')).toMatchObject({
       verification_status: 'APPROVED',
       verified_until: until,
@@ -128,6 +130,311 @@ describe('ID checks — desktop review (AD03)', () => {
 
     await user.keyboard('{ArrowRight}');
     expect(await reviewHeading('Diya Joshi')).toBeInTheDocument();
+  });
+});
+
+describe('ID checks — approve with and without a date', () => {
+  it('approves without sending a date when the server proposes one, and says who gets the email', async () => {
+    setViewport(1440);
+    db.settings.verification_validity_months = 6;
+    let body: Record<string, unknown> | null = null;
+    server.use(
+      http.patch(api('/admin/users/:id/status'), async ({ request }) => {
+        body = (await request.clone().json()) as Record<string, unknown>;
+        return undefined;
+      }),
+    );
+    const user = renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    expect(screen.getByText(/from the re-check period/)).toBeInTheDocument();
+    await user.keyboard('a');
+    expect(await screen.findByText('Approved. Riya will get an email.')).toBeInTheDocument();
+    // The proposed date is the server's to apply; the stale-click guard is always sent.
+    expect(body).toEqual({ status: 'APPROVED', expected_status: 'PENDING' });
+    expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
+  });
+
+  it('shows the required date field when the API answers VERIFICATION_EXPIRY_REQUIRED', async () => {
+    setViewport(1440);
+    db.settings.verification_validity_months = 6; // the UI believes a date is proposed
+    server.use(
+      http.patch(api('/admin/users/:id/status'), () =>
+        apiError(400, 'VERIFICATION_EXPIRY_REQUIRED', 'Pick the date.'),
+      ),
+    );
+    const user = renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Approve ID' }));
+    const field = await screen.findByLabelText(/Access lasts until/);
+    expect(field).toHaveFocus();
+    expect(
+      screen.getByText('Pick the date until which this student can book.'),
+    ).toBeInTheDocument();
+  });
+
+  it('says "Someone else already checked this student." on a 409 and opens the next one', async () => {
+    setViewport(1440);
+    server.use(
+      http.patch(api('/admin/users/:id/status'), () =>
+        apiError(409, 'INVALID_STATUS_TRANSITION', 'changed'),
+      ),
+    );
+    const user = renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reject…' }));
+    const sheet = screen.getByRole('alertdialog', { name: 'Why are you rejecting it?' });
+    await user.click(within(sheet).getByRole('button', { name: 'Reject and tell Riya' }));
+    expect(
+      await screen.findByText('Someone else already checked this student.'),
+    ).toBeInTheDocument();
+    // The sheet closes and the next student opens (the mock still lists Riya: the 409 was faked).
+    expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
+  });
+
+  it('sends reason_code, the previewed reason and expected_status when rejecting', async () => {
+    setViewport(1440);
+    let body: Record<string, unknown> | null = null;
+    server.use(
+      http.patch(api('/admin/users/:id/status'), async ({ request }) => {
+        body = (await request.clone().json()) as Record<string, unknown>;
+        return undefined;
+      }),
+    );
+    const user = renderIdChecks();
+    await reviewHeading('Riya Shah');
+    await user.click(screen.getByRole('button', { name: 'Reject…' }));
+    const sheet = screen.getByRole('alertdialog', { name: 'Why are you rejecting it?' });
+    await user.click(within(sheet).getByRole('radio', { name: 'Not an AU ID card' }));
+    await user.click(within(sheet).getByRole('button', { name: 'Reject and tell Riya' }));
+    await screen.findByText('Rejected. Riya will get an email.');
+    expect(body).toEqual({
+      status: 'REVOKED',
+      reason_code: 'NOT_AU_ID',
+      reason:
+        "This doesn't look like an Ahmedabad University ID card. Please send photos of the front and back of your AU ID card.",
+      expected_status: 'PENDING',
+    });
+  });
+});
+
+describe('ID checks — a quick double approve or reject', () => {
+  function countStatusPatches() {
+    const calls: string[] = [];
+    server.events.on('request:start', ({ request }) => {
+      if (request.method === 'PATCH' && /\/admin\/users\/[^/]+\/status$/.test(request.url)) {
+        calls.push(request.url);
+      }
+    });
+    return calls;
+  }
+  afterEach(() => server.events.removeAllListeners());
+
+  it('A pressed twice before the page updates approves once and opens the very next student', async () => {
+    setViewport(1440);
+    db.settings.verification_validity_months = 6;
+    const calls = countStatusPatches();
+    renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+
+    fireEvent.keyDown(window, { key: 'a' });
+    fireEvent.keyDown(window, { key: 'a' });
+
+    expect(await screen.findByText('Approved. Riya will get an email.')).toBeInTheDocument();
+    expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls).toHaveLength(1);
+    expect(
+      screen.queryByText('Someone else already checked this student.'),
+    ).not.toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 2, name: 'Meera Vora' })).toBeInTheDocument();
+  });
+
+  it('Reject tapped twice before the page updates rejects once', async () => {
+    setViewport(1440);
+    const calls = countStatusPatches();
+    const user = renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reject…' }));
+    const sheet = screen.getByRole('alertdialog', { name: 'Why are you rejecting it?' });
+    const button = within(sheet).getByRole('button', { name: 'Reject and tell Riya' });
+
+    fireEvent.click(button);
+    fireEvent.click(button);
+
+    expect(await screen.findByText('Rejected. Riya will get an email.')).toBeInTheDocument();
+    expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(calls).toHaveLength(1);
+    expect(
+      screen.queryByText('Someone else already checked this student.'),
+    ).not.toBeInTheDocument();
+  });
+});
+
+describe('ID checks — a long waiting queue (more than one page)', () => {
+  /** 20 more waiting students, all sent after the seeded 7: 27 in all, so page 2 has 2. */
+  function seedLongQueue() {
+    const aarav = findUser('u-aarav')!;
+    const sent = Date.parse(aarav.id_card_uploaded_at!);
+    for (let i = 1; i <= 20; i += 1) {
+      db.users.push({
+        ...aarav,
+        id: `u-extra-${i}`,
+        full_name: `Extra Student ${String(i).padStart(2, '0')}`,
+        email: `extra.${i}@ahduni.edu.in`,
+        id_card_uploaded_at: new Date(sent + i * 60_000).toISOString(),
+      });
+    }
+  }
+
+  it('numbers students across pages ("Student 26 of 27")', async () => {
+    setViewport(1440);
+    seedLongQueue();
+    const user = renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    expect(screen.getByText('Student 1 of 27')).toBeInTheDocument();
+    const pager = screen.getByRole('navigation', { name: 'Pages of students' });
+    await user.click(within(pager).getByRole('button', { name: 'Next' }));
+    expect(await reviewHeading('Extra Student 19')).toBeInTheDocument();
+    expect(screen.getByText('Student 26 of 27')).toBeInTheDocument();
+  });
+
+  it('opens the last page that still has students once page 2 is emptied', async () => {
+    setViewport(1440);
+    seedLongQueue();
+    db.settings.verification_validity_months = 6;
+    renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    fireEvent.click(
+      within(screen.getByRole('navigation', { name: 'Pages of students' })).getByRole('button', {
+        name: 'Next',
+      }),
+    );
+    expect(await reviewHeading('Extra Student 19')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'a' });
+    expect(await reviewHeading('Extra Student 20')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'a' });
+
+    // Page 2 is empty now: page 1 (25 students) opens instead of an empty page.
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    expect(await screen.findByText('Student 1 of 25')).toBeInTheDocument();
+    expect(
+      screen.queryByText('Someone else already checked this student.'),
+    ).not.toBeInTheDocument();
+  });
+
+  it('does not say "someone else" when the student only moved to the previous page', async () => {
+    setViewport(1440);
+    seedLongQueue();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderIdChecks();
+      expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+      fireEvent.click(
+        within(screen.getByRole('navigation', { name: 'Pages of students' })).getByRole('button', {
+          name: 'Next',
+        }),
+      );
+      expect(await reviewHeading('Extra Student 19')).toBeInTheDocument();
+      fireEvent.click(screen.getByRole('button', { name: /^Extra Student 19/ }));
+
+      // Another approver decides the oldest student: everyone moves up one place, so Extra
+      // Student 19 is now the last one on page 1. Nobody decided about them.
+      Object.assign(findUser('u-riya')!, {
+        verification_status: 'APPROVED',
+        verified_until: addDays(mockToday(), 180),
+      });
+      await vi.advanceTimersByTimeAsync(31_000); // the waiting queue refetches every 30 s
+
+      expect(await reviewHeading('Extra Student 20')).toBeInTheDocument();
+      await vi.advanceTimersByTimeAsync(500);
+      expect(
+        screen.queryByText('Someone else already checked this student.'),
+      ).not.toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('still says "someone else" when the student was decided elsewhere', async () => {
+    setViewport(1440);
+    seedLongQueue();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      renderIdChecks();
+      expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+      Object.assign(findUser('u-riya')!, {
+        verification_status: 'APPROVED',
+        verified_until: addDays(mockToday(), 180),
+      });
+      await vi.advanceTimersByTimeAsync(31_000);
+
+      expect(
+        await screen.findByText('Someone else already checked this student.'),
+      ).toBeInTheDocument();
+      expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});
+
+describe('ID checks — attacks that must hold', () => {
+  it('a real stale click (approved elsewhere, list not refreshed yet) says so once and opens the next', async () => {
+    setViewport(1440);
+    db.settings.verification_validity_months = 6;
+    const user = renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    // Another approver approves Riya; this page still shows her.
+    Object.assign(findUser('u-riya')!, {
+      verification_status: 'APPROVED',
+      verified_until: addDays(mockToday(), 30),
+    });
+    await user.click(screen.getByRole('button', { name: 'Approve ID' }));
+
+    expect(
+      await screen.findByText('Someone else already checked this student.'),
+    ).toBeInTheDocument();
+    expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    expect(screen.getAllByText('Someone else already checked this student.')).toHaveLength(1);
+    // Our approval was not applied on top of theirs.
+    expect(findUser('u-riya')!.verified_until).toBe(addDays(mockToday(), 30));
+  });
+
+  it('a past end date comes back as the date-field error, not a generic toast', async () => {
+    setViewport(1440);
+    const user = renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/Access lasts until/), {
+      target: { value: addDays(mockToday(), -1) },
+    });
+    await user.click(screen.getByRole('button', { name: 'Approve ID' }));
+    expect(
+      await screen.findByText('Pick the date until which this student can book.'),
+    ).toBeInTheDocument();
+    expect(screen.getByLabelText(/Access lasts until/)).toHaveFocus();
+    expect(findUser('u-riya')!.verification_status).toBe('PENDING');
+  });
+
+  it('shows a rejection message with markup as plain text', async () => {
+    setViewport(1440);
+    findUser('u-student-rejected')!.rejection_reason = '<img src=x onerror=alert(1)> Retake it.';
+    const user = renderIdChecks();
+    await reviewHeading('Riya Shah');
+    await user.click(screen.getByRole('button', { name: /^Rejected/ }));
+    expect(await reviewHeading('Rohan Gupta')).toBeInTheDocument();
+    expect(
+      screen.getByText(/Rohan was told: “<img src=x onerror=alert\(1\)> Retake it\.”/),
+    ).toBeInTheDocument();
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+  });
+
+  it('names a student with no Google name yet by their AU email', async () => {
+    setViewport(1440);
+    Object.assign(findUser('u-riya')!, { full_name: null });
+    renderIdChecks();
+    expect(await reviewHeading(findUser('u-riya')!.email)).toBeInTheDocument();
   });
 });
 
@@ -148,19 +455,24 @@ describe('ID checks — approve several at once (AM06)', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Select Aarav Patel' }));
     expect(screen.getByText('3 selected')).toBeInTheDocument();
 
-    const approve = screen.getByRole('button', { name: 'Approve 3 students' });
-    await user.click(approve);
-    expect(screen.getByText('Pick the last day these students can book.')).toBeInTheDocument();
+    // No end-date rule is set, so the server answers with needs_verified_until for all three.
+    await user.click(screen.getByRole('button', { name: 'Approve 3 students' }));
+    expect(
+      await screen.findByText('3 students need an end date before they can be approved'),
+    ).toBeInTheDocument();
+    expect(
+      db.users.filter((u) => u.verification_status === 'APPROVED' && u.id === 'u-riya'),
+    ).toHaveLength(0);
     const until = addDays(mockToday(), 120);
     fireEvent.change(screen.getByLabelText(/Access lasts until/), { target: { value: until } });
-    await user.click(approve);
+    await user.click(screen.getByRole('button', { name: 'Approve these 3' }));
 
-    expect(await screen.findByText("3 students approved. We've emailed them.")).toBeInTheDocument();
+    expect(await screen.findByText('Approved 3 students')).toBeInTheDocument();
     const approved = db.users.filter(
       (u) => u.verification_status === 'APPROVED' && u.verified_until === until,
     );
     expect(approved.map((u) => u.id).sort()).toEqual(['u-aarav', 'u-meera', 'u-riya']);
-    await waitFor(() => expect(screen.getByText('1 of 4')).toBeInTheDocument());
+    await waitFor(() => expect(screen.getByText('Student 1 of 4')).toBeInTheDocument());
   });
 });
 

@@ -101,6 +101,9 @@ export interface MeRejection {
   rejected_at: IsoDateTime | null;
 }
 
+/** Why an ID was rejected (`reason_code`); the server stores a default message per code. */
+export type RejectionCode = MeRejection['reason_code'];
+
 /** A staff member named on a student: who approved (`approved_by`) or rejected. */
 export interface StaffRef {
   id: string;
@@ -169,7 +172,10 @@ export interface OnboardingInput {
   back_image: Blob;
 }
 
-/** `PATCH /admin/users/{id}/status` — approve (optional `verified_until`) … */
+/**
+ * `PATCH /admin/users/{id}/status` — approve. `expected_status` makes a stale click a
+ * `409 INVALID_STATUS_TRANSITION` (the queue always sends 'PENDING').
+ */
 export interface ApproveUserInput {
   status: 'APPROVED';
   verified_until?: IsoDate | null;
@@ -177,10 +183,15 @@ export interface ApproveUserInput {
   expected_status?: VerificationStatus | null;
 }
 
-/** … or reject/revoke with the `reason` the student will read. */
+/**
+ * … or reject a waiting student's ID (#40) / stop access. `reason` is the exact text the student
+ * reads (5-300 characters); it may be left out for any `reason_code` except OTHER.
+ */
 export interface RejectUserInput {
   status: 'REVOKED';
-  reason: string;
+  reason_code?: RejectionCode | null;
+  reason?: string | null;
+  expected_status?: VerificationStatus | null;
 }
 
 export type UpdateUserStatusInput = ApproveUserInput | RejectUserInput;

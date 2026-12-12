@@ -1,14 +1,70 @@
-import { IdCard, ImageOff, ZoomIn, ZoomOut } from 'lucide-react';
+import { IdCard, ImageOff, RotateCw, ZoomIn, ZoomOut } from 'lucide-react';
 import { useState } from 'react';
 import { Button, Segmented, Sheet } from '@/components/ui';
 import { idCardImageUrl } from '@/lib/api/endpoints';
 import type { IdCardSide } from '@/lib/api/types';
 import { cn } from '@/lib/cn';
+import { PHOTO_ERROR_TEXT, photoSrc } from './photos';
 
 const SIDE_LABEL: Record<IdCardSide, string> = { front: 'Front', back: 'Back' };
 
 function altText(side: IdCardSide, name: string) {
   return `${SIDE_LABEL[side]} of ${name}'s ID card`;
+}
+
+interface IdImageProps {
+  userId: string;
+  name: string;
+  side: IdCardSide;
+  imgClassName: string;
+  /** Classes for the skeleton / error box (it must hold the image's place). */
+  boxClassName?: string;
+}
+
+/** One ID photo: skeleton while loading, "Photo couldn't load. Try again." with a retry button. */
+function IdImage({ userId, name, side, imgClassName, boxClassName }: IdImageProps) {
+  const [state, setState] = useState<{ attempt: number; status: 'loading' | 'loaded' | 'failed' }>({
+    attempt: 0,
+    status: 'loading',
+  });
+  return (
+    <>
+      {state.status === 'failed' ? (
+        <span
+          role="alert"
+          className={cn('flex flex-col items-center gap-2 px-4 text-slate', boxClassName)}
+        >
+          <ImageOff aria-hidden="true" size={28} strokeWidth={2} />
+          <span className="text-sm">{PHOTO_ERROR_TEXT}</span>
+          <Button
+            variant="secondary"
+            size="sm"
+            leadingIcon={RotateCw}
+            onClick={(event) => {
+              event.stopPropagation();
+              setState((s) => ({ attempt: s.attempt + 1, status: 'loading' }));
+            }}
+          >
+            Try again
+          </Button>
+        </span>
+      ) : (
+        <>
+          {state.status === 'loading' && (
+            <div aria-hidden="true" className="absolute inset-0 animate-pulse bg-line" />
+          )}
+          <img
+            key={state.attempt}
+            src={photoSrc(userId, side, state.attempt)}
+            alt={altText(side, name)}
+            onLoad={() => setState((s) => ({ ...s, status: 'loaded' }))}
+            onError={() => setState((s) => ({ ...s, status: 'failed' }))}
+            className={imgClassName}
+          />
+        </>
+      )}
+    </>
+  );
 }
 
 export interface IdPhotoProps {
@@ -32,32 +88,25 @@ export function IdPhoto({
   caption = true,
   className,
 }: IdPhotoProps) {
-  const [failed, setFailed] = useState(false);
   return (
     <figure className={className}>
-      <button
-        type="button"
-        onClick={onZoom}
-        className="group relative flex aspect-[5/3] w-full items-center justify-center overflow-hidden rounded-xl border border-line bg-booked"
-      >
-        {failed ? (
-          <span className="flex flex-col items-center gap-2 text-slate">
-            <ImageOff aria-hidden="true" size={28} strokeWidth={2} />
-            <span className="text-sm">{altText(side, name)} didn&apos;t load</span>
-          </span>
-        ) : (
-          <img
-            src={idCardImageUrl(userId, side)}
-            alt={altText(side, name)}
-            onError={() => setFailed(true)}
-            className="h-full w-full object-contain"
-          />
-        )}
-        <span className="absolute bottom-3 left-1/2 inline-flex -translate-x-1/2 items-center gap-1.5 rounded-full bg-white px-3 py-1 text-sm font-semibold whitespace-nowrap text-ink shadow-sm group-hover:bg-offwhite">
+      <div className="group relative flex aspect-[5/3] w-full items-center justify-center overflow-hidden rounded-xl border border-line bg-booked">
+        <IdImage
+          userId={userId}
+          name={name}
+          side={side}
+          imgClassName="h-full w-full object-contain"
+        />
+        <button
+          type="button"
+          onClick={onZoom}
+          className="absolute bottom-3 left-1/2 inline-flex min-h-9 -translate-x-1/2 items-center gap-1.5 rounded-full bg-white px-3 py-1 text-sm font-semibold whitespace-nowrap text-ink shadow-sm hover:bg-offwhite"
+        >
           <ZoomIn aria-hidden="true" size={16} strokeWidth={2} />
           {zoomHint}
-        </span>
-      </button>
+          <span className="sr-only">: {altText(side, name)}</span>
+        </button>
+      </div>
       {caption && (
         <figcaption className="mt-2 text-sm font-semibold text-charcoal">
           {SIDE_LABEL[side]} of ID card
@@ -80,7 +129,6 @@ export interface IdZoomSheetProps {
 export function IdZoomSheet({ userId, name, detail, initialSide, onClose }: IdZoomSheetProps) {
   const [side, setSide] = useState<IdCardSide>(initialSide);
   const [zoomed, setZoomed] = useState(false);
-  const [failed, setFailed] = useState<IdCardSide[]>([]);
   return (
     <Sheet open onClose={onClose} size="lg" title={`${name}'s ID card`} description={detail}>
       <div className="flex flex-col gap-3 pt-1">
@@ -103,21 +151,15 @@ export function IdZoomSheet({ userId, name, detail, initialSide, onClose }: IdZo
             {zoomed ? 'Fit to screen' : 'Zoom in'}
           </Button>
         </div>
-        <div className="max-h-[65dvh] overflow-auto rounded-xl border border-line bg-booked">
-          {failed.includes(side) ? (
-            <p className="flex flex-col items-center gap-2 px-4 py-16 text-center text-slate">
-              <ImageOff aria-hidden="true" size={28} strokeWidth={2} />
-              {altText(side, name)} didn&apos;t load. Try again in a moment.
-            </p>
-          ) : (
-            <img
-              key={side}
-              src={idCardImageUrl(userId, side)}
-              alt={altText(side, name)}
-              onError={() => setFailed((current) => [...current, side])}
-              className={cn('block h-auto max-w-none', zoomed ? 'w-[200%]' : 'w-full')}
-            />
-          )}
+        <div className="relative max-h-[65dvh] min-h-48 overflow-auto rounded-xl border border-line bg-booked">
+          <IdImage
+            key={side}
+            userId={userId}
+            name={name}
+            side={side}
+            boxClassName="py-16"
+            imgClassName={cn('block h-auto max-w-none', zoomed ? 'w-[200%]' : 'w-full')}
+          />
         </div>
       </div>
     </Sheet>

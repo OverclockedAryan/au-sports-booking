@@ -1,15 +1,25 @@
 import { ChevronLeft, CircleCheck, ListChecks, SearchX } from 'lucide-react';
-import { useDeferredValue, useState } from 'react';
-import { Button, EmptyState, PageHeader } from '@/components/ui';
+import { useEffect, useRef, useState } from 'react';
+import { Button, EmptyState, PageHeader, useToast } from '@/components/ui';
+import { getAdminStudent } from '@/lib/api/endpoints';
 import { useStaffHomeSummary } from '@/lib/api/queries';
 import { toIstDateString } from '@/lib/time';
 import { DESKTOP_QUERY, useMediaQuery } from '@/lib/useMediaQuery';
 import { BulkApprovePanel } from './BulkApprovePanel';
 import { ManagePanel } from './ManagePanel';
+import { usePreloadPhotos } from './photos';
 import { useFilterCounts, useUserList } from './queries';
 import { QueueList } from './QueueList';
 import { ReviewPanel } from './ReviewPanel';
-import { PAGE_SIZE, paramsFor, searchTerm, waitedLong, type FilterId } from './verificationModel';
+import { useDebouncedValue } from './useDebouncedValue';
+import {
+  PAGE_SIZE,
+  paramsFor,
+  searchTerm,
+  SOMEONE_ELSE_MESSAGE,
+  waitedLong,
+  type FilterId,
+} from './verificationModel';
 
 /**
  * AD03 (desktop), AM04–AM06 (mobile) — ID checks.
@@ -22,7 +32,7 @@ export default function VerificationsPage() {
   const isDesktop = useMediaQuery(DESKTOP_QUERY);
   const [filter, setFilter] = useState<FilterId>('waiting');
   const [query, setQuery] = useState('');
-  const deferredQuery = useDeferredValue(query);
+  const deferredQuery = useDebouncedValue(query);
   const [page, setPage] = useState(1);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [selecting, setSelecting] = useState(false);
@@ -53,6 +63,42 @@ export default function VerificationsPage() {
   const selected = students?.find((s) => s.id === selectedId) ?? students?.[0] ?? null;
   const selectedIndex = selected && students ? students.indexOf(selected) : -1;
   const isWaitingView = filter === 'waiting';
+
+  // Only the next student's photos are fetched ahead of time, never the whole queue.
+  usePreloadPhotos(isWaitingView ? students?.[selectedIndex + 1]?.id : null);
+
+  // The student on screen left this page of the queue without us deciding: if someone else
+  // approved or rejected them (seen on a refetch), say so once; the panel already shows the next
+  // student. The one on screen may be the default first student, not only a clicked one. Leaving
+  // the page does not prove a decision (they may just have moved to the previous page, or sent
+  // new photos), so their status is checked first.
+  const toast = useToast();
+  const ownDecisions = useRef(new Set<string>());
+  const notified = useRef<string | null>(null);
+  const view = `${filter}:${page}`;
+  const onScreen = useRef<{ id: string; view: string } | null>(null);
+  const selectedStudentId = selected?.id ?? null;
+  useEffect(() => {
+    const previous = onScreen.current;
+    if (students) {
+      onScreen.current = selectedStudentId ? { id: selectedStudentId, view } : null;
+    }
+    if (!isWaitingView || !students || !previous || previous.view !== view) return;
+    const { id } = previous;
+    if (students.some((s) => s.id === id)) return;
+    if (ownDecisions.current.has(id) || notified.current === id) return;
+    notified.current = id;
+    getAdminStudent(id).then(
+      (student) => {
+        if (student.verification_status !== 'PENDING') {
+          toast.show({ message: SOMEONE_ELSE_MESSAGE, tone: 'danger' });
+        }
+      },
+      () => {
+        // Gone altogether (404) or unreachable: nothing to tell.
+      },
+    );
+  }, [isWaitingView, students, selectedStudentId, view, toast]);
 
   function select(id: string) {
     setSelectedId(id);
@@ -156,6 +202,7 @@ export default function VerificationsPage() {
         today={today}
         onPrevious={() => step(-1)}
         onNext={() => step(1, !isDesktop)}
+        onDeciding={(id) => ownDecisions.current.add(id)}
         onDecided={openNextAfterDecision}
       />
     ) : (

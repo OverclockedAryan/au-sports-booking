@@ -4,6 +4,7 @@ export { Banner, type BannerProps, type BannerTone } from './Banner';
 export { Button, ButtonLink, type ButtonLinkProps, type ButtonProps } from './Button';
 export { buttonClasses, type ButtonSize, type ButtonVariant } from './buttonStyles';
 export { Card, type CardProps } from './Card';
+export { ConfirmDialog, type ConfirmDialogProps } from './ConfirmDialog';
 export { Checkbox, type CheckboxProps } from './Checkbox';
 export { Chip, type ChipProps } from './Chip';
 export { EmptyState, type EmptyStateProps } from './EmptyState';
