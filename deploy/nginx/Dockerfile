@@ -15,7 +15,11 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL \
     VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 RUN pnpm build
 
-FROM nginx:1.28-alpine
+# 1.30 is nginx's current stable line; 1.28 images are no longer rebuilt (Trivy, #108).
+FROM nginx:1.30-alpine
+# Alpine security fixes published since the base image was built. The nginx packages come from
+# nginx.org and are left alone, so Alpine's own nginx build can never replace them.
+RUN apk upgrade --no-cache --ignore $(apk info | grep '^nginx')
 COPY deploy/nginx/conf.d/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
 EXPOSE 80

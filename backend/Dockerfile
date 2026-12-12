@@ -25,6 +25,13 @@ ENV PATH=/app/.venv/bin:$PATH \
     TZ=Asia/Kolkata
 WORKDIR /app
 
+# Debian security fixes published since the base image was built, and no system pip: the app runs
+# from /app/.venv, so pip and the packages it vendors would only be attack surface (Trivy, #108).
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get upgrade -y \
+    && rm -rf /var/lib/apt/lists/* \
+    && python -m pip uninstall --yes --root-user-action=ignore pip
+
 RUN groupadd --gid 10001 app \
     && useradd --uid 10001 --gid 10001 --no-create-home --shell /usr/sbin/nologin app \
     && mkdir -p /data/id-cards \
