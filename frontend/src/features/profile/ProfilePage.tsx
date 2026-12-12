@@ -86,7 +86,7 @@ function IdCheckCard({ me }: { me: Me }) {
         <div className="flex items-center justify-between gap-4">
           <dt className="flex items-center gap-2.5 text-slate">
             <CalendarDays aria-hidden="true" size={22} strokeWidth={2} className="shrink-0" />
-            Access valid until
+            Your ID check is valid until
           </dt>
           <dd className="text-right font-semibold text-ink">
             {me.verified_until ? (

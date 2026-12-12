@@ -8,7 +8,9 @@ import { env, MOCK_AREAS, type MockArea } from '@/lib/env';
 const AREA_PATHS: Record<MockArea, RegExp> = {
   auth: /^\/(auth\/[^?]*|me|health)$/,
   onboarding: /^\/(programs|me\/onboarding)$/,
-  booking: /^\/(sports|slots|bookings(\/[^?]*)?|me\/bookings|me\/quota\/[^?]*)$/,
+  booking: /^\/(sports|slots|bookings)$/,
+  // Not on the backend yet (#52 cancel, #53 My bookings + quota): stays mocked until they land.
+  myBookings: /^\/(bookings\/[^?]+|me\/bookings|me\/quota\/[^?]*)$/,
   staffToday: /^\/admin\/(home|bookings\/(today|roster|[^/]+\/override))$/,
   // Built (#172): the list, one student, the photos and approve / reject.
   idChecks: /^\/admin\/users(\/(?!bulk-approve$)[^/?]+(\/status|\/id-card\/[^/?]+)?)?$/,

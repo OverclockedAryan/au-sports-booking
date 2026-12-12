@@ -1,8 +1,8 @@
 import { Chip, Skeleton } from '@/components/ui';
-import type { Sport } from '@/lib/api/types';
+import type { BookableSport } from '@/lib/api/types';
 
 export interface SportChipsProps {
-  sports: Sport[];
+  sports: BookableSport[];
   selectedId: number | undefined;
   onSelect: (sportId: number) => void;
   loading?: boolean;

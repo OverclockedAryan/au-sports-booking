@@ -3,6 +3,7 @@ export const MOCK_AREAS = [
   'auth',
   'onboarding',
   'booking',
+  'myBookings',
   'staffToday',
   'idChecks',
   'idCheckTools',

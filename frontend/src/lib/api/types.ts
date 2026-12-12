@@ -299,6 +299,23 @@ export interface DeactivationPreview {
   affected_students_count: number;
 }
 
+/** A court in `GET /sports` (active courts only): exactly `{ id, name, capacity }`. */
+export interface BookableVenue {
+  id: number;
+  name: string;
+  capacity: number;
+}
+
+/** A sport in `GET /sports` (#50): active sports only, each with its active courts. */
+export interface BookableSport {
+  id: number;
+  name: string;
+  daily_quota_override: number | null;
+  slot_duration_override: number | null;
+  venues: BookableVenue[];
+}
+
+/** A sport as staff see it (`GET /admin/sports`, includes closed sports and courts). */
 export interface Sport {
   id: number;
   name: string;
@@ -355,10 +372,8 @@ export interface CourtSlots {
 }
 
 /**
- * `GET /slots?sport_id=&date=`
- * TODO(contract): api-design.md defines the per-court and per-slot fields but not the wrapper.
- * Assumed wrapper: `{ date, server_time, sport_id, venues: CourtSlots[] }` — `server_time` lets
- * the UI use the server's clock (never the device clock).
+ * `GET /slots?sport_id=&date=` (#50). `server_time` is the server's IST clock: the UI uses it for
+ * every countdown and never the device clock.
  */
 export interface SlotGrid {
   date: IsoDate;
@@ -373,7 +388,7 @@ export type BookingStatus = 'CONFIRMED' | 'CANCELLED_BY_USER' | 'CANCELLED_BY_AD
 
 /**
  * A booking (one player's spot) as returned by `POST /bookings` and `GET /me/bookings`
- * ("the booking plus the slot's `booked_count` and `capacity`"). `spot_no` stays server-side.
+ * (`BookingOut`, #169: the booking plus the slot's `booked_count` and `capacity`). Times are IST.
  */
 export interface Booking {
   id: string;
@@ -384,6 +399,8 @@ export interface Booking {
   start_time: IsoDateTime;
   end_time: IsoDateTime;
   status: BookingStatus;
+  /** The caller's own spot in the slot (1..capacity), chosen by the server; never sent by the client. */
+  spot_no: number;
   /**
    * Set for every `CANCELLED_BY_ADMIN` booking (database.md): the staff reason, the block's
    * reason, a human-readable cause (access revoked, ID photos deleted, sport/court closed) or the
@@ -391,19 +408,20 @@ export interface Booking {
    * Show it through `officeReasonForStudent()` (lib/cancellationReason.ts).
    */
   cancellation_reason: string | null;
-  no_show_at: IsoDateTime | null;
+  /** Not in `BookingOut` (#51): present only on staff mock responses. */
+  no_show_at?: IsoDateTime | null;
   created_at: IsoDateTime;
   booked_count: number;
   capacity: number;
-  venue_name: string; // TODO(contract): not in api-design.md (UI needs the court name)
-  sport_name: string; // TODO(contract): not in api-design.md
+  venue_name: string;
+  sport_name: string;
   /**
    * Free self-cancel until start − self_cancel_cutoff_mins (allowed only while now < start, so a
    * cutoff of 0 means "any time strictly before the start"); null if self-cancel is off.
    */
-  cancel_until: IsoDateTime | null; // TODO(contract): not in api-design.md
+  cancel_until?: IsoDateTime | null; // not sent by #51/#52: computed from settings, see cancelInfo()
   /** End of the 3-minute "Undo" grace window (created_at + 3 min, capped at end_time). */
-  undo_until: IsoDateTime | null; // TODO(contract): not in api-design.md
+  undo_until?: IsoDateTime | null; // not sent by #51/#52: min(created_at + 3 min, end_time)
 }
 
 /** `POST /bookings` body — the client never sends `spot_no`. */

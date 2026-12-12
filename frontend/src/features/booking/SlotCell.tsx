@@ -1,8 +1,9 @@
-import { useCallback } from 'react';
+import { useCallback, useContext, useId } from 'react';
 import { SlotButton } from '@/components/ui';
 import type { CourtSlots, Slot } from '@/lib/api/types';
 import { cn } from '@/lib/cn';
 import { formatTime } from '@/lib/time';
+import { SlotsReadOnlyContext } from './slotsReadOnly';
 
 export interface SlotCellProps {
   court: CourtSlots;
@@ -23,17 +24,23 @@ function prefersReducedMotion() {
 
 /** One slot (SlotButton) with the deep-link highlight. Used by court cards and the board. */
 export function SlotCell({ court, slot, selected, highlighted, onPick }: SlotCellProps) {
-  const scrollIntoView = useCallback((element: HTMLDivElement | null) => {
-    element?.scrollIntoView?.({
+  const noteId = useId();
+  const readOnly = useContext(SlotsReadOnlyContext);
+  // Scroll the linked slot into view and focus it (never books anything). Disabled slots
+  // (full, closed) can't take focus; the notice above the grid explains them.
+  const reveal = useCallback((element: HTMLDivElement | null) => {
+    if (!element) return;
+    element.scrollIntoView?.({
       block: 'center',
       inline: 'nearest',
       behavior: prefersReducedMotion() ? 'auto' : 'smooth',
     });
+    element.querySelector('button')?.focus({ preventScroll: true });
   }, []);
 
   return (
     <div
-      ref={highlighted ? scrollIntoView : undefined}
+      ref={highlighted ? reveal : undefined}
       data-highlighted={highlighted || undefined}
       className={cn(
         'rounded-lg',
@@ -48,8 +55,15 @@ export function SlotCell({ court, slot, selected, highlighted, onPick }: SlotCel
         spotsLeft={slot.spots_left}
         blockReason={slot.block_reason}
         contextLabel={court.name}
+        aria-describedby={highlighted ? noteId : undefined}
+        {...(readOnly ? { disabled: true } : {})}
         onClick={() => onPick(court, slot)}
       />
+      {highlighted && (
+        <span id={noteId} className="sr-only">
+          Your friend&apos;s game
+        </span>
+      )}
     </div>
   );
 }

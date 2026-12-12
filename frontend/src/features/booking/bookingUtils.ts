@@ -3,7 +3,7 @@
  * times, quota lines, the Invite friends deep link and self-cancel rules. No React in here.
  * "Now" always comes from the server (`server_time` + elapsed), never the device clock alone.
  */
-import { isApiError } from '@/lib/api/client';
+import { isApiError, type ApiError } from '@/lib/api/client';
 import { getErrorMessage, messageForCode } from '@/lib/api/errors';
 import { SELF_CANCEL_GRACE_MINS } from '@/lib/constants';
 import type {
@@ -330,21 +330,48 @@ export interface DeepLink {
 
 /** Sport id from `?sport=` (also kept on its own after a chip is picked). */
 export function parseSportParam(params: URLSearchParams): number | undefined {
-  const id = Number(params.get('sport'));
-  return Number.isInteger(id) && id > 0 ? id : undefined;
+  return positiveInt(params.get('sport'));
+}
+
+/** A plain positive integer ("2"), nothing else ("2.5", "1e2", " 3", "-1" are rejected). */
+function positiveInt(raw: string | null): number | undefined {
+  if (raw === null || !/^\d{1,9}$/.test(raw)) return undefined;
+  const value = Number(raw);
+  return value > 0 ? value : undefined;
+}
+
+/** ISO 8601 date-time with a UTC offset, e.g. `2026-12-11T17:00:00+05:30`. */
+const ISO_WITH_OFFSET = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/;
+
+/**
+ * The written calendar day and clock time exist (no 30 February, no 25:00). `Date.parse` rolls
+ * such values over to another day instead of refusing them.
+ */
+function isRealDateTime(value: string): boolean {
+  const [y, mo, d, h, mi, s = 0] = value.match(/\d+/g)!.slice(0, 6).map(Number);
+  const day = new Date(Date.UTC(y, mo - 1, d));
+  return (
+    day.getUTCFullYear() === y &&
+    day.getUTCMonth() === mo - 1 &&
+    day.getUTCDate() === d &&
+    h <= 23 &&
+    mi <= 59 &&
+    s <= 59
+  );
 }
 
 /** `/book?sport=<id>&venue=<id>&start=<iso>` → DeepLink (null when incomplete or invalid). */
 export function parseDeepLink(params: URLSearchParams): DeepLink | null {
   const sportId = parseSportParam(params);
-  const venueId = Number(params.get('venue'));
+  const venueId = positiveInt(params.get('venue'));
   // A raw "+" in a pasted link arrives as a space: put the offset sign back.
   const start = params
     .get('start')
     ?.trim()
     .replace(/ (\d{2}:?\d{2})$/, '+$1');
-  if (sportId === undefined || !Number.isInteger(venueId) || venueId <= 0) return null;
-  if (!start || Number.isNaN(ts(start))) return null;
+  if (sportId === undefined || venueId === undefined) return null;
+  if (!start || !ISO_WITH_OFFSET.test(start) || Number.isNaN(ts(start))) return null;
+  if (!isRealDateTime(start)) return null;
   return {
     sportId,
     venueId,
@@ -359,14 +386,9 @@ export function invitePath(sportId: number, venueId: number, start: string): str
   return `/book?${params.toString()}`;
 }
 
-/** Invite text with an absolute date, because friends may open it later. */
-export function inviteText(
-  sportName: string,
-  courtName: string,
-  start: string,
-  end: string,
-): string {
-  return `Join me for ${sportName} on ${courtName}, ${formatDate(start)}, ${formatSlotRange(start, end)}. Book your own spot with your AU account:`;
+/** Share text: "I booked Court 2 at 5:00 PM. Book your own spot:" (the link follows). */
+export function inviteText(courtName: string, start: string): string {
+  return `I booked ${courtName} at ${formatTime(start)}. Book your own spot:`;
 }
 
 /* ───────────────────────────── Notices (banner above the grid) ───────────────────────────── */
@@ -433,14 +455,12 @@ export function linkNotice(
       };
     case 'past':
     default:
-      return {
-        ...base,
-        tone: 'info',
-        title: 'That game is over',
-        text: `${at} can't be booked any more. Pick another time below.`,
-      };
+      return { ...base, tone: 'info', title: LINK_GONE };
   }
 }
+
+/** Invite link to a time that is over, on another day, or on a closed court. */
+export const LINK_GONE = "That time isn't available any more — here are today's times.";
 
 let noticeCounter = 0;
 
@@ -460,7 +480,7 @@ export function bookingErrorNotice(error: unknown, court: CourtSlots, slot: Slot
       return {
         ...base,
         tone: 'warn',
-        title: 'Sorry, that spot just went',
+        title: messageForCode('SLOT_FULL'),
         text:
           court.capacity > 1
             ? `Someone booked the last ${time} spot on ${court.name} a moment ago. The times below are up to date — pick another one.`
@@ -471,7 +491,7 @@ export function bookingErrorNotice(error: unknown, court: CourtSlots, slot: Slot
         ...base,
         tone: 'warn',
         title: messageForCode('SLOT_UNAVAILABLE'),
-        text: `${court.name} at ${time} can't be booked any more. Pick another time below.`,
+        text: closedSentence(court, slot, blockReasonOf(error)),
         closedSlot: { venueId: court.venue_id, start: slot.start },
       };
     case 'ALREADY_BOOKED_THIS_SLOT':
@@ -502,11 +522,39 @@ export function bookingErrorNotice(error: unknown, court: CourtSlots, slot: Slot
   }
 }
 
-/** "The sports office closed Court 1 at 4:00 PM: “Practice”." when the grid knows the reason. */
+/** `details.block_reason` of a `409 SLOT_UNAVAILABLE` from `POST /bookings` (#51), if any. */
+function blockReasonOf(error: ApiError): string | null {
+  const details = error.details;
+  if (details && typeof details === 'object' && 'block_reason' in details) {
+    const reason = details.block_reason;
+    return typeof reason === 'string' && reason ? reason : null;
+  }
+  return null;
+}
+
+function closedSentence(court: CourtSlots, slot: Slot, reason: string | null): string {
+  const at = `${court.name} at ${formatTime(slot.start)}`;
+  return reason
+    ? `The sports office closed ${at} for “${reason}”. Pick another time below.`
+    : `${at} can't be booked any more. Pick another time below.`;
+}
+
+/** Prefers the block reason from the refreshed grid (it is the latest word) over the error's. */
 export function closedText(notice: Notice, grid: SlotGrid | undefined): string | undefined {
   if (!notice.closedSlot) return notice.text;
   const found = findSlot(grid, notice.closedSlot.venueId, notice.closedSlot.start);
   const reason = found?.slot.block_reason;
   if (!found || !reason) return notice.text;
-  return `The sports office closed ${found.court.name} at ${formatTime(found.slot.start)} for “${reason}”. Pick another time below.`;
+  return closedSentence(found.court, found.slot, reason);
+}
+
+/**
+ * Sentence for a failed self-cancel or Undo. `CANCELLATION_WINDOW_CLOSED` gets the short wording
+ * students read here; every other code uses the shared copy (error-handling.md).
+ */
+export function cancelErrorMessage(error: unknown): string {
+  if (isApiError(error, 'CANCELLATION_WINDOW_CLOSED')) {
+    return "It's too late to cancel this booking yourself.";
+  }
+  return getErrorMessage(error);
 }

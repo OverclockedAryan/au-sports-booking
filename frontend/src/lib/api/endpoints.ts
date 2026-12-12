@@ -11,6 +11,7 @@ import type {
   Analytics,
   AuditEntry,
   AuditParams,
+  BookableSport,
   Block,
   BlockInput,
   BlockListParams,
@@ -113,7 +114,7 @@ export function submitOnboarding(input: OnboardingInput) {
 /* ───────────────────────────── Student Booking ───────────────────────────── */
 
 /** `GET /sports` — active sports and their active courts with `capacity`. */
-export const getSports = (opts?: RequestOpts) => apiFetch<Sport[]>('/sports', opts);
+export const getSports = (opts?: RequestOpts) => apiFetch<BookableSport[]>('/sports', opts);
 
 /** `GET /slots?sport_id=&date=` — per-court slots with capacity, spots left and your state. */
 export const getSlots = (sportId: number, date?: IsoDate, opts?: RequestOpts) =>

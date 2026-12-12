@@ -46,7 +46,8 @@ nginx is `http://localhost:8080`). Example, student pages real and Block courts 
 | -------------- | ------------------------------------------------------------------------------------------------------------ | --------------- |
 | `auth`         | `/auth/*`, `GET /me`                                                                                         | #83             |
 | `onboarding`   | `/programs`, `/me/onboarding`                                                                                | #85 (done)      |
-| `booking`      | `/sports`, `/slots`, `/bookings*`, `/me/bookings`, `/me/quota/*`                                             | #86             |
+| `booking`      | `/sports`, `/slots`, `POST /bookings`                                                                        | #86 (done)      |
+| `myBookings`   | `POST /bookings/{id}/cancel`, `/me/bookings`, `/me/quota/*`                                                  | #52, #53        |
 | `staffToday`   | `/admin/home`, `/admin/bookings/today`, `/admin/bookings/roster`, `/admin/bookings/*/override`               | #87             |
 | `idChecks`     | `/admin/users`, `/admin/users/{id}`, `/admin/users/{id}/status`, `/admin/users/{id}/id-card/{side}`          | #88 (done)      |
 | `idCheckTools` | `POST /admin/users/bulk-approve`, `PATCH /admin/users/{id}/verification`, `DELETE /admin/users/{id}/id-card` | #41, #42, #44   |

@@ -35,6 +35,18 @@ export function apiError(status: number, code: ApiErrorCode, message: string, de
   );
 }
 
+/** One entry of a `422 VALIDATION_ERROR`'s `details.errors` (only `loc`, `msg`, `type`, as the API). */
+export interface ValidationIssue {
+  loc: (string | number)[];
+  msg: string;
+  type: string;
+}
+
+/** FastAPI's request validation failure in the documented envelope (error-handling.md). */
+export function validationError(errors: ValidationIssue[]) {
+  return apiError(422, 'VALIDATION_ERROR', 'Some details are not valid.', { errors });
+}
+
 /** The user for the active mock persona (null when "Signed out"). */
 export function currentUser(): DbUser | null {
   const { userId } = personaById(getPersonaId());

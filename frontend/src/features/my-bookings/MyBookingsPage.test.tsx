@@ -43,6 +43,7 @@ function fakeBooking(overrides: Partial<Booking>): Booking {
     start_time: start,
     end_time: addMinutes(start, 60).toISOString(),
     status: 'CONFIRMED',
+    spot_no: 1,
     cancellation_reason: null,
     no_show_at: null,
     created_at: addMinutes(mockNow(), -120).toISOString(),
@@ -118,9 +119,7 @@ describe('MyBookingsPage — Upcoming (S09)', () => {
     );
     await user.click(within(sheet).getByRole('button', { name: 'Yes, cancel my spot' }));
     expect(
-      await screen.findByText(
-        "You can't cancel this booking yourself any more. It may have started, or the sports office has already changed it.",
-      ),
+      await screen.findByText("It's too late to cancel this booking yourself."),
     ).toBeInTheDocument();
     expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument();
   });
