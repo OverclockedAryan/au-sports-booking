@@ -1,0 +1,122 @@
+---
+title: "AU Sports Booking - three key flows (booking-engine.md sections 2 to 4, ADR-005, ADR-008)"
+config:
+  theme: default
+  htmlLabels: false
+  # Fixed seed: shapes are otherwise drawn with random control points, so every export would differ.
+  handDrawnSeed: 1
+  sequence:
+    useMaxWidth: false
+    mirrorActors: true
+    showSequenceNumbers: false
+    wrap: false
+---
+%% Re-export after editing (from this folder), with the pinned versions:
+%%   npx -p @mermaid-js/mermaid-cli@12.2.0 -p mermaid@12.4.1 mmdc -i sequence-diagram.mmd -o sequence-diagram.svg -b white
+sequenceDiagram
+    actor Student
+    actor SA as Super admin
+    actor Staff as Staff (Super or Reception admin)
+    participant API as api (FastAPI, behind nginx)
+    participant DB as PostgreSQL 16
+    participant Worker as worker (python -m app.worker)
+    participant SMTP as SMTP server
+
+    %% ---------------------------------------------------------------- Flow 1
+    rect rgb(232, 240, 254)
+    Note over Student,DB: Flow 1 - a student books one spot (booking-engine.md section 2)
+    Student->>API: POST /api/v1/bookings {venue_id, start_time, end_time} (never spot_no)
+    API->>API: require_roles(STUDENT), CSRF + Origin, booking_date = IST date of start_time
+    API->>DB: BEGIN
+    API->>DB: SELECT ... FROM users WHERE id = :student FOR NO KEY UPDATE
+    API->>DB: SELECT ... FROM sports WHERE id = :sport_id FOR SHARE
+    API->>DB: SELECT ... FROM venues WHERE id = :venue_id FOR UPDATE (re-read venue to sport)
+    Note over API,DB: Checks under the locks: APPROVED, onboarding complete, booking_date up to verified_until (else 403 ACCOUNT_UNVERIFIED),<br/>sports.is_active and venues.is_active, no overlapping admin_blocks row (else 409 SLOT_UNAVAILABLE),<br/>booking_date from today to today + advance_booking_days, exact generated slot and walk-in cutoff (else 400 INVALID_WINDOW),<br/>no own CONFIRMED spot in the slot (else 409 ALREADY_BOOKED_THIS_SLOT),<br/>daily quota and max_courts_per_day (else 409 QUOTA_EXCEEDED)
+    API->>DB: SELECT count(*) FROM bookings WHERE venue_id AND status = 'CONFIRMED' AND overlaps [start, end)
+    DB-->>API: taken
+    alt taken >= venues.capacity
+        API->>DB: ROLLBACK
+        API-->>Student: 409 SLOT_FULL ("Sorry, that spot just went", grid refetches)
+    else a spot is free
+        API->>API: spot_no = lowest free number in 1..capacity
+        API->>DB: INSERT INTO bookings (status = 'CONFIRMED', spot_no, ...)
+        API->>DB: COMMIT
+        API-->>Student: 201 Created {booking, booked_count, capacity}
+    end
+    Note over API,DB: Backstop: a unique violation on uq_bookings_venue_start_user or uq_bookings_venue_start_spot<br/>maps to 409 ALREADY_BOOKED_THIS_SLOT or 409 SLOT_FULL, never to a 500
+    end
+
+    %% ---------------------------------------------------------------- Flow 2
+    rect rgb(254, 243, 226)
+    Note over SA,SMTP: Flow 2 - a Super admin blocks courts, cancelling every overlapping spot (booking-engine.md section 3, ADR-005)
+    SA->>API: POST /api/v1/admin/blocks {venue_ids, dates or recurrence, start_time, end_time, reason}
+    API->>API: require_permission(BLOCK_COURTS), CSRF + Origin, expand recurrence (one row per court per date)
+    API->>DB: BEGIN
+    API->>DB: SELECT ... FROM venues WHERE id = ANY(:venue_ids) ORDER BY id FOR UPDATE
+    API->>DB: INSERT INTO admin_blocks (..., recurrence_group_id for a series)
+    alt overlaps another block on the same court
+        DB-->>API: 23P01 exclusion_violation on ex_admin_blocks_no_overlap
+        API->>DB: ROLLBACK
+        API-->>SA: 409 SLOT_UNAVAILABLE
+    else no clash with another block
+        API->>DB: SELECT ... FROM bookings WHERE venue_id = ANY(:venue_ids) AND status = 'CONFIRMED'<br/>AND end_time > now AND overlaps the block ORDER BY id FOR UPDATE
+        API->>DB: UPDATE bookings SET status = 'CANCELLED_BY_ADMIN', cancellation_reason = block reason (every spot, quota restored)
+        API->>DB: INSERT INTO audit_logs (BLOCK_CREATED, after = the new block)
+        API->>DB: INSERT INTO email_outbox (BOOKING_CANCELLED_BY_ADMIN, one row per affected student)
+        API->>DB: COMMIT (block, cancellations, audit row and emails together)
+        API-->>SA: 201 Created
+    end
+    loop every few seconds, throttled by EMAIL_MAX_PER_MINUTE and EMAIL_DAILY_LIMIT
+        Worker->>DB: SELECT ... FROM email_outbox WHERE status = 'PENDING' AND next_attempt_at <= now FOR UPDATE SKIP LOCKED
+        Worker->>SMTP: send the rendered email
+        alt accepted
+            Worker->>DB: UPDATE email_outbox SET status = 'SENT', sent_at = now
+        else failed
+            Worker->>DB: attempts + 1, exponential backoff in next_attempt_at, status = 'FAILED' after EMAIL_MAX_ATTEMPTS
+        end
+    end
+    end
+
+    %% ---------------------------------------------------------------- Flow 3
+    rect rgb(232, 245, 233)
+    Note over Staff,DB: Flow 3 - staff mark a no-show, then undo it (booking-engine.md section 4)
+    Staff->>API: POST /api/v1/admin/bookings/{id}/override {action: NO_SHOW}
+    API->>API: require_permission(MANAGE_BOOKINGS), CSRF + Origin
+    API->>DB: BEGIN, SELECT ... FROM bookings WHERE id = :id FOR UPDATE
+    alt status is not 'CONFIRMED' (e.g. another action won) or booking_date is not today
+        API->>DB: ROLLBACK
+        API-->>Staff: 400 INVALID_OVERRIDE
+    else now < start_time + no_show_after_mins
+        API->>DB: ROLLBACK
+        API-->>Staff: 400 NO_SHOW_TOO_EARLY
+    else allowed
+        API->>DB: UPDATE bookings SET status = 'NO_SHOW', no_show_at = now, no_show_by = staff id
+        API->>DB: INSERT INTO audit_logs (BOOKING_NO_SHOW)
+        API->>DB: COMMIT (spot freed, no quota refund, no email)
+        API-->>Staff: 200 OK, undo toast
+    end
+    Staff->>API: POST /api/v1/admin/bookings/{id}/override {action: UNDO_NO_SHOW}
+    Note over API,DB: Undo adds a CONFIRMED booking back, so it takes the same locks as Flow 1, then the booking row
+    API->>DB: BEGIN, SELECT ... FROM users WHERE id = :student FOR NO KEY UPDATE
+    API->>DB: SELECT ... FROM sports WHERE id = :sport_id FOR SHARE
+    API->>DB: SELECT ... FROM venues WHERE id = :venue_id FOR UPDATE
+    API->>DB: SELECT ... FROM bookings WHERE id = :id FOR UPDATE
+    alt status is not 'NO_SHOW' or now >= end_time (slot over)
+        API->>DB: ROLLBACK
+        API-->>Staff: 400 INVALID_OVERRIDE
+    else the no-show can be undone
+        API->>DB: count CONFIRMED bookings overlapping the slot = taken
+        alt student already holds another spot in this slot
+            API->>DB: ROLLBACK
+            API-->>Staff: 409 ALREADY_BOOKED_THIS_SLOT
+        else taken >= capacity (someone booked the freed spot)
+            API->>DB: ROLLBACK
+            API-->>Staff: 409 SLOT_FULL
+        else a spot is free
+            API->>DB: UPDATE bookings SET status = 'CONFIRMED', spot_no = lowest free, no_show_at = NULL, no_show_by = NULL
+            API->>DB: INSERT INTO audit_logs (BOOKING_NO_SHOW_UNDONE)
+            API->>DB: COMMIT (quota unchanged)
+            API-->>Staff: 200 OK
+        end
+    end
+    end

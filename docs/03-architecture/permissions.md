@@ -52,11 +52,9 @@ How existing actions map onto the matrix:
 
 ```python
 # app/auth/permissions.py (sketch)
-class Role(StrEnum):
-    STUDENT = "student"
-    SUPER_ADMIN = "super_admin"
-    RECEPTION_ADMIN = "reception_admin"
-    VIEW_ONLY = "view_only"
+# Role ("student" | "super_admin" | "reception_admin" | "view_only") and STAFF_ROLES are shared with
+# the User model and the schemas; ck_users_role in the database lists the same values.
+from app.models.enums import STAFF_ROLES, Role
 
 class Permission(StrEnum):
     VIEW_DASHBOARD = "view_dashboard"
@@ -112,7 +110,7 @@ async def create_block(body: BlockCreate,
 
 ## 5. Staff Accounts
 - **Bootstrap:** On **initial user creation**, an email listed in the `SUPER_ADMIN_EMAILS` environment variable (renamed from `ADMIN_EMAILS`) is created as `super_admin`, skipping `/onboarding`. After that, the database role wins: later sign-ins never re-apply the environment variable, so role changes made on Staff & roles stick.
-- **Pre-created by email:** When a Super admin adds a staff member on **Staff & roles** (`/admin/staff`, `POST /admin/staff`), a `users` row is created straight away with the lowercase `@ahduni.edu.in` email, the chosen role (View only if none is given) and `verification_status = 'APPROVED'` ([database.md](./database.md)). On that person's first Google sign-in they get the role — no onboarding, no ID upload, no expiry — and `full_name` is filled in from Google. If the email already belongs to a student account, that account switches to the staff role from its next request.
+- **Pre-created by email:** When a Super admin adds a staff member on **Staff & roles** (`/admin/staff`, `POST /admin/staff`), a `users` row is created straight away with the lowercase `@ahduni.edu.in` email, the chosen role (View only if none is given) and `verification_status = 'APPROVED'` ([database.md](./database.md)). On that person's first Google sign-in they get the role — no onboarding, no ID upload, no expiry — and `full_name` is filled in from Google. If the email already belongs to a student account, that account switches to the staff role from its next request: the same `UPDATE` sets `verification_status = 'APPROVED'` and clears `verified_until` and `expiry_reminder_sent_at`, because `ck_users_staff_always_approved` requires staff rows to be approved with no expiry ([database.md](./database.md)).
 - **Change role / remove:** Super admins can change any staff member's role or remove them. Removing a staff member takes the staff role away: the account goes back to `role = 'student'` with `verification_status = 'PENDING'` and `verified_until` cleared in one `UPDATE`, so the approved-student `CHECK` is never violated ([database.md](./database.md)); it would need ID verification before it could book, or an unused pre-created row is deleted. Staff access ends on the person's next request.
 - **Last Super admin protection:** The API refuses (`409 LAST_SUPER_ADMIN`) any role change or removal that would leave no Super admin who has signed in at least once — including a Super admin demoting or removing themselves when they are the last one. The check runs inside the same transaction as the change and locks the Super admin rows (`SELECT ... FROM users WHERE role = 'super_admin' ORDER BY id FOR NO KEY UPDATE` — `users` rows are never locked `FOR UPDATE`; see [booking-engine.md §3](./booking-engine.md)), so two Super admins demoting each other at the same moment cannot leave the system with none.
 - **Audit:** Every staff mutation — adding, re-roling, and removing staff, and every other change a staff member makes — writes an `audit_logs` row with the actor (`actor_id`), the action, the target, the time, and the before/after values in `details`.

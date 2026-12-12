@@ -1,0 +1,132 @@
+# Base (production-like) stack: no source-code bind mounts, only nginx publishes a port.
+# `docker compose` also loads docker-compose.override.yml (development) automatically;
+# use `docker compose -f docker-compose.yml ...` to run the base file alone.
+#
+# Start-up order: db healthy -> migrate (runs once, exits 0) -> api and worker -> nginx.
+# Each service gets only the variables it needs from .env (a name without a value takes it from
+# .env or the shell): the superuser password reaches only db, the owner role only db and migrate.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# AppConfig (backend/app/core/config.py) for the api and worker: the least-privilege app role's
+# DATABASE_URL and never MIGRATION_DATABASE_URL. Keep in step with AppConfig (a unit test checks).
+x-app-environment: &app-environment
+  - APP_ENV
+  - LOG_LEVEL
+  - DATABASE_URL
+  - GOOGLE_CLIENT_ID
+  - JWT_SECRET
+  - JWT_EXPIRE_MINUTES
+  - COOKIE_SECURE
+  - SUPER_ADMIN_EMAILS
+  - CORS_ORIGINS
+  - ID_CARD_STORAGE_DIR
+  - SMTP_HOST
+  - SMTP_PORT
+  - SMTP_USER
+  - SMTP_PASSWORD
+  - SMTP_FROM
+  - SMTP_SECURITY
+  - EMAIL_MAX_PER_MINUTE
+  - EMAIL_DAILY_LIMIT
+  - EMAIL_MAX_ATTEMPTS
+
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    logging: *default-logging
+    environment:
+      - POSTGRES_DB
+      - POSTGRES_USER
+      - POSTGRES_PASSWORD
+      # Read only by deploy/postgres/init/01-roles.sh, which runs once on an empty volume.
+      - APP_ENV
+      - DB_OWNER_USER
+      - DB_OWNER_PASSWORD
+      - DB_APP_USER
+      - DB_APP_PASSWORD
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./deploy/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # TCP, not the socket: the image's first-boot server (running the init scripts) listens
+      # on the socket only, so this turns healthy once the real server is up.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U \"$${POSTGRES_USER}\" -d \"$${POSTGRES_DB}\""]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+      # First boot (initdb plus the init script) can be slow; failures here don't use up retries.
+      start_period: 30s
+
+  # One-shot: migrations and the idempotent seed, as the owner role, before api and worker start.
+  migrate:
+    build: ./backend
+    image: au-sports-backend:local
+    restart: "no"
+    logging: *default-logging
+    command: ["sh", "-c", "alembic upgrade head && python -m app.seed"]
+    environment:
+      - APP_ENV
+      - LOG_LEVEL
+      - MIGRATION_DATABASE_URL
+    depends_on:
+      db:
+        condition: service_healthy
+
+  api:
+    build: ./backend
+    image: au-sports-backend:local
+    restart: unless-stopped
+    logging: *default-logging
+    environment: *app-environment
+    volumes:
+      - id_cards:/data/id-cards
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/live', timeout=3)"
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 20s
+
+  worker:
+    build: ./backend
+    image: au-sports-backend:local
+    restart: unless-stopped
+    logging: *default-logging
+    command: ["python", "-m", "app.worker"]
+    environment: *app-environment
+    depends_on:
+      db:
+        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
+
+  nginx:
+    build:
+      context: .
+      dockerfile: deploy/nginx/Dockerfile
+    restart: unless-stopped
+    logging: *default-logging
+    ports:
+      - "${NGINX_PORT:-8080}:80"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:
+  id_cards:
