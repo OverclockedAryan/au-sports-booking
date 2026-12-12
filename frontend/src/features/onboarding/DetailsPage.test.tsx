@@ -18,8 +18,8 @@ import DetailsPage from './DetailsPage';
 import { loadDetailsDraft } from './draft';
 
 const PROGRAMS: Program[] = [
-  { id: 1, name: 'BTech', duration_years: 4 },
-  { id: 4, name: 'BBA', duration_years: 4 },
+  { id: 1, name: 'BTech' },
+  { id: 4, name: 'BBA' },
 ];
 
 const NEW_STUDENT = makeMe({
@@ -108,7 +108,7 @@ describe('DetailsPage (S02)', () => {
     renderDetails(
       makeMe({
         verification_status: 'EXPIRED',
-        program: { id: 4, name: 'BBA', duration_years: 4 },
+        program: { id: 4, name: 'BBA' },
         admission_year: 2022,
       }),
     );
@@ -186,7 +186,7 @@ describe('DetailsPage (S02)', () => {
     renderDetails(
       makeMe({
         verification_status: 'REVOKED',
-        program: { id: 9, name: 'Closed programme', duration_years: 4 },
+        program: { id: 9, name: 'Closed programme' },
         admission_year: 2024,
       }),
     );

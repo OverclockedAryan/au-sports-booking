@@ -47,7 +47,7 @@ const quota = (limits: number[]): Quota => ({
 const ME = makeMe({
   full_name: 'Aarav Patel',
   email: 'aarav.patel@ahduni.edu.in',
-  program: { id: 1, name: 'BTech', duration_years: 4 },
+  program: { id: 1, name: 'BTech' },
   admission_year: 2024,
   verified_until: '2027-06-30',
   settings: {

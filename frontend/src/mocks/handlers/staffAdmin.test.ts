@@ -283,8 +283,26 @@ describe('courts & spots', () => {
     expect(typeof entry.details.effective_at).toBe('string');
   });
 
+  it('keeps a verification period: 1 to 60 months, never empty (ADR-012)', async () => {
+    expect(db.settings.verification_validity_months).toBe(6);
+    await expect(
+      errorOf(updateAdminSettings({ verification_validity_months: null as unknown as number })),
+    ).resolves.toEqual({ status: 400, code: 'INVALID_SETTINGS' });
+    await expect(
+      errorOf(updateAdminSettings({ verification_validity_months: 0 })),
+    ).resolves.toEqual({ status: 400, code: 'INVALID_SETTINGS' });
+    const saved = await updateAdminSettings({ verification_validity_months: 12 });
+    expect(saved.verification_validity_months).toBe(12);
+  });
+
+  it('adds a programme by name only', async () => {
+    const added = await createProgram({ name: 'BDes' });
+    expect(added).toEqual({ id: expect.any(Number) as number, name: 'BDes', is_active: true });
+    expect(db.audit[0].details.after).toEqual({ name: 'BDes' });
+  });
+
   it('refuses duplicate programme names', async () => {
-    await expect(errorOf(createProgram({ name: 'btech', duration_years: 4 }))).resolves.toEqual({
+    await expect(errorOf(createProgram({ name: 'btech' }))).resolves.toEqual({
       status: 409,
       code: 'DUPLICATE_RESOURCE',
     });

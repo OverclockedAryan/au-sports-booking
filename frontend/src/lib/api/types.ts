@@ -41,11 +41,13 @@ export function isStaffRole(role: Role | null | undefined): role is StaffRole {
 /** Staff rows are always `APPROVED` with `verified_until = null` (staff never expire). */
 export type VerificationStatus = 'PENDING' | 'APPROVED' | 'REVOKED' | 'EXPIRED';
 
-/** `GET /programs` returns `id`, `name`, `duration_years`; `/admin/programs` adds `is_active`. */
+/**
+ * `GET /programs` returns `id`, `name`; `/admin/programs` adds `is_active`. Programmes are only a
+ * list of names: expiry never depends on programme length (ADR-012).
+ */
 export interface Program {
   id: number;
   name: string;
-  duration_years: number;
   is_active?: boolean;
 }
 
@@ -124,10 +126,10 @@ export interface StudentRejection extends MeRejection {
 }
 
 /**
- * Which rule produced `proposed_verified_until`: `validity_months` = approval date + the re-check
- * period (ADR-012, 6 months). `programme_end` goes away with ADR-012 (#148).
+ * Which rule produced `proposed_verified_until`: always `validity_months` = approval date +
+ * `verification_validity_months` (ADR-012: everyone renews every 6 months).
  */
-export type ProposedUntilSource = 'validity_months' | 'programme_end';
+export type ProposedUntilSource = 'validity_months';
 
 /**
  * One student on the ID checks pages: an item of `GET /admin/users`, `GET /admin/users/{id}`,
@@ -153,9 +155,9 @@ export interface AdminStudent {
   approved_by: StaffRef | null;
   /** Set only while `REVOKED`. */
   rejection: StudentRejection | null;
-  /** The end date approving now would store; null while no rule is set (staff must pick one). */
-  proposed_verified_until: IsoDate | null;
-  proposed_verified_until_source: ProposedUntilSource | null;
+  /** The end date approving now would store: today + `verification_validity_months` (ADR-012). */
+  proposed_verified_until: IsoDate;
+  proposed_verified_until_source: ProposedUntilSource;
 }
 
 /**
@@ -185,6 +187,7 @@ export interface OnboardingInput {
  */
 export interface ApproveUserInput {
   status: 'APPROVED';
+  /** Leave out to store `proposed_verified_until` (approval date + 6 months, ADR-012). */
   verified_until?: IsoDate | null;
   /** The status the approver saw; a stale click is `409 INVALID_STATUS_TRANSITION`. */
   expected_status?: VerificationStatus | null;
@@ -206,7 +209,7 @@ export interface RejectUserInput {
 
 export type UpdateUserStatusInput = ApproveUserInput | RejectUserInput;
 
-/** `POST /admin/users/bulk-approve` */
+/** `POST /admin/users/bulk-approve` — `verified_until: null` gives everyone approval date + 6 months. */
 export interface BulkApproveInput {
   /** Each student with the `id_card_uploaded_at` of the photos the approver looked at. */
   students: { user_id: string; expected_id_card_uploaded_at: IsoDateTime | null }[];
@@ -216,10 +219,10 @@ export interface BulkApproveInput {
 /** Why a student in a bulk approval was left out (#41). Only that student is skipped. */
 export type BulkSkipReason = 'NOT_FOUND' | 'NOT_PENDING' | 'INCOMPLETE' | 'PHOTOS_CHANGED';
 
+/** Every approved student gets a date (ADR-012), so there is no `needs_verified_until`. */
 export interface BulkApproveResult {
-  // TODO(contract): #41 returns objects ({ id, full_name, ... }) in approved and needs_verified_until.
+  // TODO(contract): #41 returns objects ({ id, full_name, ... }) in approved.
   approved: string[];
-  needs_verified_until: string[];
   skipped: { id: string; reason: BulkSkipReason }[];
 }
 
@@ -250,7 +253,7 @@ export interface UserListParams {
 
 export type QuotaScope = 'per_sport' | 'per_court';
 
-/** `system_settings` (database.md). `null` = "Not set yet" (shown in amber). */
+/** `system_settings` (database.md). */
 export interface Settings {
   opening_time: HhMm;
   closing_time: HhMm;
@@ -268,9 +271,8 @@ export interface Settings {
   no_show_after_mins: number;
   /** Staff roles that may use ID checks. Must contain 'super_admin'; may add 'reception_admin'. */
   id_approver_roles: Array<'super_admin' | 'reception_admin'>;
-  verification_validity_months: number | null;
-  academic_year_end_month: number | null;
-  academic_year_end_day: number | null;
+  /** How long an approval lasts before everyone renews (ADR-012; 6 by default). */
+  verification_validity_months: number;
   expiry_reminder_days: number;
   updated_at: IsoDateTime | null;
   updated_by_name?: string | null; // TODO(contract): DB stores updated_by (UUID); name not in api-design.md

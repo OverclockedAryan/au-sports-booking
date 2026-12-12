@@ -1,18 +1,15 @@
 import { Check, Plus } from 'lucide-react';
 import { useState } from 'react';
-import { Banner, Button, Input, Sheet, Stepper, useToast } from '@/components/ui';
+import { Banner, Button, Input, Sheet, useToast } from '@/components/ui';
 import { isApiError } from '@/lib/api/client';
 import { getErrorMessage } from '@/lib/api/errors';
 import type { Program } from '@/lib/api/types';
 import { useCreateProgram, useUpdatePrograms } from './queries';
 
-const years = (n: number) => `${n} ${n === 1 ? 'year' : 'years'}`;
-
-/** Add a programme (name + length) or rename one. */
+/** Add a programme (just a name, ADR-012) or rename one. */
 export function ProgramSheet({ program, onClose }: { program?: Program; onClose: () => void }) {
   const toast = useToast();
   const [name, setName] = useState(program?.name ?? '');
-  const [duration, setDuration] = useState(program?.duration_years ?? 4);
   const [tried, setTried] = useState(false);
   const create = useCreateProgram();
   const update = useUpdatePrograms();
@@ -39,7 +36,7 @@ export function ProgramSheet({ program, onClose }: { program?: Program; onClose:
       onClose();
     };
     if (program) update.mutate([{ id: program.id, input: { name: name.trim() } }], { onSuccess });
-    else create.mutate({ name: name.trim(), duration_years: duration }, { onSuccess });
+    else create.mutate({ name: name.trim() }, { onSuccess });
   }
 
   return (
@@ -84,16 +81,6 @@ export function ProgramSheet({ program, onClose }: { program?: Program; onClose:
           error={nameError}
           required
         />
-        {!program && (
-          <Stepper
-            label="How long it lasts"
-            value={duration}
-            min={1}
-            max={10}
-            onChange={setDuration}
-            formatValue={years}
-          />
-        )}
         {error && !duplicate ? <Banner tone="danger" text={getErrorMessage(error)} /> : null}
       </form>
     </Sheet>

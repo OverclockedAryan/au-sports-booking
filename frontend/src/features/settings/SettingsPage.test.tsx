@@ -6,7 +6,7 @@ import { server } from '@/mocks/node';
 import { setPersonaId } from '@/mocks/personas';
 import { ensureMockCsrfCookie } from '@/mocks/utils';
 import { makeMe, makeSession, renderWithProviders } from '@/test/utils';
-import SettingsPage, { HOURS_HELP } from './SettingsPage';
+import SettingsPage, { HOURS_HELP, RENEWAL_HELP } from './SettingsPage';
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 afterEach(() => server.resetHandlers());
@@ -52,11 +52,16 @@ describe('SettingsPage — Booking rules', () => {
     expect(length).toHaveValue('60');
   });
 
-  it('shows "Not set yet" and saves only the changed rules', async () => {
+  it('shows the 6-month renewal and saves only the changed rules', async () => {
     const user = userEvent.setup();
     renderPage();
     const access = await screen.findByRole('combobox', { name: 'Approved access lasts' });
-    expect(access).toHaveDisplayValue('Not set yet');
+    expect(access).toHaveDisplayValue('6 months');
+    expect(screen.getByText(RENEWAL_HELP)).toBeInTheDocument();
+    // ADR-012: no "Not set yet" choice and no programme / academic-year end date.
+    expect(screen.queryByRole('option', { name: 'Not set yet' })).not.toBeInTheDocument();
+    expect(screen.queryByText(/academic year/i)).not.toBeInTheDocument();
+    expect(screen.queryByRole('combobox', { name: /Academic year/ })).not.toBeInTheDocument();
 
     await user.selectOptions(access, '12');
     await user.click(screen.getByRole('button', { name: 'Save changes' }));

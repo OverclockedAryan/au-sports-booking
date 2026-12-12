@@ -16,7 +16,7 @@ import { VERIFICATION_EXPIRED } from '@/lib/cancellationReason';
 import { addDays, istDateTime } from '@/lib/time';
 import { mockToday } from '../clock';
 import { db, newId, resetDb } from '../db';
-import { OFFICE_CANCEL_REASON, runExpirySweep } from '../rules';
+import { addMonths, OFFICE_CANCEL_REASON, runExpirySweep } from '../rules';
 import { server } from '../node';
 import { setPersonaId, type PersonaId } from '../personas';
 import { ensureMockCsrfCookie } from '../utils';
@@ -179,9 +179,9 @@ describe('ID checks', () => {
       'Aarav Patel',
     ]);
     expect(waiting.items[0]).toMatchObject({
-      // expiry rules are "Not set yet"
-      proposed_verified_until: null,
-      proposed_verified_until_source: null,
+      // ADR-012: approving today stores today + verification_validity_months (6)
+      proposed_verified_until: addMonths(mockToday(), 6),
+      proposed_verified_until_source: 'validity_months',
       has_front_photo: true,
       has_back_photo: true,
       front_photo_url: '/api/v1/admin/users/u-riya/id-card/front',
@@ -206,28 +206,23 @@ describe('ID checks', () => {
     });
   });
 
-  it('needs an end date to approve while no expiry rule is set, then approves', async () => {
+  it('approves for verification_validity_months by default, or until the date the approver picked', async () => {
     as('reception_admin');
-    await expect(errorOf(updateUserStatus('u-aarav', { status: 'APPROVED' }))).resolves.toEqual({
-      status: 400,
-      code: 'VERIFICATION_EXPIRY_REQUIRED',
+    // ADR-012: no date needed — approval date + 6 months.
+    const approved = await updateUserStatus('u-aarav', { status: 'APPROVED' });
+    expect(approved).toMatchObject({
+      verification_status: 'APPROVED',
+      verified_until: addMonths(mockToday(), 6),
     });
-    const until = addDays(mockToday(), 200);
-    const approved = await updateUserStatus('u-aarav', {
-      status: 'APPROVED',
-      verified_until: until,
-    });
-    expect(approved).toMatchObject({ verification_status: 'APPROVED', verified_until: until });
 
-    // With a re-check period set the server works the date out (ADR-012: approval date + N months).
-    db.settings.verification_validity_months = 6;
-    const [neha] = (await listUsers({ status: 'PENDING', q: 'neha' })).items;
-    const sixMonths = new Date(`${mockToday()}T00:00:00Z`);
-    sixMonths.setUTCMonth(sixMonths.getUTCMonth() + 6);
-    expect(neha).toMatchObject({
-      proposed_verified_until: sixMonths.toISOString().slice(0, 10),
-      proposed_verified_until_source: 'validity_months',
-    });
+    const until = addDays(mockToday(), 200);
+    const picked = await updateUserStatus('u-neha', { status: 'APPROVED', verified_until: until });
+    expect(picked).toMatchObject({ verification_status: 'APPROVED', verified_until: until });
+
+    // The Super admin can change the period on Booking rules; the next proposal follows it.
+    db.settings.verification_validity_months = 12;
+    const [riya] = (await listUsers({ status: 'PENDING', q: 'riya' })).items;
+    expect(riya.proposed_verified_until).toBe(addMonths(mockToday(), 12));
   });
 
   it('a stale approve (someone already decided) is 409 INVALID_STATUS_TRANSITION', async () => {
@@ -446,23 +441,34 @@ describe('ID checks', () => {
       expected_id_card_uploaded_at: db.users.find((u) => u.id === id)!.id_card_uploaded_at,
     }));
 
-  it('bulk-approves, leaving students without a computable date in needs_verified_until', async () => {
+  it('bulk-approves everyone for 6 months (or one picked date), skipping decided students', async () => {
     as('super_admin');
-    const none = await bulkApproveUsers({
+    const sixMonths = await bulkApproveUsers({
       students: seenNow('u-riya', 'u-meera'),
       verified_until: null,
     });
-    expect(none).toEqual({
-      approved: [],
-      needs_verified_until: ['u-riya', 'u-meera'],
-      skipped: [],
-    });
+    expect(sixMonths).toEqual({ approved: ['u-riya', 'u-meera'], skipped: [] });
+    expect(db.users.find((u) => u.id === 'u-meera')?.verified_until).toBe(
+      addMonths(mockToday(), 6),
+    );
+
     const until = addDays(mockToday(), 100);
-    const all = await bulkApproveUsers({
-      students: seenNow('u-riya', 'u-meera'),
+    const picked = await bulkApproveUsers({
+      students: seenNow('u-riya', 'u-diya'),
       verified_until: until,
     });
-    expect(all.approved).toEqual(['u-riya', 'u-meera']);
+    // Riya is already approved, so only Diya is.
+    expect(picked).toEqual({
+      approved: ['u-diya'],
+      skipped: [{ id: 'u-riya', reason: 'NOT_PENDING' }],
+    });
+    expect(db.users.find((u) => u.id === 'u-diya')?.verified_until).toBe(until);
+
+    await expect(
+      errorOf(
+        bulkApproveUsers({ students: seenNow('u-neha'), verified_until: addDays(mockToday(), -1) }),
+      ),
+    ).resolves.toEqual({ status: 400, code: 'VERIFICATION_EXPIRY_REQUIRED' });
   });
 
   it('bulk approve skips only the student whose photos changed since they were seen', async () => {

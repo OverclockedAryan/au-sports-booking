@@ -367,10 +367,8 @@ export function toMe(user: DbUser): Me {
     // The effective status: an approval past verified_until reads EXPIRED before the sweep runs.
     verification_status: staff ? user.verification_status : effectiveStatus(user),
     verified_until: staff ? null : user.verified_until,
-    // Only these three keys: GET /me does not send `is_active`.
-    program: program
-      ? { id: program.id, name: program.name, duration_years: program.duration_years }
-      : null,
+    // Only these two keys: GET /me does not send `is_active`.
+    program: program ? { id: program.id, name: program.name } : null,
     admission_year: user.admission_year,
     onboarding_complete: staff ? true : user.onboarding_complete,
     settings: {
@@ -427,16 +425,23 @@ export function toBooking(booking: DbBooking): Booking {
   };
 }
 
-/** What approving today would store (ADR-012): today + `verification_validity_months`, or null. */
-export function proposedVerifiedUntil(): {
-  date: string | null;
-  source: ProposedUntilSource | null;
-} {
-  const months = db.settings.verification_validity_months;
-  if (months === null) return { date: null, source: null };
-  const d = new Date(`${mockToday()}T00:00:00Z`);
-  d.setUTCMonth(d.getUTCMonth() + months);
-  return { date: d.toISOString().slice(0, 10), source: 'validity_months' };
+/** `YYYY-MM-DD` plus whole calendar months, clamped to the month's last day (31 Aug + 6 = 28 Feb). */
+export function addMonths(date: string, months: number): string {
+  const [year, month, day] = date.split('-').map(Number);
+  const index = month - 1 + months;
+  const y = year + Math.floor(index / 12);
+  const m = (((index % 12) + 12) % 12) + 1;
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${y}-${pad(m)}-${pad(Math.min(day, lastDay))}`;
+}
+
+/** What approving today would store (ADR-012): today + `verification_validity_months`. */
+export function proposedVerifiedUntil(): { date: string; source: ProposedUntilSource } {
+  return {
+    date: addMonths(mockToday(), db.settings.verification_validity_months),
+    source: 'validity_months',
+  };
 }
 
 /** The effective status: an approval past `verified_until` reads `EXPIRED` (api-design.md). */
@@ -471,9 +476,7 @@ export function toAdminStudent(user: DbUser): AdminStudent {
     id: user.id,
     email: user.email,
     full_name: user.full_name,
-    program: program
-      ? { id: program.id, name: program.name, duration_years: program.duration_years }
-      : null,
+    program: program ? { id: program.id, name: program.name } : null,
     admission_year: user.admission_year,
     verification_status: status,
     verified_until: user.verified_until,

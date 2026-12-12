@@ -47,33 +47,38 @@ describe('Programmes', () => {
     expect(screen.getByText('Hidden from sign-up')).toBeInTheDocument();
   });
 
-  it('keeps length changes until "Save changes", then saves only those (with the CSRF header)', async () => {
-    const seen = mutations();
-    const { user } = await open();
-    await user.click(screen.getByRole('button', { name: 'Increase Length of BTech' }));
-    await user.click(screen.getByRole('button', { name: 'Increase Length of BTech' }));
-    await user.click(screen.getByRole('button', { name: 'Decrease Length of BTech' }));
-    expect(screen.getByText('Not saved')).toBeInTheDocument();
-    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
-    expect(within(bar).getByText('You changed 1 programme')).toBeInTheDocument();
-    expect(seen).toEqual([]);
-
-    await user.click(within(bar).getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByText('Programme lengths saved.')).toBeVisible();
-    expect(db.programs.find((p) => p.id === 1)!.duration_years).toBe(5);
-    expect(seen).toEqual([
-      { method: 'PATCH', path: '/api/v1/admin/programs/1', csrf: 'mock-csrf-token' },
-    ]);
+  it('shows no programme length anywhere (ADR-012: programmes are names only)', async () => {
+    await open();
+    expect(screen.queryByRole('button', { name: /Length of/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\d+ years?/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Programme length/)).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).not.toBeInTheDocument();
   });
 
-  it('"Discard" drops the change without a request', async () => {
-    const seen = mutations();
+  it('adds a programme with just a name; no length is sent or stored', async () => {
+    const bodies: unknown[] = [];
+    server.events.on('request:start', ({ request }) => {
+      if (request.method === 'POST' && new URL(request.url).pathname.endsWith('/admin/programs')) {
+        void request
+          .clone()
+          .json()
+          .then((body) => bodies.push(body));
+      }
+    });
     const { user } = await open();
-    await user.click(screen.getByRole('button', { name: 'Increase Length of BSc' }));
-    await user.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(screen.queryByText('Not saved')).not.toBeInTheDocument();
-    expect(seen).toEqual([]);
+    await user.click(screen.getByRole('button', { name: 'Add a programme' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Add a programme' });
+    expect(within(sheet).queryByText('How long it lasts')).not.toBeInTheDocument();
+
+    await user.type(within(sheet).getByLabelText(/Programme name/), 'BDes');
+    await user.click(within(sheet).getByRole('button', { name: 'Add programme' }));
+    expect(await screen.findByText('BDes added. Students can pick it now.')).toBeVisible();
+    expect(bodies).toEqual([{ name: 'BDes', is_active: true }]);
+    expect(db.programs.find((p) => p.name === 'BDes')).toEqual({
+      id: expect.any(Number) as number,
+      name: 'BDes',
+      is_active: true,
+    });
   });
 
   it('hides a programme from sign-up and says students on it are not affected', async () => {

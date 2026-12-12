@@ -1,9 +1,4 @@
-import type {
-  AdminStudent,
-  ProposedUntilSource,
-  RejectionCode,
-  UserListParams,
-} from '@/lib/api/types';
+import type { AdminStudent, RejectionCode, UserListParams } from '@/lib/api/types';
 import { formatDate, formatTime, minutesBetween, toIstDateString } from '@/lib/time';
 
 /** "Expiring soon" window. TODO(contract): could default to the expiry_reminder_days setting. */
@@ -127,10 +122,17 @@ export function sentLine(iso: string | null, nowMs: number | null): string {
   return `sent ${day} ${formatTime(iso)}`;
 }
 
-export function sourceLabel(source: ProposedUntilSource | null) {
-  if (source === 'validity_months') return 'from the re-check period';
-  if (source === 'programme_end') return 'from programme length';
-  return 'from the booking rules';
+/**
+ * Where the suggested end date comes from, in words: "6 months from today" (approval date +
+ * `verification_validity_months`, ADR-012). Counted from the dates so it follows Booking rules.
+ */
+export function renewalLabel(until: string, today: string | undefined): string {
+  const months = today
+    ? (Number(until.slice(0, 4)) - Number(today.slice(0, 4))) * 12 +
+      (Number(until.slice(5, 7)) - Number(today.slice(5, 7)))
+    : 0;
+  if (months < 1) return 'the usual renewal';
+  return `${months} ${months === 1 ? 'month' : 'months'} from today`;
 }
 
 /** Admission years to offer when correcting a student's details (newest first). */

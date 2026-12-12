@@ -24,7 +24,6 @@ describe('auditCopy', () => {
     expect(valueWords('advance_booking_days', 1)).toBe('1 day');
     expect(valueWords('expiry_reminder_days', 7)).toBe('7 days');
     expect(valueWords('verification_validity_months', 6)).toBe('6 months');
-    expect(valueWords('duration_years', 1)).toBe('1 year');
     expect(valueWords('role', 'reception_admin')).toBe('Reception admin');
     expect(valueWords('id_approver_roles', ['super_admin', 'reception_admin'])).toBe(
       'Super admin and Reception admin',

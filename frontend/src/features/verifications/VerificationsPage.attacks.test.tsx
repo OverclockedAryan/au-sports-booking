@@ -1,8 +1,6 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addDays } from '@/lib/time';
-import { mockToday } from '@/mocks/clock';
 import { resetDb } from '@/mocks/db';
 import { server } from '@/mocks/node';
 import { api } from '@/mocks/utils';
@@ -43,10 +41,7 @@ function track() {
 async function openFirst() {
   const app = renderApp('/admin/verifications', { persona: 'reception_admin' });
   expect(await screen.findByRole('heading', { level: 2, name: 'Riya Shah' })).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText(/Access lasts until/), {
-    target: { value: addDays(mockToday(), 180) },
-  });
-  (document.activeElement as HTMLElement | null)?.blur();
+  // Approving needs no date: the server proposes today + 6 months (ADR-012).
   return app;
 }
 

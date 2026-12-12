@@ -224,6 +224,21 @@ function approveStudent(student: DbUser, until: string, actor: DbUser): void {
 const notAStudent = () => apiError(404, 'NOT_FOUND', 'Student not found.');
 const invalid = (message: string) => apiError(422, 'VALIDATION_ERROR', message);
 
+/**
+ * A typed `verified_until` must be from today to 10 years ahead, else `400
+ * VERIFICATION_EXPIRY_REQUIRED` (#148: the code now only means "picked date out of range").
+ */
+function expiryOutOfRange(until: string): Response | null {
+  const today = mockToday();
+  const latest = `${Number(today.slice(0, 4)) + 10}${today.slice(4)}`;
+  if (DATE_RE.test(until) && until >= today && until <= latest) return null;
+  return apiError(
+    400,
+    'VERIFICATION_EXPIRY_REQUIRED',
+    'Pick an expiry date from today to 10 years ahead.',
+  );
+}
+
 /* ───────────────────────────── Handlers ───────────────────────────── */
 
 export const staffOpsHandlers = [
@@ -516,10 +531,11 @@ export const staffOpsHandlers = [
       return invalid('Pick at least one student.');
     }
     const override = body.verified_until ?? null;
-    if (override !== null && (!DATE_RE.test(override) || override < mockToday())) {
-      return invalid('The end date must be today or later.');
-    }
-    const result: BulkApproveResult = { approved: [], needs_verified_until: [], skipped: [] };
+    const outOfRange = override === null ? null : expiryOutOfRange(override);
+    if (outOfRange) return outOfRange;
+    // ADR-012: everyone gets approval date + verification_validity_months unless overridden.
+    const until = override ?? proposedVerifiedUntil().date;
+    const result: BulkApproveResult = { approved: [], skipped: [] };
     // Each student is checked on their own: one student's new photos never block the others.
     for (const { user_id: id, expected_id_card_uploaded_at: seen } of body.students) {
       const student = findStudent(id);
@@ -537,11 +553,6 @@ export const staffOpsHandlers = [
       }
       if (!student.onboarding_complete) {
         result.skipped.push({ id, reason: 'INCOMPLETE' });
-        continue;
-      }
-      const until = override ?? proposedVerifiedUntil().date;
-      if (!until) {
-        result.needs_verified_until.push(student.id);
         continue;
       }
       approveStudent(student, until, user);
@@ -595,27 +606,13 @@ export const staffOpsHandlers = [
       if (!student.onboarding_complete) {
         return apiError(400, 'INVALID_ONBOARDING', "This student hasn't sent ID photos yet.");
       }
-      // backend resolve_verified_until: a picked date must be today .. today + 10 years; with no
-      // date and no rule (verification_validity_months unset) there is nothing to store.
+      // backend resolve_verified_until (#148): a picked date must be today .. today + 10 years;
+      // without one, the approval stores today + verification_validity_months.
       const picked = body.verified_until ?? null;
       if (picked !== null && !DATE_RE.test(picked)) return invalid('Use a YYYY-MM-DD date.');
-      const today = mockToday();
-      const tenYears = `${Number(today.slice(0, 4)) + 10}${today.slice(4)}`;
-      if (picked !== null && (picked < today || picked > tenYears)) {
-        return apiError(
-          400,
-          'VERIFICATION_EXPIRY_REQUIRED',
-          'Pick an expiry date from today onwards.',
-        );
-      }
+      const outOfRange = picked === null ? null : expiryOutOfRange(picked);
+      if (outOfRange) return outOfRange;
       const until = picked ?? proposedVerifiedUntil().date;
-      if (!until) {
-        return apiError(
-          400,
-          'VERIFICATION_EXPIRY_REQUIRED',
-          'No expiry rule is set yet — enter an expiry date.',
-        );
-      }
       approveStudent(student, until, user);
       return HttpResponse.json(toAdminStudent(student));
     }
