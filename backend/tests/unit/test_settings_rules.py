@@ -15,7 +15,12 @@ from app.core.errors import ApiError, ErrorCode
 from app.core.settings_defaults import SETTINGS_DEFAULTS, settings_defaults
 from app.db.base import Base
 from app.models.enums import QuotaScope
-from app.services.admin_settings import bookings_keep_times_warning
+from app.services.admin_settings import (
+    NO_SHOW_AFTER_GAMES_END_WARNING,
+    bookings_keep_times_warning,
+    no_show_after_games_end_warning,
+    short_final_slot_no_show_warning,
+)
 from app.services.settings_rules import (
     EDITABLE_SETTINGS,
     HOURS_ORDER_MESSAGE,
@@ -23,11 +28,13 @@ from app.services.settings_rules import (
     READ_ONLY_FIELD_MESSAGE,
     SETTING_MESSAGES,
     UNKNOWN_FIELD_MESSAGE,
+    ParsedPatch,
     invalid_settings,
     minutes_open,
     parse_settings_patch,
     settings_errors,
     slot_longer_than_hours_message,
+    validate_patch,
     walk_in_not_shorter_message,
 )
 
@@ -50,14 +57,6 @@ BLOCK_STEPS = {5, 10, 15, 20, 30, 60}
 def _errors(**changes: object) -> dict[str, str]:
     """``settings_errors`` for the defaults with ``changes`` applied (as stored values)."""
     return settings_errors(settings_defaults() | changes)
-
-
-def _field_errors(exc: pytest.ExceptionInfo[ApiError]) -> Mapping[str, str]:
-    assert exc.value.status_code == 400
-    assert exc.value.error_code is ErrorCode.INVALID_SETTINGS
-    assert exc.value.details is not None
-    field_errors: Mapping[str, str] = exc.value.details["field_errors"]
-    return field_errors
 
 
 # --- The tables ------------------------------------------------------------------------------
@@ -253,16 +252,19 @@ def test_parse_converts_json_values_to_stored_types() -> None:
         }
     )
 
-    assert parsed == {
-        "opening_time": time(8, 30),
-        "closing_time": time(23, 59),
-        "quota_scope": QuotaScope.PER_COURT,
-        "enable_self_cancellation": False,
-        "id_approver_roles": ["super_admin", "reception_admin"],
-        "max_courts_per_day": None,
-        "advance_booking_days": 3,
-    }
-    assert parse_settings_patch({}) == {}
+    assert parsed == ParsedPatch(
+        values={
+            "opening_time": time(8, 30),
+            "closing_time": time(23, 59),
+            "quota_scope": QuotaScope.PER_COURT,
+            "enable_self_cancellation": False,
+            "id_approver_roles": ["super_admin", "reception_admin"],
+            "max_courts_per_day": None,
+            "advance_booking_days": 3,
+        },
+        errors={},
+    )
+    assert parse_settings_patch({}) == ParsedPatch(values={}, errors={})
 
 
 @pytest.mark.parametrize(
@@ -294,28 +296,26 @@ def test_parse_converts_json_values_to_stored_types() -> None:
     ],
 )
 def test_parse_refuses_a_badly_typed_value(key: str, raw: object) -> None:
-    with pytest.raises(ApiError) as exc:
-        parse_settings_patch({key: raw})
+    parsed = parse_settings_patch({key: raw, "advance_booking_days": 2})
 
-    assert _field_errors(exc) == {key: SETTING_MESSAGES[key]}
-    assert exc.value.message == SETTING_MESSAGES[key]
+    assert parsed.errors == {key: SETTING_MESSAGES[key]}
+    assert parsed.values == {"advance_booking_days": 2}
 
 
-def test_parse_refuses_read_only_and_unknown_fields_all_at_once() -> None:
-    with pytest.raises(ApiError) as exc:
-        parse_settings_patch(
-            {
-                "opening_time": "09:00",
-                "updated_at": "2026-12-11T15:55:00+05:30",
-                "updated_by": None,
-                "updated_by_name": "Sonia Mehta",
-                "id": 2,
-                "academic_year_end_month": 5,
-                "slot_duration_mins": "60",
-            }
-        )
+def test_parse_collects_read_only_unknown_and_typing_problems_without_raising() -> None:
+    parsed = parse_settings_patch(
+        {
+            "opening_time": "09:00",
+            "updated_at": "2026-12-11T15:55:00+05:30",
+            "updated_by": None,
+            "updated_by_name": "Sonia Mehta",
+            "id": 2,
+            "academic_year_end_month": 5,
+            "slot_duration_mins": "60",
+        }
+    )
 
-    assert _field_errors(exc) == {
+    assert parsed.errors == {
         "updated_at": READ_ONLY_FIELD_MESSAGE,
         "updated_by": READ_ONLY_FIELD_MESSAGE,
         "updated_by_name": READ_ONLY_FIELD_MESSAGE,
@@ -323,10 +323,75 @@ def test_parse_refuses_read_only_and_unknown_fields_all_at_once() -> None:
         "academic_year_end_month": UNKNOWN_FIELD_MESSAGE,
         "slot_duration_mins": SETTING_MESSAGES["slot_duration_mins"],
     }
-    # Each sentence once, in order.
-    assert exc.value.message == " ".join(
-        [READ_ONLY_FIELD_MESSAGE, UNKNOWN_FIELD_MESSAGE, SETTING_MESSAGES["slot_duration_mins"]]
-    )
+    assert parsed.values == {"opening_time": time(9, 0)}
+
+
+# --- validate_patch: every problem in one 400 -------------------------------------------------
+
+
+def _validate(body: dict[str, object]) -> Mapping[str, str] | None:
+    """``field_errors`` of ``validate_patch`` for ``body`` on top of the defaults, or ``None``."""
+    parsed = parse_settings_patch(body)
+    try:
+        validate_patch(parsed, settings_defaults() | parsed.values)
+    except ApiError as exc:
+        assert (exc.status_code, exc.error_code) == (400, ErrorCode.INVALID_SETTINGS)
+        assert exc.details is not None
+        field_errors: Mapping[str, str] = exc.details["field_errors"]
+        assert exc.message == " ".join(dict.fromkeys(field_errors.values()))
+        return field_errors
+    return None
+
+
+def test_type_errors_unknown_fields_and_range_errors_come_back_together() -> None:
+    assert _validate(
+        {
+            "opening_time": "8am",
+            "capacity": 4,
+            "slot_duration_mins": 7,
+            "advance_booking_days": 99,
+            "walk_in_cutoff_mins": 15,
+        }
+    ) == {
+        "opening_time": SETTING_MESSAGES["opening_time"],
+        "capacity": UNKNOWN_FIELD_MESSAGE,
+        "slot_duration_mins": SETTING_MESSAGES["slot_duration_mins"],
+        "advance_booking_days": SETTING_MESSAGES["advance_booking_days"],
+    }
+
+
+def test_a_rule_between_settings_is_skipped_when_one_side_did_not_parse() -> None:
+    """It would compare with the stored value, not with what was sent."""
+    # The cutoff (within 0-120) is not compared with a slot length that did not parse...
+    assert _validate({"slot_duration_mins": "30", "walk_in_cutoff_mins": 90}) == {
+        "slot_duration_mins": SETTING_MESSAGES["slot_duration_mins"]
+    }
+    # ...nor closing with an opening time that did not parse...
+    assert _validate({"opening_time": "8am", "closing_time": "07:00"}) == {
+        "opening_time": SETTING_MESSAGES["opening_time"]
+    }
+    # ...but both are checked when they parsed.
+    assert _validate({"slot_duration_mins": 30, "walk_in_cutoff_mins": 90}) == {
+        "walk_in_cutoff_mins": walk_in_not_shorter_message(30)
+    }
+    assert _validate({"opening_time": "08:00", "closing_time": "07:00"}) == {
+        "opening_time": HOURS_ORDER_MESSAGE,
+        "closing_time": HOURS_ORDER_MESSAGE,
+    }
+
+
+def test_a_valid_patch_passes() -> None:
+    assert _validate({}) is None
+    assert _validate({"opening_time": "08:10", "advance_booking_days": 30}) is None
+
+
+def test_settings_errors_skips_the_named_settings() -> None:
+    values = settings_defaults() | {"slot_duration_mins": 7, "advance_booking_days": 99}
+
+    assert set(settings_errors(values)) == {"slot_duration_mins", "advance_booking_days"}
+    assert settings_errors(values, skip={"slot_duration_mins"}) == {
+        "advance_booking_days": SETTING_MESSAGES["advance_booking_days"]
+    }
 
 
 def test_invalid_settings_builds_the_documented_envelope() -> None:
@@ -356,3 +421,33 @@ def test_bookings_keep_times_warning_wording() -> None:
     assert bookings_keep_times_warning({date(2026, 12, 16): 1}, TODAY) == (
         "1 upcoming booking keeps its original times."
     )
+
+
+def _no_show_warning(**changes: object) -> str | None:
+    return no_show_after_games_end_warning(settings_defaults() | changes, TODAY)
+
+
+def test_no_show_warning_compares_with_the_slot_length() -> None:
+    assert _no_show_warning(no_show_after_mins=59) is None
+    assert _no_show_warning(no_show_after_mins=60) == NO_SHOW_AFTER_GAMES_END_WARNING
+    assert _no_show_warning(no_show_after_mins=90) == NO_SHOW_AFTER_GAMES_END_WARNING
+
+
+def test_no_show_warning_compares_with_a_short_final_slot() -> None:
+    """08:10-20:00 with 60-minute slots ends with a 50-minute game (Rule 1)."""
+    assert _no_show_warning(opening_time=time(8, 10), no_show_after_mins=49) is None
+    assert _no_show_warning(opening_time=time(8, 10), no_show_after_mins=50) == (
+        short_final_slot_no_show_warning(50)
+    )
+    assert short_final_slot_no_show_warning(50) == (
+        "With these values, no-shows for the shorter last game of the day (50 minutes) "
+        "can only be marked after it ends."
+    )
+    # A leftover shorter than the late booking cutoff is not offered, so it does not count.
+    assert (
+        _no_show_warning(closing_time=time(20, 10), no_show_after_mins=10, walk_in_cutoff_mins=15)
+        is None
+    )
+    assert _no_show_warning(
+        closing_time=time(20, 10), no_show_after_mins=10, walk_in_cutoff_mins=10
+    ) == short_final_slot_no_show_warning(10)

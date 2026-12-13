@@ -31,22 +31,21 @@ from app.repositories import users as users_repo
 from app.repositories.system_settings import get_system_settings, get_system_settings_for_update
 from app.schemas.admin_settings import AdminSettings, SettingsUpdateResult
 from app.services.audit import changed_fields, record_audit
-from app.services.settings_rules import (
-    EDITABLE_SETTINGS,
-    invalid_settings,
-    parse_settings_patch,
-    settings_errors,
-)
+from app.services.settings_rules import EDITABLE_SETTINGS, parse_settings_patch, validate_patch
+from app.services.slots import SettingsSnapshot, generate_windows
 
 __all__ = [
     "NO_SHOW_AFTER_GAMES_END_WARNING",
+    "NO_SHOW_WAIT_SETTINGS",
     "QUOTA_LOWERED_WARNING",
     "SCHEDULE_SETTINGS",
     "SLOT_SHAPE_SETTINGS",
     "bookings_keep_times_warning",
     "build_admin_settings",
     "get_admin_settings",
+    "no_show_after_games_end_warning",
     "settings_values",
+    "short_final_slot_no_show_warning",
     "update_settings",
 ]
 
@@ -56,6 +55,14 @@ before and after, and ``effective_at``."""
 
 SLOT_SHAPE_SETTINGS: Final = (*SCHEDULE_SETTINGS, "slot_duration_mins")
 """Changing any of these moves the slots; booked spots keep their original times (Rule 1)."""
+
+NO_SHOW_WAIT_SETTINGS: Final = (
+    "no_show_after_mins",
+    *SLOT_SHAPE_SETTINGS,
+    "walk_in_cutoff_mins",
+)
+"""Changing any of these can make the no-show wait as long as a game (``walk_in_cutoff_mins``
+decides whether a short final slot is offered)."""
 
 NO_SHOW_AFTER_GAMES_END_WARNING: Final = (
     "With these values, no-shows can only be marked after games end."
@@ -129,6 +136,41 @@ def bookings_keep_times_warning(counts: Mapping[date, int], today: date) -> str 
     return f"{total} upcoming {noun} {verb} original times."
 
 
+def short_final_slot_no_show_warning(minutes: int) -> str:
+    """The no-show warning when only the shorter last game of the day is affected."""
+    return (
+        f"With these values, no-shows for the shorter last game of the day ({minutes} minutes) "
+        "can only be marked after it ends."
+    )
+
+
+def no_show_after_games_end_warning(values: Mapping[str, object], day: date) -> str | None:
+    """Warn when ``no_show_after_mins`` is not shorter than a game (``None`` otherwise).
+
+    Compares with the slot length and, when the hours don't divide evenly, with the shorter final
+    slot (``08:10``-``20:00`` with 60-minute slots ends with a 50-minute game). Uses the global
+    slot length; per-sport overrides are not considered. ``values`` must be valid settings.
+    """
+    no_show_after, slot = values["no_show_after_mins"], values["slot_duration_mins"]
+    opening, closing = values["opening_time"], values["closing_time"]
+    walk_in = values["walk_in_cutoff_mins"]
+    if not (
+        isinstance(no_show_after, int)
+        and isinstance(slot, int)
+        and isinstance(walk_in, int)
+        and isinstance(opening, time)
+        and isinstance(closing, time)
+    ):
+        raise TypeError("no_show_after_games_end_warning() needs valid settings.")
+    if no_show_after >= slot:
+        return NO_SHOW_AFTER_GAMES_END_WARNING
+    windows = generate_windows(day, SettingsSnapshot(opening, closing, slot, walk_in))
+    shortest = min((window.minutes for window in windows), default=slot)
+    if no_show_after >= shortest:
+        return short_final_slot_no_show_warning(shortest)
+    return None
+
+
 def _quota_lowered(before: Mapping[str, object], after: Mapping[str, object]) -> bool:
     old_quota, new_quota = before["default_daily_quota"], after["default_daily_quota"]
     if isinstance(old_quota, int) and isinstance(new_quota, int) and new_quota < old_quota:
@@ -155,14 +197,10 @@ async def _warnings(
         counts = await bookings_repo.count_confirmed_not_ended_by_date(session, now)
         if (keep := bookings_keep_times_warning(counts, to_ist(now).date())) is not None:
             warnings.append(keep)
-    no_show_after, slot = after["no_show_after_mins"], after["slot_duration_mins"]
-    if (
-        ("no_show_after_mins" in changed or "slot_duration_mins" in changed)
-        and isinstance(no_show_after, int)
-        and isinstance(slot, int)
-        and no_show_after >= slot
+    if any(key in changed for key in NO_SHOW_WAIT_SETTINGS) and (
+        no_show := no_show_after_games_end_warning(after, to_ist(now).date())
     ):
-        warnings.append(NO_SHOW_AFTER_GAMES_END_WARNING)
+        warnings.append(no_show)
     if _quota_lowered(before, after):
         warnings.append(QUOTA_LOWERED_WARNING)
     return warnings
@@ -188,12 +226,11 @@ async def update_settings(
     a badly typed value, or a merged result that breaks a rule; nothing is saved then. Otherwise
     saves the changed settings, writes one ``SETTINGS_UPDATED`` audit row and commits.
     """
-    patch = parse_settings_patch(body)
+    parsed = parse_settings_patch(body)
     row = await get_system_settings_for_update(session)
     before = settings_values(row)
-    after = before | patch
-    if errors := settings_errors(after):
-        raise invalid_settings(errors)
+    after = before | parsed.values
+    validate_patch(parsed, after)
 
     old, new = changed_fields(before, after)
     if not new:

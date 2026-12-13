@@ -1,8 +1,9 @@
 """Validation of ``system_settings`` values shared by every writer of the row (#45, #69).
 
 The Booking rules API (``PATCH /admin/settings``, #69) parses the request with
-``parse_settings_patch()``, merges it into the stored values and checks the merged result with
-``settings_errors()`` before it saves the row; anything else that writes a setting does the same.
+``parse_settings_patch()``, merges what parsed into the stored values and checks the merged result
+with ``validate_patch()`` / ``settings_errors()`` before it saves the row, reporting every problem
+in one response; anything else that writes a setting does the same.
 The ``system_settings`` CHECK constraints are the backstop; a value that reaches one is a bug
 (``500``), so the rules here must be at least as strict as the CHECKs. Plain functions: no
 database access, no commit.
@@ -13,7 +14,7 @@ issue #69 suggested; the docs give none, so they still need the sports office's 
 """
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 from datetime import time
 from types import MappingProxyType
@@ -35,12 +36,14 @@ __all__ = [
     "SETTING_MESSAGES",
     "UNKNOWN_FIELD_MESSAGE",
     "IntRule",
+    "ParsedPatch",
     "invalid_settings",
     "minutes_open",
     "parse_settings_patch",
     "settings_errors",
     "slot_longer_than_hours_message",
     "validate_id_approver_roles",
+    "validate_patch",
     "walk_in_not_shorter_message",
 ]
 
@@ -258,15 +261,26 @@ def _parse_value(key: str, raw: object) -> object:
     return raw
 
 
-def parse_settings_patch(body: Mapping[str, object]) -> dict[str, object]:
-    """Return the settings named in a ``PATCH /admin/settings`` body, as stored Python values.
+@dataclass(frozen=True, slots=True)
+class ParsedPatch:
+    """A ``PATCH /admin/settings`` body split into what parsed and what did not.
+
+    ``values``: each named setting as its stored Python type. ``errors``: ``{key: sentence}`` for
+    every read-only or unknown key and every value of the wrong type, in body order.
+    """
+
+    values: dict[str, object]
+    errors: dict[str, str]
+
+
+def parse_settings_patch(body: Mapping[str, object]) -> ParsedPatch:
+    """Split a ``PATCH /admin/settings`` body into stored Python values and type errors.
 
     Times become ``datetime.time``, ``quota_scope`` a ``QuotaScope``, ``id_approver_roles`` the
     list ``validate_id_approver_roles()`` returns; ``max_courts_per_day`` may be ``None``
-    (unlimited), nothing else may. Only types are checked here: ranges and the rules between
-    settings apply to the merged result (``settings_errors()``). A read-only or unknown key, or a
-    value of the wrong type, raises ``400 INVALID_SETTINGS`` with every problem in
-    ``details.field_errors``.
+    (unlimited), nothing else may. Only types are checked here and nothing is raised: ranges and
+    the rules between settings apply to the merged result (``settings_errors()``), so the caller
+    can report every problem in one ``400`` (``validate_patch()``).
     """
     errors: dict[str, str] = {}
     values: dict[str, object] = {}
@@ -280,9 +294,7 @@ def parse_settings_patch(body: Mapping[str, object]) -> dict[str, object]:
                 values[key] = _parse_value(key, raw)
             except _BadValue:
                 errors[key] = SETTING_MESSAGES[key]
-    if errors:
-        raise invalid_settings(errors)
-    return values
+    return ParsedPatch(values=values, errors=errors)
 
 
 def minutes_open(opening: time, closing: time) -> int:
@@ -290,7 +302,7 @@ def minutes_open(opening: time, closing: time) -> int:
     return (closing.hour * 60 + closing.minute) - (opening.hour * 60 + opening.minute)
 
 
-def settings_errors(values: Mapping[str, object]) -> dict[str, str]:
+def settings_errors(values: Mapping[str, object], *, skip: Collection[str] = ()) -> dict[str, str]:
     """Check a complete set of settings (every key of ``EDITABLE_SETTINGS``); ``{}`` when valid.
 
     Returns ``{field: sentence}`` for each setting that breaks its own rule, then for the rules
@@ -298,44 +310,75 @@ def settings_errors(values: Mapping[str, object]) -> dict[str, str]:
     opening hours (on ``slot_duration_mins``) and the late booking cutoff is shorter than a
     booking (on ``walk_in_cutoff_mins``). A shorter leftover at the end of the day is fine: it
     becomes a short final slot when it is at least the cutoff (business-rules.md Rule 1).
+
+    ``skip`` names settings whose sent value did not parse: they are not checked, and neither is
+    a rule between settings that involves one (it would compare against the stored value, not
+    what was sent).
     """
     missing = [key for key in EDITABLE_SETTINGS if key not in values]
     if missing:
         raise KeyError(f"settings_errors() needs every setting; missing {missing}")
+    skipped = frozenset(skip)
     errors: dict[str, str] = {}
     for key in _TIME_SETTINGS:
-        if not isinstance(values[key], time):
+        if key not in skipped and not isinstance(values[key], time):
             errors[key] = SETTING_MESSAGES[key]
     for key, rule in INT_RULES.items():
-        if not rule.allows(values[key]):
+        if key not in skipped and not rule.allows(values[key]):
             errors[key] = SETTING_MESSAGES[key]
-    if not isinstance(values["quota_scope"], QuotaScope):
+    if "quota_scope" not in skipped and not isinstance(values["quota_scope"], QuotaScope):
         errors["quota_scope"] = SETTING_MESSAGES["quota_scope"]
-    if type(values["enable_self_cancellation"]) is not bool:
+    if (
+        "enable_self_cancellation" not in skipped
+        and type(values["enable_self_cancellation"]) is not bool
+    ):
         errors["enable_self_cancellation"] = SETTING_MESSAGES["enable_self_cancellation"]
-    try:
-        validate_id_approver_roles(values["id_approver_roles"])
-    except ApiError:
-        errors["id_approver_roles"] = INVALID_ID_APPROVER_ROLES_MESSAGE
+    if "id_approver_roles" not in skipped:
+        try:
+            validate_id_approver_roles(values["id_approver_roles"])
+        except ApiError:
+            errors["id_approver_roles"] = INVALID_ID_APPROVER_ROLES_MESSAGE
+
+    def usable(*keys: str) -> bool:
+        """Every key parsed and passed its own rule, so a rule between them can be checked."""
+        return all(key not in skipped and key not in errors for key in keys)
 
     opening, closing = values["opening_time"], values["closing_time"]
     open_minutes: int | None = None
-    if isinstance(opening, time) and isinstance(closing, time):
+    if (
+        usable("opening_time", "closing_time")
+        and isinstance(opening, time)
+        and isinstance(closing, time)
+    ):
         open_minutes = minutes_open(opening, closing)
         if open_minutes <= 0:
             errors["opening_time"] = errors["closing_time"] = HOURS_ORDER_MESSAGE
             open_minutes = None
-    slot = values["slot_duration_mins"]
-    slot_ok = "slot_duration_mins" not in errors and isinstance(slot, int)
-    if slot_ok and open_minutes is not None and isinstance(slot, int) and slot > open_minutes:
+    slot, walk_in = values["slot_duration_mins"], values["walk_in_cutoff_mins"]
+    slot_ok = usable("slot_duration_mins") and isinstance(slot, int)
+    walk_in_ok = usable("walk_in_cutoff_mins") and isinstance(walk_in, int)
+    if slot_ok and isinstance(slot, int) and open_minutes is not None and slot > open_minutes:
         errors["slot_duration_mins"] = slot_longer_than_hours_message(open_minutes)
-    walk_in = values["walk_in_cutoff_mins"]
     if (
         slot_ok
+        and walk_in_ok
         and isinstance(slot, int)
-        and "walk_in_cutoff_mins" not in errors
         and isinstance(walk_in, int)
         and walk_in >= slot
     ):
         errors["walk_in_cutoff_mins"] = walk_in_not_shorter_message(slot)
     return errors
+
+
+def validate_patch(parsed: ParsedPatch, merged: Mapping[str, object]) -> None:
+    """Raise one ``400 INVALID_SETTINGS`` with every problem of a ``PATCH``, or return.
+
+    ``merged`` is the stored settings with ``parsed.values`` applied. ``field_errors`` lists the
+    parse errors (body order) and then the problems ``settings_errors()`` finds in the merged
+    result, leaving out every rule that involves a value that did not parse.
+    """
+    errors = dict(parsed.errors)
+    for key, message in settings_errors(merged, skip=parsed.errors.keys()).items():
+        errors.setdefault(key, message)
+    if errors:
+        raise invalid_settings(errors)

@@ -353,6 +353,50 @@ async def test_every_problem_is_reported_at_once(admin: httpx.AsyncClient) -> No
     )
 
 
+async def test_type_errors_unknown_fields_and_range_errors_come_back_in_one_response(
+    admin: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    resp = await patch(
+        admin,
+        {
+            "opening_time": "8am",
+            "capacity": 4,
+            "updated_by_name": "Someone Else",
+            "slot_duration_mins": 7,
+            "advance_booking_days": 99,
+            "expiry_reminder_days": 45,  # valid, but nothing is saved
+        },
+    )
+
+    assert field_errors(resp) == {
+        "opening_time": "Opening time must be a time like 08:00.",
+        "capacity": "This is not a booking rule that can be changed.",
+        "updated_by_name": "This is set by the server and can't be changed.",
+        "slot_duration_mins": "A booking must last 15 to 240 minutes, in steps of 5.",
+        "advance_booking_days": "Students can book 0 to 30 days ahead.",
+    }
+    assert resp.json()["message"] == (
+        "Opening time must be a time like 08:00. "
+        "This is not a booking rule that can be changed. "
+        "This is set by the server and can't be changed. "
+        "A booking must last 15 to 240 minutes, in steps of 5. "
+        "Students can book 0 to 30 days ahead."
+    )
+    assert rules(await read(admin)) == DEFAULTS_JSON
+    assert await settings_audits(db_session) == []
+
+
+async def test_a_rule_between_settings_waits_for_both_values_to_parse(
+    admin: httpx.AsyncClient,
+) -> None:
+    """The cutoff is not compared with a slot length that was sent badly typed."""
+    resp = await patch(admin, {"slot_duration_mins": "30", "walk_in_cutoff_mins": 90})
+
+    assert field_errors(resp) == {
+        "slot_duration_mins": "A booking must last 15 to 240 minutes, in steps of 5."
+    }
+
+
 async def test_unknown_and_read_only_fields_are_refused(
     admin: httpx.AsyncClient, db_session: AsyncSession
 ) -> None:
@@ -681,6 +725,24 @@ async def test_a_no_show_wait_as_long_as_a_booking_warns(admin: httpx.AsyncClien
     assert (await patch_ok(admin, {"slot_duration_mins": 30}))["warnings"] == [warning]
     # Not repeated for unrelated changes.
     assert (await patch_ok(admin, {"advance_booking_days": 1}))["warnings"] == []
+
+
+async def test_a_no_show_wait_as_long_as_the_short_final_slot_warns(
+    admin: httpx.AsyncClient,
+) -> None:
+    """08:10-20:00 with 60-minute slots ends with a 50-minute game (Rule 1)."""
+    short = (
+        "With these values, no-shows for the shorter last game of the day (50 minutes) "
+        "can only be marked after it ends."
+    )
+    await patch_ok(admin, {"no_show_after_mins": 50})
+
+    # Only the hours changed, and now the last game is shorter than the wait.
+    assert (await patch_ok(admin, {"opening_time": "08:10"}))["warnings"] == [short]
+    assert (await patch_ok(admin, {"no_show_after_mins": 49}))["warnings"] == []
+    assert (await patch_ok(admin, {"no_show_after_mins": 50}))["warnings"] == [short]
+    # Hours that divide evenly again: no short slot, no warning.
+    assert (await patch_ok(admin, {"opening_time": "08:00"}))["warnings"] == []
 
 
 async def test_lowering_a_limit_warns_that_bookings_stay(admin: httpx.AsyncClient) -> None:
