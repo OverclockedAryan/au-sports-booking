@@ -6,19 +6,20 @@ from typing import Any
 import pytest
 
 from app.core.errors import ApiError, ErrorCode
-from app.core.settings_defaults import settings_defaults
 from app.core.time import now_utc
 from app.models import User
 from app.models.enums import RejectionCode, Role, VerificationStatus
 from app.models.system_settings import SystemSettings
+from app.schemas.admin_users import ProposedUntilSource
+from app.services import verification
 from app.services.verification import (
     DEFAULT_REJECTION_MESSAGES,
     TRANSITIONS,
+    VerifiedUntilProposal,
     add_months,
     assert_can_book,
     assert_transition,
     assert_verified_student,
-    assert_verified_until_in_range,
     compute_verified_until,
     effective_status,
     is_allowed_transition,
@@ -256,10 +257,12 @@ def test_a_default_message_exists_for_every_reason(code: RejectionCode) -> None:
     assert rejection_message(user)
 
 
-# compute_verified_until / resolve_verified_until (#39, #148; ADR-012: 6-month renewal) ----------
+# compute_verified_until / resolve_verified_until (#39; ADR-012 / #148: validity months only) ----
+
+OUT_OF_RANGE = "Pick an expiry date from today to 10 years ahead."
 
 
-def _settings(months: int = 6) -> SystemSettings:
+def _settings(months: int) -> SystemSettings:
     return SystemSettings(id=1, verification_validity_months=months)
 
 
@@ -267,87 +270,113 @@ def _settings(months: int = 6) -> SystemSettings:
     ("today", "months", "expected"),
     [
         (date(2026, 12, 12), 6, date(2027, 6, 12)),
-        (date(2026, 8, 31), 6, date(2027, 2, 28)),  # end-of-month clamp: 28 Feb, not March
+        (date(2026, 8, 31), 6, date(2027, 2, 28)),  # end-of-month clamp (#148 acceptance)
         (date(2027, 8, 31), 6, date(2028, 2, 29)),  # ... into a leap February
-        (date(2026, 8, 30), 6, date(2027, 2, 28)),
-        (date(2027, 3, 1), 6, date(2027, 9, 1)),
+        (date(2027, 8, 30), 6, date(2028, 2, 29)),
+        (date(2026, 9, 1), 6, date(2027, 3, 1)),  # never rolls over into March
         (date(2026, 1, 31), 1, date(2026, 2, 28)),
         (date(2028, 1, 31), 1, date(2028, 2, 29)),
         (date(2028, 2, 29), 12, date(2029, 2, 28)),  # leap day, non-leap target
+        (date(2028, 2, 29), 6, date(2028, 8, 29)),
         (date(2026, 12, 31), 2, date(2027, 2, 28)),  # crosses the year
-        (date(2026, 12, 12), 1, date(2027, 1, 12)),
+        (date(2026, 3, 31), 6, date(2026, 9, 30)),  # 31 -> 30-day month
+        (date(2026, 12, 12), 1, date(2027, 1, 12)),  # smallest allowed period
+        (date(2026, 12, 12), 60, date(2031, 12, 12)),  # largest allowed period
+        (date(2028, 2, 29), 60, date(2033, 2, 28)),
+        (date(2026, 12, 31), 60, date(2031, 12, 31)),
     ],
 )
 def test_compute_verified_until_adds_calendar_months(
     today: date, months: int, expected: date
 ) -> None:
-    assert compute_verified_until(_settings(months), today) == expected
+    proposal = compute_verified_until(_settings(months), today)
+
+    assert proposal == (expected, ProposedUntilSource.VALIDITY_MONTHS)
+    assert proposal.verified_until == expected
+    assert proposal.source is ProposedUntilSource.VALIDITY_MONTHS
 
 
-def test_the_documented_default_is_six_months() -> None:
-    settings = SystemSettings(id=1, **settings_defaults())
+def test_the_proposal_only_has_a_date_and_a_source() -> None:
+    """The "no rule configured" reason is gone with the nullable setting (#148)."""
+    assert VerifiedUntilProposal._fields == ("verified_until", "source")
 
-    assert compute_verified_until(settings, date(2026, 8, 31)) == date(2027, 2, 28)
+
+def test_the_only_proposal_source_is_the_validity_period() -> None:
+    assert [source.value for source in ProposedUntilSource] == ["validity_months"]
+
+
+def test_the_out_of_range_message_names_both_ends() -> None:
+    assert verification.EXPIRY_OUT_OF_RANGE_MESSAGE == OUT_OF_RANGE
+    assert "EXPIRY_OUT_OF_RANGE_MESSAGE" in verification.__all__
 
 
 def test_add_months_zero_is_the_same_day() -> None:
     assert add_months(date(2026, 3, 31), 0) == date(2026, 3, 31)
 
 
-def test_resolve_uses_the_computed_date_when_no_date_is_given() -> None:
+def test_resolve_uses_the_proposal_when_no_date_is_given() -> None:
     today = date(2026, 12, 12)
+    proposal = compute_verified_until(_settings(6), today)
 
-    resolved = resolve_verified_until(None, _settings(), today)
+    resolved = resolve_verified_until(None, proposal, today)
 
     assert resolved == (date(2027, 6, 12), "validity_months")
 
 
 def test_resolve_a_manual_date_overrides_even_a_later_one() -> None:
     today = date(2026, 12, 12)
+    proposal = compute_verified_until(_settings(6), today)
 
-    later = resolve_verified_until(date(2028, 6, 30), _settings(), today)
-    same_day = resolve_verified_until(today, _settings(), today)
-    earlier = resolve_verified_until(date(2027, 1, 1), _settings(), today)
+    later = resolve_verified_until(date(2028, 6, 30), proposal, today)
+    same_day = resolve_verified_until(today, proposal, today)
+    shorter = resolve_verified_until(date(2027, 1, 1), proposal, today)
 
     assert later == (date(2028, 6, 30), "manual")
     assert same_day == (today, "manual")
-    assert earlier == (date(2027, 1, 1), "manual")
-
-
-@pytest.mark.parametrize("requested", [date(2026, 12, 11), date(2036, 12, 13), date(1999, 1, 1)])
-def test_resolve_refuses_a_manual_date_outside_today_to_ten_years(requested: date) -> None:
-    today = date(2026, 12, 12)
-
-    with pytest.raises(ApiError) as excinfo:
-        resolve_verified_until(requested, _settings(), today)
-
-    assert excinfo.value.error_code == ErrorCode.VERIFICATION_EXPIRY_REQUIRED
-    assert excinfo.value.status_code == 400
-    assert excinfo.value.message == "Pick an expiry date from today to 10 years ahead."
-
-
-def test_resolve_accepts_exactly_ten_years_ahead() -> None:
-    today = date(2026, 12, 12)
-
-    assert resolve_verified_until(date(2036, 12, 12), _settings(), today).verified_until == date(
-        2036, 12, 12
-    )
+    assert shorter == (date(2027, 1, 1), "manual")
 
 
 @pytest.mark.parametrize(
-    ("value", "ok"),
+    ("today", "requested", "ok"),
     [
-        (date(2026, 12, 12), True),
-        (date(2036, 12, 12), True),
-        (date(2026, 12, 11), False),
-        (date(2036, 12, 13), False),
+        (date(2026, 12, 12), date(2026, 12, 12), True),  # exactly today
+        (date(2026, 12, 12), date(2026, 12, 11), False),  # one day before
+        (date(2026, 12, 12), date(2036, 12, 12), True),  # exactly ten years ahead
+        (date(2026, 12, 12), date(2036, 12, 13), False),  # one day after
+        # From 29 Feb, ten years ahead is clamped to 28 Feb (2038 is not a leap year).
+        (date(2028, 2, 29), date(2038, 2, 28), True),
+        (date(2028, 2, 29), date(2038, 3, 1), False),
+        (date(2028, 2, 29), date(2028, 2, 28), False),
+        # 31 Aug: today and the last allowed day.
+        (date(2026, 8, 31), date(2036, 8, 31), True),
+        (date(2026, 8, 31), date(2036, 9, 1), False),
+        # Absurd but well-formed dates are refused, never a 500.
+        (date(2026, 12, 12), date(1, 1, 1), False),
+        (date(2026, 12, 12), date(9999, 12, 31), False),
+        (date(2026, 12, 12), date(1999, 1, 1), False),
     ],
 )
-def test_assert_verified_until_in_range(value: date, ok: bool) -> None:
-    today = date(2026, 12, 12)
+def test_resolve_accepts_a_manual_date_only_from_today_to_ten_years(
+    today: date, requested: date, ok: bool
+) -> None:
+    proposal = compute_verified_until(_settings(6), today)
+
     if ok:
-        assert_verified_until_in_range(value, today)
+        assert resolve_verified_until(requested, proposal, today) == (requested, "manual")
         return
     with pytest.raises(ApiError) as excinfo:
-        assert_verified_until_in_range(value, today)
+        resolve_verified_until(requested, proposal, today)
+
     assert excinfo.value.error_code == ErrorCode.VERIFICATION_EXPIRY_REQUIRED
+    assert excinfo.value.status_code == 400
+    assert excinfo.value.message == OUT_OF_RANGE
+
+
+@pytest.mark.parametrize("months", [1, 6, 60])
+def test_resolve_without_a_date_always_has_one(months: int) -> None:
+    today = date(2026, 8, 31)
+
+    resolved = resolve_verified_until(None, compute_verified_until(_settings(months), today), today)
+
+    assert resolved.verified_until == add_months(today, months)
+    assert resolved.source == "validity_months"

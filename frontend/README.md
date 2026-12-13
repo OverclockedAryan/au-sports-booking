@@ -94,8 +94,8 @@ CI: `.github/workflows/frontend.yml` runs lint, typecheck, test and build on eve
   a recurring "Practice" block 6–7 PM on Badminton Courts 1–2; a tennis tournament block tomorrow;
   7 students waiting for an ID check; staff Sonia Mehta (Super admin), Ravi Kumar and Pooja Desai
   (Reception admins), Amit Trivedi (View only) and kunal.shah@ (View only, not signed in yet);
-  programmes BTech/BSc/BA/BBA/BCom (4 yrs), IMBA/IMBTech/Life Sciences (5 yrs); verification
-  expiry settings left `null` ("Not set yet"); activity-log and 7 days of history rows.
+  programmes BTech/BSc/BA/BBA/BCom/IMBA/IMBTech/Life Sciences (names only); approved access lasts
+  6 months (`verification_validity_months`, ADR-012); activity-log and 7 days of history rows.
 - The seed is rebuilt on every page load. Requests take ~300 ms (0 in tests).
 - **Mock persona** button (bottom right, dev only): New student (not onboarded) · Student – waiting ·
   Student – photos rejected · Student – approved · Student – access expired · Super admin ·

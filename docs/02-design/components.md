@@ -37,7 +37,7 @@
 | `<ConfirmDialog>` | Confirmation **only for impactful actions that affect students** (cancel a player's booking, block & cancel, close a court or sport, reject an ID, grant Super admin). The destructive button names the outcome ("Block & cancel 5 bookings", "Close court & cancel 3 bookings"); the safe button is equally easy to reach. | `title`, `body`, `confirmLabel`, `cancelLabel`, `tone` | AD4, AD6, AD7, AM9, AM11, S10 |
 | `<UndoToast>` | For frequent, reversible actions instead of a confirmation: marking a no-show, and the student's 3-minute self-cancel grace window after booking. Message + "Undo" (`undo-2`). Announced politely to screen readers. The same undo stays available in the roster row or My bookings. | `message`, `onUndo`, `expiresAt` | S7, AD2, AM3 |
 | `<Banner>` | Page-level message with icon + text. Tones: info, success, warning, danger. E.g. "Waiting for approval", "Your ID check runs out on 30 June". | `tone`, `title`, `children`, `action` | S4, S5, S11, S13, AD8 |
-| `<StatusBadge>` | Small tag with icon + word ("Approved", "Waiting", "Rejected", "Expired", "No-show", "Not set yet"). | `tone`, `label`, `icon` | Lists and rosters |
+| `<StatusBadge>` | Small tag with icon + word ("Approved", "Waiting", "Rejected", "Expired", "No-show", "Ends in 12 days"). | `tone`, `label`, `icon` | Lists and rosters |
 | `<EmptyState>` | Says what's happening and what to do next ("No IDs waiting — you're all caught up"). Icon, one sentence, optional button. | `icon`, `title`, `action` | S9, AD3, AM4, AD2 |
 
 ## 4. Onboarding & Account Status (student)
@@ -50,7 +50,7 @@
 | `<ConsentCheckbox>` | Required: "I agree that AU sports staff can keep these photos to confirm who I am. They are never shown to other students." | `checked` | S3 |
 | `<StatusTimeline>` | Waiting screen: Sent → Sports office checks (usually within 1 working day) → You can book, plus "We'll email you". | `status` | S4 |
 | `<RejectedNotice>` | Quotes the staff reason, gives fix tips, and one button back to the photos step. | `reason` | S11 |
-| `<ReverifyNotice>` | "Time to re-check your ID": expiry date, what happened to future bookings, and a button into the pre-filled re-verify flow. | `verifiedUntil`, `cancelledCount` | S13 |
+| `<ReverifyNotice>` | "Time to re-check your ID": expiry date, that everyone renews their ID check every N months (`verification_validity_months` from `GET /me` settings, 6 by default; "every 1 month" for one; 6 if the value is missing or not a whole number from 1 to 60 — [ADR-012](../05-decisions/ADR-012-six-month-renewal.md)), what happened to future bookings, and a button into the pre-filled re-verify flow. | `verifiedUntil`, `cancelledCount` | S13 |
 
 ## 5. Staff: Home & Today
 | Component | Purpose | Key props / states | Used in |
@@ -68,8 +68,9 @@
 | `<IdPhotoViewer>` | Front and back photos side by side (desktop) or Front / Back tabs (mobile), with zoom. Images stream from the admin-only ID card endpoint. | `userId`, `side`, `zoom` | AD3, AM4 |
 | `<IdChecklist>` | 3 points to check: real AU ID card; name matches; programme & year match. Shown next to what the student typed (name, programme, year — correctable). | `student` | AD3, AM4 |
 | `<IdDecisionBar>` | "Approve ID" (green) and "Reject…" — kept apart on mobile, big buttons, no swipe-to-approve. Desktop shortcuts **A** / **R** / **→**. After approve, the next student opens automatically. | `onApprove`, `onReject`, `onNext` | AD3, AM4 |
+| `<ExpiryLine>` | Under the checklist: "If approved, access lasts until 13 Jun 2027 (6 months from today)" with **Change**, which opens a date field for a one-off last day ("you picked this"; from today to 10 years ahead, otherwise the field shows "Pick an expiry date from today to 10 years ahead." and gets focus). The date is always worked out (approval date + `verification_validity_months`, [ADR-012](../05-decisions/ADR-012-six-month-renewal.md)); there is no "Not set yet" state and programme length plays no part. "N months from today" is shown only when the date is exactly that many months after the server's today (end-of-month clamp); otherwise, and before the server date is known, it says "the usual renewal". | `student`, `value`, `editing` | AD3, AM4 |
 | `<RejectReasonPicker>` | 5 one-tap reasons: blurry/dark photo; not an AU ID card; name doesn't match; programme/year doesn't match; other (+ short message). Shows a **preview of exactly what the student will read**. Button names the outcome: "Reject and tell Aarav". | `studentName`, `reason`, `message` | AD3, AM5 |
-| `<BulkApprove>` | "Approve several at once": photo thumbnails with checkboxes, a reminder to look at the photos first, and the exact count on the button ("Approve 12 students"). | `students`, `selectedIds` | AM6, AD3 |
+| `<BulkApprove>` | "Approve several at once": photo thumbnails with checkboxes, a reminder to look at the photos first, the date everyone approved can book until ("Everyone you approve can book until 13 Jun 2027 (6 months from today)"), and the exact count on the button ("Approve 12 students"). One-off dates are set one student at a time. If the server skips some students, the rest are still approved: a student who sent new photos after being looked at (`PHOTOS_CHANGED`) is named and stays ticked; any other skip (status changed meanwhile) is silent and the student drops out of the refreshed list; the toast counts `approved_count`. An error keeps every tick. | `students`, `selectedIds` | AM6, AD3 |
 
 ## 7. Staff: Block Courts
 | Component | Purpose | Key props / states | Used in |
@@ -81,7 +82,7 @@
 ## 8. Staff: Settings & Management
 | Component | Purpose | Key props / states | Used in |
 | :--- | :--- | :--- | :--- |
-| `<SettingSentenceRow>` + `<ValuePill>` | Booking rules written as sentences with the value in a pill: "Each student can book up to [2 times] a day". Undecided values show an amber **"Not set yet"** pill. | `setting`, `value`, `isSet` | AD8 |
+| `<SettingSentenceRow>` + `<ValuePill>` | Booking rules written as sentences with the value in a pill: "Each student can book up to [2 times] a day", "Approved access lasts [6 months]". Every rule has a value; there are no undecided ("Not set yet") rules since [ADR-012](../05-decisions/ADR-012-six-month-renewal.md). | `setting`, `value` | AD8 |
 | `<StickySaveBar>` | Appears only when something has changed: "2 changes" + "Save changes" / "Discard". | `dirtyCount`, `onSave`, `onDiscard` | AD8, AD7 |
 | `<Stepper>` | Number input with − / + buttons (48 px), min/max, unit ("4 players", "10 minutes"). | `value`, `min`, `max`, `unit` | AD7, AD8, AM11 |
 | `<SegmentedControl>` | 2–3 mutually exclusive options. E.g. "Whole court / Shared spots", "Upcoming / Past", "Now / Next / Later". | `options`, `value` | AD7, AM11, S9, AM2 |
@@ -89,5 +90,5 @@
 | `<RolePickerCards>` | 3 radio cards (role name, "Best for …", "Can …", "Can't …"). **View only is pre-selected.** The button repeats the choice ("Add as View only"). Choosing Super admin asks once more, naming what they will be able to change. | `value` | AD6 |
 | `<StaffList>` | Staff members with role tag, change role, remove. The last Super admin can't be removed or demoted. | `staff`, `currentUserId` | AD5 |
 | `<HistoryTable>` + `<ExportButton>` | Filterable, paginated booking history with per-student summaries; "Download spreadsheet" (CSV / Excel). Monthly usage charts (Recharts) sit above the table. | `filters`, `page` | AD9 |
-| `<ProgramsManager>` | Add, rename or deactivate programmes (names only; no length, ADR-012). | `programs` | Programmes page |
+| `<ProgramsManager>` | Add, rename or hide programmes from sign-up. A programme is only a name: it has no length and does not change how long access lasts ([ADR-012](../05-decisions/ADR-012-six-month-renewal.md)). | `programs` | Programmes page |
 | `<AuditLogTable>` | Searchable activity log: who, what, when, before/after. | `filters`, `page` | Activity log page |

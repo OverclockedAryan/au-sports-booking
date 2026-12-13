@@ -86,14 +86,21 @@ def admin_routes_missing_from_table(
     )
 
 
-async def call(client: httpx.AsyncClient, endpoint: Endpoint) -> httpx.Response:
-    """Send ``endpoint``'s request with valid ids and an empty JSON body where one is allowed."""
+async def call(
+    client: httpx.AsyncClient, endpoint: Endpoint, url: str | None = None
+) -> httpx.Response:
+    """Send ``endpoint``'s request with valid ids and an empty JSON body where one is allowed.
+
+    ``url`` replaces ``endpoint.url`` when the row must hit a real record: the placeholder id the
+    table carries has no row behind it and would answer ``404``.
+    """
     if endpoint.method in _BODY_METHODS:
-        return await client.request(endpoint.method, endpoint.url, json={})
-    return await client.request(endpoint.method, endpoint.url)
+        return await client.request(endpoint.method, url or endpoint.url, json={})
+    return await client.request(endpoint.method, url or endpoint.url)
 
 
-def _describe(resp: httpx.Response) -> str:
+def describe(resp: httpx.Response) -> str:
+    """``"<status> <body>"``, short enough for a one-line test failure."""
     content_type = resp.headers.get("content-type", "")
     body = resp.text[:200] if "json" in content_type else f"<{content_type or 'no body'}>"
     return f"{resp.status_code} {body}"
@@ -107,9 +114,9 @@ async def mismatches(clients: Mapping[str, httpx.AsyncClient], endpoint: Endpoin
         denial = endpoint.expected_denial(role)
         if denial is None:
             if resp.status_code in (401, 403):
-                problems.append(f"{endpoint} as {role}: expected access, got {_describe(resp)}")
+                problems.append(f"{endpoint} as {role}: expected access, got {describe(resp)}")
         elif resp.status_code != 403 or resp.json() != denial:
             problems.append(
-                f"{endpoint} as {role}: expected 403 {denial['error_code']}, got {_describe(resp)}"
+                f"{endpoint} as {role}: expected 403 {denial['error_code']}, got {describe(resp)}"
             )
     return problems

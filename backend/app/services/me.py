@@ -36,6 +36,7 @@ def build_me_settings(settings: SystemSettings) -> MeSettings:
         no_show_after_mins=settings.no_show_after_mins,
         default_daily_quota=settings.default_daily_quota,
         walk_in_cutoff_mins=settings.walk_in_cutoff_mins,
+        verification_validity_months=settings.verification_validity_months,
     )
 
 

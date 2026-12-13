@@ -36,3 +36,5 @@
 
 ## CI (GitHub Actions)
 On every PR: `ruff` + type checks + `pytest` (with a PostgreSQL service container), frontend lint + `tsc` + Vitest + production build, and Playwright against Docker Compose.
+
+Security scanning (`.github/workflows/security.yml`) runs on every PR, every push to `main` and weekly: `pip-audit` and `pnpm audit` on the locked dependencies, gitleaks on the new commits (the full history weekly), Trivy on the built `api` and `nginx` images, and `actionlint` on the workflow itself. The workflow is its own test: its acceptance check is a throwaway branch with a fake key, a vulnerable package and a stale base image, each of which must fail the matching job ([security-scanning.md](../07-operations/security-scanning.md#proving-the-scanners-work)).

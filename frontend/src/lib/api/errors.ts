@@ -25,7 +25,8 @@ const MESSAGES: Record<KnownApiErrorCode, string> = {
   NO_SHOW_TOO_EARLY: "It's too early to mark a no-show for this game.",
   INVALID_SETTINGS: 'Some of these values are not valid. Check them and try again.',
   INVALID_ONBOARDING: 'Some of your details are missing or not valid.',
-  VERIFICATION_EXPIRY_REQUIRED: 'Pick the date until which this student can book.',
+  // #148: only a typed verified_until before today or more than 10 years ahead (ADR-012).
+  VERIFICATION_EXPIRY_REQUIRED: 'Pick an expiry date from today to 10 years ahead.',
   INVALID_BLOCK_RANGE: 'That repeat range is too long or matches no days.',
   INVALID_ID_CARD_FILE: 'Please upload a JPEG, PNG or WebP photo under 5 MB.',
   QUOTA_EXCEEDED: "You've used all your bookings for today.",
