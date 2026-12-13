@@ -89,7 +89,7 @@ Fix first: upgrade the package (`uv lock --upgrade-package <name>` in `backend/`
 - **Frontend:** the same format in `PNPM_AUDIT_EXCEPTIONS`, with the `GHSA-` ID from the audit output. Do not use `pnpm audit --ignore` locally: pnpm 12 writes the ID into `frontend/pnpm-workspace.yaml` (`audit.ignore`), where it would never expire, and the `frontend-deps` job refuses that key.
 - **Images:** an entry in `.trivyignore`: a comment line with the reason, who checked it and when, then `CVE-YYYY-NNNNN exp:YYYY-MM-DD`. An entry without `exp:` fails the job.
 
-From the review date on, an exception stops applying (`.github/scripts/scan-exceptions.sh` drops it with a warning; Trivy does the same with `exp:`), so the job fails again until someone re-checks it and either fixes the dependency or moves the date.
+The workflow validates exception dates before scanning: dependency exceptions cannot be more than 3 months ahead, and `.trivyignore` entries need a non-empty reason comment, a valid non-expired `exp:` date no more than 3 months ahead, and a unique ID. From the review date on, a dependency exception stops applying (`.github/scripts/scan-exceptions.sh` drops it with a warning); Trivy reports an expired image exception again, so the scan fails until someone re-checks it and either fixes the issue or moves the date.
 
 ## When gitleaks Finds Something
 

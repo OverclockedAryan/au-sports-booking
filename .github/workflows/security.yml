@@ -87,7 +87,7 @@ jobs:
           node-version: 24
       - name: No audit exceptions outside this workflow
         run: |
-          if grep -nE '^(audit|auditConfig):' frontend/pnpm-workspace.yaml; then
+          if grep -nE '^[[:space:]]*(audit|auditConfig):' frontend/pnpm-workspace.yaml; then
             echo "::error file=frontend/pnpm-workspace.yaml::Move audit exceptions to PNPM_AUDIT_EXCEPTIONS in .github/workflows/security.yml (they need a review date)"
             exit 1
           fi
@@ -143,14 +143,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           persist-credentials: false
-      - name: Every .trivyignore entry has an expiry
-        run: |
-          missing="$(grep -nEv '^[[:space:]]*(#|$)' .trivyignore \
-            | grep -Ev '[[:space:]]exp:[0-9]{4}-[0-9]{2}-[0-9]{2}([[:space:]]|$)' || true)"
-          if [ -n "$missing" ]; then
-            echo "::error file=.trivyignore::Each entry needs exp:YYYY-MM-DD and a comment above it: $missing"
-            exit 1
-          fi
+      - name: Validate .trivyignore review dates and reasons
+        run: bash .github/scripts/validate-trivyignore.sh .trivyignore
       - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
       # Fresh base image (pull) and no layer cache, so the OS package upgrade in each Dockerfile
       # really runs and the scan sees what a build today would ship.
