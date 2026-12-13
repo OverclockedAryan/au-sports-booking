@@ -431,3 +431,47 @@ async def test_a_programme_may_change_the_spacing_or_form_of_its_own_name(
 
     assert resp.status_code == 200, resp.text
     assert await _rows(db_session) == [(program.id, "B\u00a0TECH", True)]
+
+
+@pytest.mark.parametrize(
+    ("typed", "stored"),
+    [
+        ("\U0001f393" * 80, "\U0001f393" * 80),  # 80 characters outside the BMP (4 bytes each)
+        ("\u200b" * 30 + "M" * 80 + "\ufeff" * 30, "M" * 80),  # invisible padding is not counted
+        ("e\u0301" * 80, "\u00e9" * 80),  # 160 code points typed, 80 characters stored
+        ("\ufdfa" * 80, "\ufdfa" * 80),  # NFKC would make this 1440 characters: stored as typed
+    ],
+)
+async def test_the_80_character_limit_counts_the_stored_name(
+    db_session: AsyncSession, client_as: ClientAs, typed: str, stored: str
+) -> None:
+    admin = await make_staff(db_session)
+    client = client_as(admin)
+
+    ok = await client.post(PATH, json={"name": typed})
+    too_long = await client.post(PATH, json={"name": typed + stored[-1]})
+
+    assert ok.status_code == 201, ok.text
+    assert ok.json()["name"] == stored
+    assert (too_long.status_code, too_long.json()["error_code"]) == (422, "VALIDATION_ERROR")
+    assert [name for _, name, _ in await _rows(db_session)] == [stored]
+
+
+async def test_a_turned_off_programme_keeps_its_name_taken(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    """It can be turned back on at any time, so its name is never free for another programme."""
+    admin = await make_staff(db_session)
+    hidden = await make_program(db_session, name="BArch", is_active=False)
+    other = await make_program(db_session, name="BDes")
+    client = client_as(admin)
+
+    add = await client.post(PATH, json={"name": "barch"})
+    rename = await client.patch(_url(other), json={"name": "BARCH"})
+    back_on = await client.patch(_url(hidden), json={"is_active": True})
+
+    for resp in (add, rename):
+        assert (resp.status_code, resp.json()["error_code"]) == (409, "DUPLICATE_RESOURCE")
+    assert back_on.status_code == 200, back_on.text
+    assert await _rows(db_session) == [(hidden.id, "BArch", True), (other.id, "BDes", True)]
+    assert await _audit_count(db_session) == 1
