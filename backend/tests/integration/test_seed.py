@@ -37,7 +37,7 @@ from app.models.system_settings import SystemSettings
 from app.seed.base import BaseSeedResult, seed_base
 from app.seed.dev import DevSeedResult, SampleCourtsResult, seed_dev, seed_sample_courts
 from app.storage.id_cards import resolve
-from tests.conftest import BACKEND_DIR, db_test_url, truncate_all_tables
+from tests.conftest import BACKEND_DIR, CommittedDb, db_test_url
 
 pytestmark = pytest.mark.db
 
@@ -818,8 +818,9 @@ def _run_seed_cli(*args: str, **env: str) -> subprocess.CompletedProcess[str]:
     )
 
 
+@pytest.mark.slow
 async def test_production_seed_creates_the_settings_row_only(
-    migrated_engine: AsyncEngine, tmp_path: Path
+    committed_db: CommittedDb, tmp_path: Path
 ) -> None:
     # #152's acceptance check, end to end: a fresh production database has no sports or courts
     # until a Super admin adds them, and a second run (every deploy) adds none either.
@@ -830,22 +831,17 @@ async def test_production_seed_creates_the_settings_row_only(
         "DATABASE_URL": db_test_url(),
         "ID_CARD_STORAGE_DIR": str(tmp_path),
     }
-    try:
-        first = await asyncio.to_thread(_run_seed_cli, **env)
-        second = await asyncio.to_thread(_run_seed_cli, **env)
+    # The CLI commits for real; committed_db empties every table before and after the test.
+    first = await asyncio.to_thread(_run_seed_cli, **env)
+    second = await asyncio.to_thread(_run_seed_cli, **env)
 
-        assert first.returncode == 0, first.stdout + first.stderr
-        assert "base seed: created the settings row" in first.stdout
-        assert second.returncode == 0, second.stdout + second.stderr
-        assert "base seed: nothing to do" in second.stdout
-        assert "dev seed" not in first.stdout + second.stdout
-        async with migrated_engine.connect() as conn:
-            for table in COUNTED_TABLES:
-                count = (
-                    await conn.execute(text(f"SELECT count(*) FROM {table}"))  # noqa: S608
-                ).scalar_one()
-                assert count == int(table == "system_settings"), table
-        assert _webp_files(tmp_path) == []
-    finally:
-        # The CLI commits: keep the shared test database empty for the other tests.
-        await truncate_all_tables(migrated_engine)
+    assert first.returncode == 0, first.stdout + first.stderr
+    assert "base seed: created the settings row" in first.stdout
+    assert second.returncode == 0, second.stdout + second.stderr
+    assert "base seed: nothing to do" in second.stdout
+    assert "dev seed" not in first.stdout + second.stdout
+    async with committed_db.session() as check:
+        assert await _counts(check) == {
+            table: int(table == "system_settings") for table in COUNTED_TABLES
+        }
+    assert _webp_files(tmp_path) == []

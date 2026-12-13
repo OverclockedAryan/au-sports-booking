@@ -25,6 +25,7 @@ from app.seed import cli
 from app.seed.base import seed_base
 from app.seed.dev import seed_dev, seed_sample_courts
 from tests.conftest import CommittedDb, FreezeTime
+from tests.factories import make_booking, make_sport, make_student, make_venue
 
 pytestmark = pytest.mark.db
 
@@ -127,6 +128,60 @@ async def test_base_seed_keeps_a_settings_row_with_every_column_edited(
 
     assert not result.settings_created
     assert await _rows(db_session, "system_settings") == before
+
+
+async def test_the_base_seed_over_real_courts_and_bookings_changes_none_of_them(
+    db_session: AsyncSession,
+) -> None:
+    # A live database (#152): a Super admin's real courts (one entered without a capacity, so a
+    # whole court), a booking on it, and the old placeholder courts of a pre-#152 deploy. The
+    # production seed adds the missing settings row and never adds, changes or removes a court.
+    squash = await make_sport(db_session, name="Squash")
+    db_session.add(Venue(sport_id=squash.id, name="Squash Court A"))
+    await db_session.flush()
+    court_a = await _court(db_session, "Squash", "Squash Court A")
+    old = await make_sport(db_session, name="Badminton")
+    await make_venue(db_session, old, name="Badminton Court 1", capacity=4)
+    await make_venue(db_session, old, name="Badminton Court 2", capacity=4, is_active=False)
+    student = await make_student(db_session)
+    await make_booking(db_session, student, court_a, _at(TODAY + timedelta(days=1), 9))
+    before = {table: await _rows(db_session, table) for table in ("sports", "venues", "bookings")}
+
+    first = await seed_base(db_session)
+    second = await seed_base(db_session)
+
+    assert (first.settings_created, second.settings_created) == (True, False)
+    assert court_a.capacity == 1
+    after = {table: await _rows(db_session, table) for table in ("sports", "venues", "bookings")}
+    assert after == before
+
+
+async def test_the_dev_seed_never_overfills_a_real_whole_court_with_a_sample_name(
+    db_session: AsyncSession, tmp_path: Path
+) -> None:
+    # A developer's database already has a Super admin's whole court that happens to be called
+    # like a sample one. Any sport means hands off: no sample courts, and the dev bookings
+    # planned for 4 spots on "Badminton Court 1" fit into its single spot or are skipped.
+    await seed_base(db_session)
+    badminton = await make_sport(db_session, name="Badminton")
+    db_session.add(Venue(sport_id=badminton.id, name="Badminton Court 1"))
+    await db_session.flush()
+
+    result = await seed_dev(db_session, tmp_path, NOW)
+
+    assert result.sports_created == result.courts_created == 0
+    courts = list(await db_session.scalars(select(Venue)))
+    assert [(court.name, court.capacity) for court in courts] == [("Badminton Court 1", 1)]
+    taken = Counter(
+        b.start_time
+        for b in await db_session.scalars(
+            select(Booking).where(Booking.status == BookingStatus.CONFIRMED)
+        )
+    )
+    assert taken  # the court is used ...
+    assert max(taken.values()) == 1  # ... but never by two bookings in one slot
+    assert {b.spot_no for b in await db_session.scalars(select(Booking))} == {1}
+    _assert_booking_rules(list(await db_session.scalars(select(Booking))))
 
 
 async def test_a_dev_seed_rerun_after_super_admin_edits_changes_none_of_them(
