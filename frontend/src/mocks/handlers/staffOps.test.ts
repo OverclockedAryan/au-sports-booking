@@ -347,6 +347,30 @@ describe('ID checks', () => {
     ).resolves.toEqual({ status: 409, code: 'INVALID_STATUS_TRANSITION' });
   });
 
+  it('does not count invisible characters and drops direction controls, like the API', async () => {
+    as('reception_admin');
+    await expect(
+      errorOf(
+        updateUserStatus('u-kabir', { status: 'REVOKED', reason: '\u200b\u200c\u200d\u2060\u202e' }),
+      ),
+    ).resolves.toEqual({ status: 422, code: 'VALIDATION_ERROR' });
+    const rejected = await updateUserStatus('u-kabir', {
+      status: 'REVOKED',
+      reason: 'Please \u202eretake\u202c it.',
+    });
+    expect(rejected.rejection?.message).toBe('Please retake it.');
+  });
+
+  it('refuses to reject a student who has not sent their details and photos', async () => {
+    as('reception_admin');
+    await expect(
+      errorOf(
+        updateUserStatus('u-student-new', { status: 'REVOKED', reason_code: 'PHOTO_UNCLEAR' }),
+      ),
+    ).resolves.toEqual({ status: 400, code: 'INVALID_ONBOARDING' });
+    expect(db.users.find((u) => u.id === 'u-student-new')!.verification_status).toBe('PENDING');
+  });
+
   it('refuses nonsense paging with 422 and answers a page past the end with no items', async () => {
     as('reception_admin');
     for (const params of [

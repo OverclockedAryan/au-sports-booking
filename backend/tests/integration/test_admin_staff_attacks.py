@@ -551,12 +551,9 @@ async def test_a_referenced_invite_is_turned_back_not_deleted(
     assert await _audit_count(db_session) == audits_before + 1
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Product question: a staff member promoted from a student keeps their bookings "
-    "(api-design.md); when they are removed and become PENDING, should their future CONFIRMED "
-    "bookings be cancelled like any loss of verification? Today they are kept.",
-)
+# Decision of 13 Dec 2026: losing staff access is a loss of verification, so the bookings they
+# kept from their student days are cancelled like a revocation's (tests in
+# test_staff_removal_bookings.py).
 async def test_removing_staff_cancels_bookings_they_kept_from_their_student_days(
     db_session: AsyncSession, client_as: ClientAs, frozen_time: FreezeTime
 ) -> None:
