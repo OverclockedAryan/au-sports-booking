@@ -116,11 +116,11 @@ Browser
 | Verification expiry | 6 months from approval for everyone (`verification_validity_months`, 1–60; ADR-012) — never from programme length or course end; an ID approver may pick a one-off date |
 | Expiry reminder | 30 days before |
 | Recurring block span | Max 183 days |
-| Court capacity | Per court (placeholders: badminton 4, table tennis 2, tennis 1) |
+| Court capacity | 1 (whole court) for every court; no capacity is entered (decision #61) |
 | No-show allowed after | 10 minutes past the start (`no_show_after_mins`) |
 | Who approves IDs | Reception admin and Super admin (`id_approver_roles`) |
 
-These values are configurable by Super admins on the Booking rules and Courts & spots pages.
+These values are configurable by Super admins on the Booking rules page, except court capacity: Courts & spots hides that control for now (#152; retiring shared spots is #153).
 
 ## Local development
 
@@ -164,10 +164,11 @@ cd frontend && VITE_USE_MOCKS=false pnpm dev
 
 ## Sample data
 
-Every start runs the seed in the `migrate` service. In every environment, `python -m app.seed` creates the booking-rules row with its defaults and, only while there are no sports yet, the placeholder sports and courts from [Key Defaults](#key-defaults) (Badminton Courts 1–3 with 4 spots each, Table Tennis Tables 1–2 with 2, and whole-court Tennis, Basketball, Football and Hockey). It never creates users: the first Super admin comes from `SUPER_ADMIN_EMAILS` at first sign-in. Re-runs never overwrite what a Super admin changed.
+Every start runs the seed in the `migrate` service. In every environment, `python -m app.seed` creates the booking-rules row with its defaults, and nothing else: no sports or courts (a Super admin adds the real ones on Courts & spots, each a whole court, decision #61), no programmes and no users (the first Super admin comes from `SUPER_ADMIN_EMAILS` at first sign-in). Re-runs never overwrite what a Super admin changed.
 
 In development, `docker compose up` runs `python -m app.seed --dev` instead, which adds sample data so every screen has something to show:
 
+- Sports and courts, added only while there are no sports: Badminton Courts 1–3 with 4 spots each, Table Tennis Tables 1–2 with 2, and whole-court Tennis, Basketball, Football and Hockey. They are samples, not AU's courts; the shared ones keep the shared-spots screens (still in the schema, #153) visible in development.
 - Programmes: BTech, BSc, BA, BBA (4 years), IMBA, IMBTech, Integrated MSc Life Sciences (5 years) and one inactive programme. These are samples; the real list is still open (#46).
 - Staff: `devseed.superadmin@` and `devseed.superadmin2@` (Super admins, the second added but never signed in), `devseed.reception@` (Reception admin) and `devseed.viewonly@` (View only), all `@ahduni.edu.in`.
 - Students `devseed.student01@` … `devseed.student15@`: five waiting for an ID check (one re-uploaded after a rejection), seven approved (one expiring in 20 days), one rejected, one expired and one who has not started onboarding. Their ID photos are generated grey cards saying "SAMPLE – NOT A REAL ID".

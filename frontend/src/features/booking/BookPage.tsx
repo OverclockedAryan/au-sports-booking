@@ -459,6 +459,7 @@ export default function BookPage() {
                 settings={settings}
                 serverNow={serverNow}
                 quota={quota}
+                sharedSpots={courts.some((court) => court.capacity > 1)}
               />
             )}
           </div>
