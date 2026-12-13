@@ -684,6 +684,82 @@ async def test_a_representative_board_meets_the_issues_150_kb_target(
     assert len(content) < 150 * 1024, len(content)
 
 
+@pytest.mark.parametrize(
+    ("char", "email_char", "ceiling"),
+    [
+        # Plain ASCII: what the longest names, emails and programmes really look like.
+        pytest.param("x", "x", 600 * 1024, id="longest-ascii"),  # measured 595,459 bytes
+        # The bytes each field can cost in JSON: a control character (storable, as Google gives
+        # it) is written \u0001, 6 bytes; an email is printable ASCII, where \\ costs 2.
+        pytest.param("\x01", "\\", 1950 * 1024, id="costliest-characters"),  # 1,948,249
+    ],
+)
+async def test_a_board_with_every_text_field_at_its_longest(
+    db_session: AsyncSession,
+    client_as: ClientAs,
+    staff: User,
+    char: str,
+    email_char: str,
+    ceiling: int,
+) -> None:
+    """The same 10 x 12 x 4 board with every text field at its column's length (review P3).
+
+    200-character player and no-show-marker names (``users.full_name``), 320-character emails
+    (``users.email``), a 100-character programme (``programs.name``), 100-character courts and
+    50-character sports, the largest ``INTEGER`` programme id, microsecond timestamps, and every
+    player a marked ``NO_SHOW`` (the longest player: ``no_show_at`` and ``no_show_by_name``
+    set). Not counted, because nothing bounds them: block reasons (``TEXT``; the blocks API will
+    cap them) and no-shows whose spots were rebooked (a slot then lists more than its capacity).
+    The server enforces no bound; the ceilings keep api-design.md's measured figures honest.
+    """
+
+    def text(length: int, suffix: str = "") -> str:
+        return char * (length - len(suffix)) + suffix
+
+    def name() -> str:  # two words, so the initials have two letters
+        return f"{text(99)} {text(100)}"
+
+    sports = [await make_sport(db_session, name=text(50, str(i))) for i in range(2)]
+    programme = await make_program(db_session, name=text(100), id=2_147_483_647)
+    marker = await make_staff(db_session, role=Role.RECEPTION_ADMIN, full_name=name())
+    created = datetime(2026, 12, 14, 8, 2, 31, 482913, tzinfo=IST)
+    n = 0
+    for index in range(10):
+        venue = await make_venue(db_session, sports[index % 2], name=text(100, f"{index:02d}"))
+        for hour in range(8, 20):
+            for _ in range(4):
+                n += 1
+                local = email_char * (320 - len("@ahduni.edu.in") - 3) + f"{n:03d}"
+                player = await make_student(
+                    db_session,
+                    full_name=name(),
+                    email=f"{local}@ahduni.edu.in",
+                    program=programme,
+                    admission_year=2024,
+                )
+                await make_booking(
+                    db_session,
+                    player,
+                    venue,
+                    at(hour),
+                    status=BookingStatus.NO_SHOW,
+                    no_show_at=at(hour, 12).replace(second=31, microsecond=482913),
+                    no_show_by=marker.id,
+                    created_at=created,
+                )
+    assert len(player.email) == 320 and len(player.full_name or "") == 200
+
+    resp = await client_as(staff).get(TODAY)
+
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    players = [p for v in body["venues"] for s in v["slots"] for p in s["players"]]
+    assert len(players) == 480
+    assert players[0]["full_name"] == name() and players[0]["no_show_by_name"] == name()
+    assert players[0]["program"] == {"id": 2_147_483_647, "name": text(100)}
+    assert len(resp.content) < ceiling, len(resp.content)
+
+
 # --- Time: date, Now marker ----------------------------------------------------------------
 
 
