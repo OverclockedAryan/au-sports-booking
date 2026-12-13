@@ -87,8 +87,10 @@ CI: `.github/workflows/frontend.yml` runs lint, typecheck, test and build on eve
 
 ## Mock backend and personas
 
-- `src/mocks/db.ts` seeds **today** (IST): Badminton Courts 1–4 (4 spots each, Court 5 closed),
-  Table tennis Tables 1–2 (2 spots), Tennis Court 1 (whole court); 8 AM–8 PM, 60-min slots;
+- `src/mocks/db.ts` seeds **today** (IST) with sample courts, not AU's (real courts are whole
+  courts a Super admin adds, #61; production starts with none, #152): Badminton Courts 1–4 (4 spots
+  each, Court 5 closed) and Table tennis Tables 1–2 (2 spots) keep the shared-spots screens covered
+  until #153, Tennis Court 1 is a whole court; 8 AM–8 PM, 60-min slots;
   a recurring "Practice" block 6–7 PM on Badminton Courts 1–2; a tennis tournament block tomorrow;
   7 students waiting for an ID check; staff Sonia Mehta (Super admin), Ravi Kumar and Pooja Desai
   (Reception admins), Amit Trivedi (View only) and kunal.shah@ (View only, not signed in yet);

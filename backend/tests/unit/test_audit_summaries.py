@@ -518,6 +518,23 @@ def test_time_and_date_words() -> None:
             "Sonia Mehta renamed it to B.Tech and turned on the programme BTech",
         ),
         (AuditAction.PROGRAM_UPDATED, {}, "Sonia Mehta changed the programme BTech"),
+        # #67: a programme added switched off is not offered at sign-up; an old row without
+        # is_active (or with an odd value) reads as a plain add.
+        (
+            AuditAction.PROGRAM_CREATED,
+            {"after": {"name": "BTech", "is_active": False}},
+            "Sonia Mehta added the programme BTech (hidden from sign-up)",
+        ),
+        (
+            AuditAction.PROGRAM_CREATED,
+            {"after": {"name": "BTech", "is_active": True}},
+            "Sonia Mehta added the programme BTech",
+        ),
+        (
+            AuditAction.PROGRAM_CREATED,
+            {"after": {"name": "BTech", "is_active": "false"}},
+            "Sonia Mehta added the programme BTech",
+        ),
         # An unknown role value is humanised rather than dropped.
         (
             AuditAction.STAFF_ADDED,

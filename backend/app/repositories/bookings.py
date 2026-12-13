@@ -11,7 +11,7 @@ from collections.abc import Collection
 from datetime import date, datetime
 from typing import NamedTuple
 
-from sqlalchemy import ColumnElement, and_, func, select
+from sqlalchemy import ColumnElement, and_, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -199,3 +199,48 @@ async def lock_confirmed_for_user_ending_after(
         .execution_options(populate_existing=True)
     )
     return list((await session.scalars(stmt)).all())
+
+
+class HomeBookingCounts(NamedTuple):
+    """The booking numbers of the staff Home ``today`` card (#62); counts only, never who."""
+
+    bookings_today: int
+    bookings_same_weekday_last_week: int
+    players_on_court_now: int
+    courts_in_use_now: int
+    no_shows_today: int
+    cancellations_today: int
+
+
+_USES_QUOTA = (BookingStatus.CONFIRMED, BookingStatus.NO_SHOW)
+_CANCELLED = (BookingStatus.CANCELLED_BY_USER, BookingStatus.CANCELLED_BY_ADMIN)
+
+
+async def home_booking_counts(
+    session: AsyncSession, *, today: date, last_week: date, now: datetime
+) -> HomeBookingCounts:
+    """Every booking number of the staff Home in one aggregate query over two dates.
+
+    By ``booking_date``: ``CONFIRMED`` + ``NO_SHOW`` on ``today`` and on ``last_week``,
+    ``NO_SHOW`` on ``today``, and ``CANCELLED_BY_USER`` + ``CANCELLED_BY_ADMIN`` on ``today``.
+    In progress at ``now``: ``CONFIRMED`` bookings with ``start_time <= now < end_time`` and the
+    number of distinct courts they are on. ``now`` must fall on ``today`` (IST): a booking never
+    crosses midnight, so every booking in progress then is dated ``today``.
+    """
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("now must be a timezone-aware datetime.")
+    on_today = Booking.booking_date == today
+    in_progress = and_(
+        Booking.status == BookingStatus.CONFIRMED,
+        Booking.start_time <= now,
+        Booking.end_time > now,
+    )
+    stmt = select(
+        func.count().filter(on_today, Booking.status.in_(_USES_QUOTA)),
+        func.count().filter(Booking.booking_date == last_week, Booking.status.in_(_USES_QUOTA)),
+        func.count().filter(in_progress),
+        func.count(distinct(Booking.venue_id)).filter(in_progress),
+        func.count().filter(on_today, Booking.status == BookingStatus.NO_SHOW),
+        func.count().filter(on_today, Booking.status.in_(_CANCELLED)),
+    ).where(Booking.booking_date.in_((today, last_week)))
+    return HomeBookingCounts(*(await session.execute(stmt)).one())

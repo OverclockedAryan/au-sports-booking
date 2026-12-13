@@ -56,7 +56,7 @@ The older "v1 · …" pages (one booking = whole court, single admin role) are k
 | AD4 | Block courts (Super admin and Reception admin) | Three questions (which courts, when, reason) and a clash check. | Shows exactly who is affected before saving: "Block & cancel 5 bookings". |
 | AD5 | Staff & roles | Staff list with role tags; change role, remove. | Last Super admin can't be removed or demoted. |
 | AD6 | Add staff member (role picker) | AU email + 3 role cards ("Best for…", "Can…", "Can't…"). | Least privilege: View only pre-selected; button repeats the choice; Super admin asks once more. |
-| AD7 | Courts & spots | Courts per sport; Whole court / Shared spots; capacity stepper; open / closed. | Says that capacity changes apply to new bookings only. Not drawn yet: switching a court to Closed cancels its future bookings, so it must first warn how many bookings will be cancelled (like the block clash check — see [pages.md](./pages.md)). |
+| AD7 | Courts & spots | Courts per sport; Whole court / Shared spots; capacity stepper; open / closed. | The Whole court / Shared spots choice and the capacity stepper are hidden for now: every court is a whole court (#61, #152). Not drawn yet: switching a court to Closed cancels its future bookings, so it must first warn how many bookings will be cancelled (like the block clash check — see [pages.md](./pages.md)). |
 | AD8 | Booking rules | Rules as sentences with value pills; sticky save bar. | Settings readable as plain rules. |
 | AD9 | History & export | Filters, booking history, Download spreadsheet. | Export in one click for month-end counts. |
 | AD10 | Home — Reception admin | AD1 without what the role can't do (IDs, games starting soon, upcoming blocks; no Setup prompts). | Same layout for every role, minus hidden actions. |
@@ -75,7 +75,7 @@ The older "v1 · …" pages (one booking = whole court, single admin role) are k
 | AM8 | New block — step 2: when? | Start / end time, first day, repeat weekdays until a date. | One question per step. |
 | AM9 | New block — step 3: check & confirm | Reason and the clash count; "Block & cancel N bookings". | Impact shown on the button itself. |
 | AM10 | More — Super admin | The "More" group links for the role, plus Sign out. | Rare pages tucked away; frequent ones in the tabs. |
-| AM11 | Courts & spots — Super admin | Court list with capacity stepper. | Same rules as AD7. |
+| AM11 | Courts & spots — Super admin | Court list with capacity stepper. | Same rules as AD7 (the stepper is hidden for now). |
 | AM12 | Today — View only | AM2 with no buttons and the View-only notice. | Same as AD11. |
 
 ## 4. Key Screens

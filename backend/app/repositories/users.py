@@ -5,6 +5,7 @@ Onboarding uses ``get_for_update`` and ``replace_id_card``. Sign-in and staff bo
 Staff & roles (#68) uses ``list_staff``, ``get_user_by_id``, ``get_staff_by_id_for_no_key_update``,
 ``lock_super_admins_for_no_key_update``, ``count_signed_in_super_admins`` and
 ``has_user_references``.
+The staff Home (#62) uses ``pending_queue`` and ``count_access_ending``.
 The ID checks pages use the student queries below (bulk approval locks its batch with
 ``lock_students_for_no_key_update``): they only ever return ``role = 'student'``
 rows (staff live on Staff & roles), and their status filters use the *effective* status of
@@ -37,6 +38,7 @@ __all__ = [
     "StudentListStatus",
     "StudentPage",
     "add_staff_user",
+    "count_access_ending",
     "count_signed_in_super_admins",
     "escape_like",
     "get_for_update",
@@ -437,6 +439,19 @@ async def pending_queue(session: AsyncSession) -> PendingQueue:
     stmt = select(func.count(), func.min(User.id_card_uploaded_at)).where(_pending())
     count, oldest = (await session.execute(stmt)).one()
     return PendingQueue(waiting_count=count, oldest_waiting_since=oldest)
+
+
+async def count_access_ending(session: AsyncSession, *, first_day: date, last_day: date) -> int:
+    """Students whose access ends soon: effectively ``APPROVED`` on ``first_day`` (today) with
+    ``verified_until <= last_day`` (both ends inclusive). The same students as the ID checks
+    list with ``status=APPROVED`` and ``expiring_within_days``; past ``verified_until`` they are
+    ``EXPIRED`` and not counted."""
+    stmt = (
+        select(func.count())
+        .select_from(User)
+        .where(_is_student(), _effectively_approved(first_day), User.verified_until <= last_day)
+    )
+    return (await session.execute(stmt)).scalar_one()
 
 
 async def get_for_update(session: AsyncSession, user_id: uuid.UUID) -> User | None:

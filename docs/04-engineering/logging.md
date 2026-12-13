@@ -52,7 +52,7 @@ Summaries come from the template table `TEMPLATES` in `app/services/audit_summar
 | `SETTINGS_UPDATED` | "{actor} changed booking rules: opening time and closing time" (changed keys in the words of the Booking rules page; `effective_at` ignored) |
 | `SPORT_CREATED` / `SPORT_UPDATED` | "{actor} added the sport Badminton" / "closed Badminton (5 bookings cancelled)", "reopened …", "renamed … to …", "changed Badminton's daily limit" |
 | `VENUE_CREATED` / `VENUE_UPDATED` | "{actor} added Badminton Court 1 (4 players per slot)" / "changed Badminton Court 1 from 2 to 4 players per slot", "closed …", "reopened …", "renamed … to …" |
-| `PROGRAM_CREATED` / `PROGRAM_UPDATED` | "{actor} added the programme BTech" / "renamed … to …", "turned off the programme …" |
+| `PROGRAM_CREATED` / `PROGRAM_UPDATED` | "{actor} added the programme BTech" (adds "(hidden from sign-up)" when `after.is_active` is `false`) / "renamed … to …", "turned off the programme …", "turned on the programme …" (`before.name` / `after.name`, `after.is_active`; the programme's current name from the live row) |
 | `STAFF_ADDED` / `STAFF_ROLE_CHANGED` / `STAFF_REMOVED` | "{actor} added {target} to staff as View only" / "changed {target}'s role from View only to Reception admin" / "removed {target} from staff (was View only) and deleted the unused invitation" |
 | `STAFF_BOOTSTRAPPED` / `SUPER_ADMIN_GRANTED_CLI` | "{target} became a Super admin at first sign-in (SUPER_ADMIN_EMAILS)" / "{target} was made a Super admin from the command line" |
 | anything else | "{actor} did {action_type} on {target_type} {target_id}" |
