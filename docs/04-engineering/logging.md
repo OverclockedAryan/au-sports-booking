@@ -73,7 +73,7 @@ The API (`create_app()` in `app/main.py`) and the worker (`python -m app.worker`
 | other keys | Any `extra={...}` fields the caller passed, after redaction |
 
 ### Request IDs
-`RequestIdMiddleware` (`app/core/request_id.py`, pure ASGI, outermost middleware) reuses an incoming `X-Request-ID` when it matches `^[A-Za-z0-9._-]{8,64}$` (Nginx sends `$request_id`) and otherwise generates `uuid4().hex`. The ID is stored in a `ContextVar`, added to every log line, and returned in the `X-Request-ID` header on every response, errors included. `5xx` error bodies (`SERVER_ERROR`, `SERVICE_UNAVAILABLE`) also contain `"request_id"` ([error-handling.md](./error-handling.md)).
+`RequestIdMiddleware` (`app/core/request_id.py`, pure ASGI, outermost middleware) reuses an incoming `X-Request-ID` when it matches `^[A-Za-z0-9._-]{8,64}$` and otherwise generates `uuid4().hex`. Nginx applies the exact same regex in its `map $http_x_request_id $req_id` (falling back to Nginx's 32-hex `$request_id`), so Nginx and API logs always share one sanitized ID and `$req_id` is safe to include in Nginx JSON error responses. The ID is stored in a `ContextVar`, added to every log line, and returned in the `X-Request-ID` header on every response, errors included. `5xx` error bodies (`SERVER_ERROR`, `SERVICE_UNAVAILABLE`) also contain `"request_id"` ([error-handling.md](./error-handling.md)).
 
 ### Access log (`logger="app.access"`)
 One line per HTTP request, at `INFO` (`DEBUG` for the health checks `/api/v1/health` and `/api/v1/health/live`), with:
@@ -87,6 +87,10 @@ One line per HTTP request, at `INFO` (`DEBUG` for the health checks `/api/v1/hea
 Middleware order: request ID (outermost) → access log → security headers ([#31](https://github.com/falakshah18/au-sports-booking/issues/31), not built yet) → CORS → unhandled-exception catch → CSRF → routes. A request refused by the CSRF check never reaches routing, so its access line has `route` `unmatched` and `status` `403`; the CSRF middleware also logs a `WARNING` "CSRF check failed" with `method`, `reason` and, for a refused origin only, the shape-checked `origin` (at most 100 characters) ([auth.md](../03-architecture/auth.md#csrf-and-origin-checks)).
 
 Google sign-in (`POST /auth/google`) writes one "Google sign-in" line per attempt on `app.services.auth` with an `outcome` (`ok` with `user_id`, `role` and `new_user`; `invalid_token`, `email_unverified`, `domain_restricted`; or `google_unavailable` at `ERROR`), never the token, the claims or the email ([auth.md](../03-architecture/auth.md)). A successful sign-in also puts the new `user_id` on its `app.access` line.
+
+### Nginx logs (`deploy/nginx/nginx.conf`)
+- `access_log` uses `json_access` (`escape=json`) with `time_iso8601`, `remote_addr`, `request_method`, `uri` (`$uri` only — **never** `$request_uri` or query strings, cookies, or `Authorization` headers), `status`, `request_time`, `upstream_response_time`, and the validated `req_id`.
+- `error_log` is set to `crit` (with `log_not_found off;`): Nginx's `error`-level messages (`limit_req` 429, `client_max_body_size` 413, upstream 502/503/504, `deny all` 403, missing files) automatically append `request: "METHOD /path?query HTTP/1.1"`, which would otherwise leak query-string PII (`q=`, emails) into container logs. `json_access` still records every status code, `$uri`, and `req_id`.
 
 ### No personal data or secrets
 - Never log request or response bodies, cookies, `Authorization` / `X-CSRF-Token` headers, Google ID tokens, JWTs, names, or personal email addresses — log `user_id` (UUID) instead. The sole intentional exception is the public service sender `SMTP_FROM` in the startup `safe_summary()` log line (not personal data or a credential), which lets operators confirm the active sender mailbox on boot.
