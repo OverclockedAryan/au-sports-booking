@@ -1,11 +1,8 @@
 # CODEOWNERS - the LAST matching pattern wins, so specific paths come last.
 #
-# PLACEHOLDERS: the owners below (<backend-lead>, <backend-owners>, ...) are NOT
-# real GitHub usernames. The repo owner must replace each with real
-# `@username` or `@org/team` entries BEFORE this PR is merged. Until then GitHub
-# ignores these lines (invalid owners are skipped), so no review is requested.
-# Placeholders are written without a leading "@" on purpose so they cannot
-# accidentally notify or match an unrelated GitHub account.
+# Entries in angle brackets (such as <backend-owners>) are placeholders, not GitHub usernames;
+# replace them with real `@username` or `@org/team` entries before relying on those rules.
+# Scanner and container build paths below are assigned to the repository owner directly.
 #
 # Docs: https://docs.github.com/en/repositories/managing-your-repositorys-settings-and-features/customizing-your-repository/about-code-owners
 
@@ -16,11 +13,18 @@
 /.github/                          <devops-owners>
 /docs/                             <docs-owners>
 
-# Scanner allowlists and exceptions (#108): a change here can hide a real finding.
-/.gitleaks.toml                    <devops-owners>
-/.gitleaksignore                   <devops-owners>
-/.trivyignore                      <devops-owners>
-/SECURITY.md                       <devops-owners>
+# Scanner configuration and exceptions can hide findings; require a real owner review.
+/.github/CODEOWNERS                @falakshah18
+/.github/workflows/security.yml    @falakshah18
+/.github/scripts/                  @falakshah18
+/.dockerignore                     @falakshah18
+/backend/Dockerfile                @falakshah18
+/deploy/nginx/                     @falakshah18
+/docker-compose.yml                @falakshah18
+/.gitleaks.toml                    @falakshah18
+/.gitleaksignore                   @falakshah18
+/.trivyignore                      @falakshah18
+/SECURITY.md                       @falakshah18
 
 # Risky areas: reviewed by the backend lead.
 /backend/alembic/                  <backend-lead>

@@ -86,11 +86,7 @@ jobs:
         with:
           node-version: 24
       - name: No audit exceptions outside this workflow
-        run: |
-          if grep -nE '^[[:space:]]*(audit|auditConfig):' frontend/pnpm-workspace.yaml; then
-            echo "::error file=frontend/pnpm-workspace.yaml::Move audit exceptions to PNPM_AUDIT_EXCEPTIONS in .github/workflows/security.yml (they need a review date)"
-            exit 1
-          fi
+        run: bash .github/scripts/check-pnpm-audit-config.sh frontend/pnpm-workspace.yaml
       # Production dependencies (what ships in the bundle); HIGH and CRITICAL advisories fail. The
       # audit reads frontend/pnpm-lock.yaml, so nothing is installed.
       - name: pnpm audit
@@ -188,8 +184,7 @@ jobs:
           exit-code: "1"
           hide-progress: true
 
-  # The acceptance check for this workflow: actionlint (with shellcheck on every `run:` script)
-  # passes on it, and shellcheck passes on its helper script.
+  # The workflow and exception helpers are checked with actionlint, shellcheck and regression cases.
   actionlint:
     name: actionlint
     runs-on: ubuntu-latest
@@ -205,3 +200,5 @@ jobs:
           -color .github/workflows/security.yml
       - name: shellcheck
         run: shellcheck .github/scripts/*.sh
+      - name: Scanner exception regression tests
+        run: bash .github/scripts/test-exception-validators.sh
