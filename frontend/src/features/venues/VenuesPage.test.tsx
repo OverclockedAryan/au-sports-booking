@@ -144,4 +144,80 @@ describe('VenuesPage — Courts & spots', () => {
     });
     fetchSpy.mockRestore();
   });
+
+  it('edits a court without any capacity control and sends no capacity', async () => {
+    const user = userEvent.setup();
+    const fetchSpy = vi.spyOn(globalThis, 'fetch');
+    renderPage();
+    await user.click(await screen.findByRole('button', { name: 'Edit Badminton Court 2' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Edit Badminton Court 2' });
+    expect(within(dialog).queryByRole('radio')).not.toBeInTheDocument();
+    expect(
+      within(dialog).queryByRole('button', { name: /Increase|Decrease/ }),
+    ).not.toBeInTheDocument();
+    expect(within(dialog).queryByText(/Players per time slot/)).not.toBeInTheDocument();
+    const field = within(dialog).getByRole('textbox', { name: 'Court name' });
+    await user.clear(field);
+    await user.type(field, 'Hall Court');
+    await user.click(within(dialog).getByRole('button', { name: 'Save court' }));
+
+    expect(await screen.findByText(/Badminton Hall Court saved/)).toBeInTheDocument();
+    const patch = fetchSpy.mock.calls.find(
+      ([url, init]) =>
+        typeof url === 'string' && url.endsWith('/admin/venues/2') && init?.method === 'PATCH',
+    );
+    const body = patch?.[1]?.body;
+    expect(JSON.parse(typeof body === 'string' ? body : '{}')).toEqual({
+      name: 'Hall Court',
+      maintenance_note: null,
+    });
+    // The sample court keeps its spots: nothing on the page can change them.
+    expect(db.venues.find((v) => v.id === 2)).toMatchObject({ name: 'Hall Court', capacity: 4 });
+    fetchSpy.mockRestore();
+  });
+
+  it('starts a fresh database with no courts; the first sport and court are a whole court', async () => {
+    // Production starts with no sports or courts (#152): a Super admin adds them here (#61).
+    const user = userEvent.setup();
+    db.sports = [];
+    db.venues = [];
+    db.bookings = [];
+    db.blocks = [];
+    renderPage();
+    expect(await screen.findByText('No sports yet')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add a court' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Add a sport' }));
+    const sportDialog = await screen.findByRole('dialog', { name: 'Add a sport' });
+    await user.type(within(sportDialog).getByRole('textbox', { name: 'Sport name' }), 'Squash');
+    await user.click(within(sportDialog).getByRole('button', { name: 'Add sport' }));
+    await user.click(await screen.findByRole('button', { name: 'Add a court to Squash' }));
+    const courtDialog = await screen.findByRole('dialog', { name: 'Add a court' });
+    expect(within(courtDialog).queryByRole('radio')).not.toBeInTheDocument();
+    await user.type(within(courtDialog).getByRole('textbox', { name: 'Court name' }), 'Court A');
+    await user.click(within(courtDialog).getByRole('button', { name: 'Add court' }));
+
+    const squash = await screen.findByRole('region', { name: /^Squash/ });
+    expect(
+      await within(squash).findByText('Whole court · 1 booking takes the court'),
+    ).toBeInTheDocument();
+    expect(within(squash).queryByText(/Shared spots/)).not.toBeInTheDocument();
+    expect(db.venues).toEqual([expect.objectContaining({ name: 'Court A', capacity: 1 })]);
+    // No capacity control anywhere on the page.
+    expect(screen.queryByRole('radio')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Increase|Decrease/ })).not.toBeInTheDocument();
+  });
+
+  it('shows a shared court of any size read-only, never as a whole court', async () => {
+    db.venues.find((v) => v.id === 5)!.capacity = 20;
+    renderPage();
+    const tableTennis = await screen.findByRole('region', { name: /^Table tennis/ });
+    expect(
+      within(tableTennis).getByText('Shared spots · 20 players per time slot'),
+    ).toBeInTheDocument();
+    expect(
+      within(tableTennis).getByText('Shared spots · 2 players per time slot'),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Increase|Decrease/ })).not.toBeInTheDocument();
+  });
 });
