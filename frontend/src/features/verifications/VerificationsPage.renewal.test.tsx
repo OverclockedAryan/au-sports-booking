@@ -5,7 +5,7 @@ import { addMonths, formatShortDate } from '@/lib/time';
 import { mockToday, setClockSetting } from '@/mocks/clock';
 import { db, resetDb } from '@/mocks/db';
 import { server } from '@/mocks/node';
-import { findUser } from '@/mocks/rules';
+import { findUser, toAdminStudent } from '@/mocks/rules';
 import { api } from '@/mocks/utils';
 import { renderApp } from '@/test/app';
 
@@ -284,5 +284,122 @@ describe('ID checks — approve several at once when the server skips students',
     expect(bulk).toHaveLength(1);
     await waitFor(() => expect(bulk[0]).toHaveProperty('verified_until', null));
     expect(Object.keys(bulk[0]).sort()).toEqual(['students', 'verified_until']);
+    // #41: each student once, each with the photo time the approver saw (never null).
+    const sent = bulk[0].students as Array<{
+      user_id: string;
+      expected_id_card_uploaded_at: unknown;
+    }>;
+    expect(sent.map((s) => s.user_id).sort()).toEqual(['u-meera', 'u-riya']);
+    for (const s of sent) {
+      expect(Object.keys(s).sort()).toEqual(['expected_id_card_uploaded_at', 'user_id']);
+      expect(typeof s.expected_id_card_uploaded_at).toBe('string');
+    }
+  });
+});
+
+describe('ID checks — bulk approve against the #41 response shape', () => {
+  async function openBulk(names: string[]) {
+    const app = await openQueue();
+    await app.user.click(screen.getByRole('button', { name: 'Approve several at once' }));
+    for (const name of names) {
+      await app.user.click(screen.getByRole('checkbox', { name: `Select ${name}` }));
+    }
+    return app;
+  }
+  const approvedEntry = (id: string, fullName: string) => ({
+    id,
+    full_name: fullName,
+    verified_until: addMonths(mockToday(), 6),
+    source: 'validity_months',
+  });
+  const respond = (body: Record<string, unknown>) =>
+    server.use(http.post(api('/admin/users/bulk-approve'), () => HttpResponse.json(body)));
+
+  it('the toast counts approved_count; with nothing skipped the panel closes', async () => {
+    respond({
+      approved: [approvedEntry('u-riya', 'Riya Shah'), approvedEntry('u-meera', 'Meera Vora')],
+      skipped: [],
+      approved_count: 2,
+    });
+    const { user } = await openBulk(['Riya Shah', 'Meera Vora']);
+    await user.click(screen.getByRole('button', { name: 'Approve 2 students' }));
+    expect(await screen.findByText('Approved 2 students')).toBeVisible();
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Select students' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('an approved_count that disagrees with the list does not break the panel', async () => {
+    respond({ approved: [approvedEntry('u-riya', 'Riya Shah')], skipped: [], approved_count: 3 });
+    const { user } = await openBulk(['Riya Shah']);
+    await user.click(screen.getByRole('button', { name: 'Approve 1 student' }));
+    // The panel trusts the server's count (documented as the length of `approved`).
+    expect(await screen.findByText('Approved 3 students')).toBeVisible();
+    await waitFor(() =>
+      expect(screen.queryByRole('heading', { name: 'Select students' })).not.toBeInTheDocument(),
+    );
+  });
+
+  it('skips for NOT_FOUND / INCOMPLETE are silent and the others are counted', async () => {
+    respond({
+      approved: [approvedEntry('u-diya', 'Diya Joshi')],
+      skipped: [
+        { id: 'u-riya', reason: 'NOT_FOUND' },
+        { id: 'u-meera', reason: 'INCOMPLETE' },
+      ],
+      approved_count: 1,
+    });
+    const { user } = await openBulk(['Riya Shah', 'Meera Vora', 'Diya Joshi']);
+    await user.click(screen.getByRole('button', { name: 'Approve 3 students' }));
+    expect(await screen.findByText('Approved 1 student')).toBeVisible();
+    expect(screen.queryByText(/not approved/)).not.toBeInTheDocument();
+  });
+
+  // Product question (PR decision 3 makes non-photo skips silent): when every ticked student is
+  // skipped as NOT_PENDING, the panel closes with no toast and no message at all, so the approver
+  // is not told that nobody was approved. Expected here: a sentence saying so.
+  it.fails(
+    'all ticked students already decided by someone else: says nobody was approved',
+    async () => {
+      const { user } = await openBulk(['Riya Shah', 'Meera Vora']);
+      for (const id of ['u-riya', 'u-meera']) {
+        Object.assign(findUser(id)!, {
+          verification_status: 'APPROVED',
+          verified_until: addMonths(mockToday(), 6),
+        });
+      }
+      await user.click(screen.getByRole('button', { name: 'Approve 2 students' }));
+      expect(
+        await screen.findByText(/nobody was approved|were not approved/i, {}, { timeout: 1500 }),
+      ).toBeVisible();
+    },
+  );
+
+  it('a ticked student without a photo time is not sent; the others are approved', async () => {
+    const { bulk } = track();
+    // A waiting list item that (against the contract) has no photo time.
+    server.use(
+      http.get(api('/admin/users'), () => {
+        const items = ['u-riya', 'u-meera'].map((id) => toAdminStudent(findUser(id)!));
+        items[0] = { ...items[0], id_card_uploaded_at: null };
+        return HttpResponse.json({
+          items,
+          total: 2,
+          page: 1,
+          page_size: 25,
+          waiting_count: 2,
+          oldest_waiting_since: items[1].id_card_uploaded_at,
+        });
+      }),
+    );
+    const { user } = await openBulk(['Riya Shah', 'Meera Vora']);
+    await user.click(screen.getByRole('button', { name: 'Approve 2 students' }));
+    expect(await screen.findByText('Approved 1 student')).toBeVisible();
+    await waitFor(() => expect(bulk[0]).toHaveProperty('students'));
+    expect(bulk).toHaveLength(1);
+    expect((bulk[0].students as Array<{ user_id: string }>).map((s) => s.user_id)).toEqual([
+      'u-meera',
+    ]);
+    expect(findUser('u-riya')!.verification_status).toBe('PENDING');
   });
 });
