@@ -158,7 +158,7 @@ function rosterCourt(venue: Venue, date: string): RosterCourt {
  * | PATCH /admin/users/{id}/status APPROVED       | on main (#162)                    |
  * | PATCH /admin/users/{id}/status REVOKED reject | PR #163 (waiting students only)   |
  * | PATCH .../status REVOKED, stop access         | not built (#42): mock only        |
- * | POST /admin/users/bulk-approve                | not built (#41): mock only        |
+ * | POST /admin/users/bulk-approve                | built (#41)                       |
  * | PATCH /admin/users/{id}/verification          | not built (#42): mock only        |
  * | DELETE /admin/users/{id}/id-card              | not built (#44): mock only        |
  */
