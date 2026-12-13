@@ -3,7 +3,8 @@
 The key lists are written by hand from api-design.md ("Today & Bookings"), and the ```json
 example under ``GET /admin/bookings/today`` is parsed and validated against the models, so a key
 added or renamed on one side only fails here. A board slot must stay the roster slot minus the
-court fields and ``server_time``. The frontend ``TodayBoard`` / ``RosterCourt`` / ``RosterSlot``
+court fields and ``server_time``, and a board player a subset of the roster player (the roster
+endpoint keeps the full details). The frontend ``TodayBoard`` / ``RosterCourt`` / ``RosterSlot``
 types are reconciled in #87.
 """
 
@@ -16,7 +17,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from app.schemas.roster import RosterPlayer, RosterSlot
-from app.schemas.today_board import TodayBoard, TodaySlot, TodayVenue
+from app.schemas.today_board import TodayBoard, TodayPlayer, TodaySlot, TodayVenue
 
 BOARD_KEYS = ["date", "server_time", "now_slot_start", "venues"]
 VENUE_KEYS = ["venue_id", "venue_name", "sport_id", "sport_name", "capacity", "is_active", "slots"]
@@ -33,13 +34,17 @@ SLOT_KEYS = [
     "is_past",
     "players",
 ]
+PLAYER_KEYS = ["booking_id", "user_id", "full_name", "initials", "spot_no", "status", "no_show_at"]
 # What the roster slot has and a board slot does not: the court and the response carry them.
 ROSTER_ONLY_KEYS = {"venue_id", "venue_name", "sport_id", "sport_name", "server_time"}
+# What only the roster's players carry; the roster panel calls the roster endpoint for them.
+ROSTER_ONLY_PLAYER_KEYS = {"email", "program", "admission_year", "no_show_by_name", "created_at"}
 
 MODELS = [
     pytest.param(TodayBoard, BOARD_KEYS, id="TodayBoard"),
     pytest.param(TodayVenue, VENUE_KEYS, id="TodayVenue"),
     pytest.param(TodaySlot, SLOT_KEYS, id="TodaySlot"),
+    pytest.param(TodayPlayer, PLAYER_KEYS, id="TodayPlayer"),
 ]
 
 
@@ -60,16 +65,23 @@ def test_a_board_slot_is_the_roster_slot_without_the_court_and_server_time() -> 
 
     assert list(TodaySlot.model_fields) == roster_keys
     for name, field in TodaySlot.model_fields.items():
-        assert field.annotation == RosterSlot.model_fields[name].annotation, name
+        if name != "players":
+            assert field.annotation == RosterSlot.model_fields[name].annotation, name
+    assert TodaySlot.model_fields["players"].annotation == list[TodayPlayer]
 
 
-def test_players_are_roster_players() -> None:
-    assert TodaySlot.model_fields["players"].annotation == list[RosterPlayer]
+def test_a_board_player_is_the_roster_player_without_the_details() -> None:
+    roster_keys = [key for key in RosterPlayer.model_fields if key not in ROSTER_ONLY_PLAYER_KEYS]
+
+    assert list(TodayPlayer.model_fields) == roster_keys
+    for name, field in TodayPlayer.model_fields.items():
+        assert field.annotation == RosterPlayer.model_fields[name].annotation, name
 
 
-def test_no_id_card_or_photo_field_exists() -> None:
-    every_key = {*BOARD_KEYS, *VENUE_KEYS, *SLOT_KEYS}
+def test_no_id_card_photo_or_contact_field_exists() -> None:
+    every_key = {*BOARD_KEYS, *VENUE_KEYS, *SLOT_KEYS, *PLAYER_KEYS}
     assert not {key for key in every_key if "card" in key or "photo" in key or "path" in key}
+    assert not every_key & ROSTER_ONLY_PLAYER_KEYS
 
 
 # --- The api-design.md example --------------------------------------------------------------
@@ -95,9 +107,19 @@ def test_the_api_design_example_has_the_model_keys() -> None:
     assert list(example) == BOARD_KEYS
     assert [list(venue) for venue in example["venues"]] == [VENUE_KEYS]
     assert [list(slot) for slot in example["venues"][0]["slots"]] == [SLOT_KEYS]
-    assert [list(player) for player in example["venues"][0]["slots"][0]["players"]] == [
-        list(RosterPlayer.model_fields)
-    ]
+    players = example["venues"][0]["slots"][0]["players"]
+    assert players
+    assert all(list(player) == PLAYER_KEYS for player in players)
+
+
+def test_the_api_design_example_lists_every_counted_player() -> None:
+    slot = _documented_example()["venues"][0]["slots"][0]
+    statuses = [player["status"] for player in slot["players"]]
+
+    assert statuses.count("CONFIRMED") == slot["booked_count"]
+    assert statuses.count("NO_SHOW") == slot["no_show_count"]
+    assert slot["spots_left"] == max(slot["capacity"] - slot["booked_count"], 0)
+    assert statuses == sorted(statuses)  # CONFIRMED first, then NO_SHOW
 
 
 def test_the_api_design_example_is_a_valid_response() -> None:
@@ -117,3 +139,5 @@ def test_unknown_keys_are_refused() -> None:
         TodayVenue.model_validate({**venue, "id_card_front_path": "ab/cd.webp"})
     with pytest.raises(ValidationError):
         TodaySlot.model_validate({**slot, "server_time": example["server_time"]})
+    with pytest.raises(ValidationError):
+        TodayPlayer.model_validate({**slot["players"][0], "email": "aarav.p@ahduni.edu.in"})
