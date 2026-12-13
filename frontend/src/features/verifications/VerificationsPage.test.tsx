@@ -207,7 +207,7 @@ describe('ID checks — approve with and without a date', () => {
     const field = await screen.findByLabelText(/Access lasts until/);
     expect(field).toHaveFocus();
     expect(
-      screen.getByText('Pick the date until which this student can book.'),
+      screen.getByText('Pick an expiry date from today to 10 years ahead.'),
     ).toBeInTheDocument();
   });
 
@@ -448,7 +448,7 @@ describe('ID checks — attacks that must hold', () => {
     });
     await user.click(screen.getByRole('button', { name: 'Approve ID' }));
     expect(
-      await screen.findByText('Pick the date until which this student can book.'),
+      await screen.findByText('Pick an expiry date from today to 10 years ahead.'),
     ).toBeInTheDocument();
     expect(screen.getByLabelText(/Access lasts until/)).toHaveFocus();
     expect(findUser('u-riya')!.verification_status).toBe('PENDING');
@@ -459,7 +459,7 @@ describe('ID checks — attacks that must hold', () => {
     });
     await user.click(screen.getByRole('button', { name: 'Approve ID' }));
     expect(
-      await screen.findByText('Pick the date until which this student can book.'),
+      await screen.findByText('Pick an expiry date from today to 10 years ahead.'),
     ).toBeInTheDocument();
     expect(findUser('u-riya')!.verification_status).toBe('PENDING');
   });
