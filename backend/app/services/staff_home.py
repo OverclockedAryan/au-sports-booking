@@ -8,16 +8,14 @@ decided here from the caller's permissions (never from the UI): ``ids_waiting`` 
 Read-only: no locks, no commit. A fixed number of queries however many courts, slots, bookings
 and blocks there are (no per-court query): the active courts, today's blocks on them, today's
 ``CONFIRMED`` bookings on them, one aggregate over today's and last week's bookings, the students
-whose access ends soon, and, by permission, the ID queue, the upcoming blocks and the students
-those blocks cancelled. Slots come from the #49 generator (``app.services.slots``), so the
-numbers match ``GET /slots``: per-sport slot lengths, a short last slot, blocks, the walk-in
-cutoff.
+whose access ends soon, and, by permission, the ID queue and the upcoming blocks. Slots come
+from the #49 generator (``app.services.slots``), so the numbers match ``GET /slots``: per-sport
+slot lengths, a short last slot, blocks, the walk-in cutoff.
 
 Privacy: aggregates only. Bookings are reduced to counts and blocks to court names and reasons.
 """
 
-import uuid
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from typing import Final
@@ -193,19 +191,16 @@ def group_upcoming_blocks(rows: Iterable[UpcomingBlock]) -> list[list[UpcomingBl
     return list(groups.values())
 
 
-def upcoming_block_item(
-    rows: Sequence[UpcomingBlock], cancelled: Mapping[uuid.UUID, frozenset[uuid.UUID]]
-) -> UpcomingBlockOut:
+def upcoming_block_item(rows: Sequence[UpcomingBlock]) -> UpcomingBlockOut:
     """One ``upcoming_blocks`` item from a group of rows.
 
     ``recurrence_group_id`` is the series all the rows share, else ``null``.
-    ``students_notified`` counts each student once across the group's courts.
+    ``students_notified`` is ``null`` until block preemption (#58) stores which block cancelled
+    which booking: nothing links them today, and matching on the reason text would only be an
+    estimate.
     """
     first = rows[0]
     series = {row.recurrence_group_id for row in rows}
-    students: set[uuid.UUID] = set()
-    for row in rows:
-        students |= cancelled.get(row.id, frozenset())
     return UpcomingBlockOut(
         block_ids=[row.id for row in rows],
         recurrence_group_id=series.pop() if len(series) == 1 else None,
@@ -216,7 +211,7 @@ def upcoming_block_item(
         venue_names=[
             COURT_LABEL.format(sport=row.sport_name, court=row.venue_name) for row in rows
         ],
-        students_notified=len(students),
+        students_notified=None,
     )
 
 
@@ -239,13 +234,9 @@ async def _upcoming_blocks(session: AsyncSession, now: datetime) -> UpcomingBloc
         session, now=now, horizon=now + UPCOMING_BLOCK_WINDOW
     )
     groups = group_upcoming_blocks(rows)
-    shown = groups[:UPCOMING_BLOCKS_SHOWN]
-    cancelled = await blocks_repo.cancelled_students_by_block(
-        session, [row.id for group in shown for row in group]
-    )
     return UpcomingBlocksOut(
         count_next_7_days=len(groups),
-        items=[upcoming_block_item(group, cancelled) for group in shown],
+        items=[upcoming_block_item(group) for group in groups[:UPCOMING_BLOCKS_SHOWN]],
     )
 
 

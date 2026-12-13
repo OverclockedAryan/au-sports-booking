@@ -146,21 +146,20 @@ def test_rows_with_the_same_date_times_and_reason_make_one_item() -> None:
     assert groups == [[first, second], [other_reason], [later]]
 
 
-def test_an_item_names_each_court_and_counts_each_student_once() -> None:
+def test_an_item_names_each_court_and_shares_its_series() -> None:
     series = uuid.uuid4()
     rows = [
         row("Court 1", series=series),
         row("Table 1", series=series, sport="Table tennis"),
     ]
-    ana, ben = uuid.uuid4(), uuid.uuid4()
-    cancelled = {rows[0].id: frozenset({ana}), rows[1].id: frozenset({ana, ben})}
 
-    item = upcoming_block_item(rows, cancelled)
+    item = upcoming_block_item(rows)
 
     assert item.block_ids == [r.id for r in rows]
     assert item.venue_names == ["Badminton · Court 1", "Table tennis · Table 1"]
     assert item.recurrence_group_id == series
-    assert item.students_notified == 2
+    # Not available until block preemption (#58) records which block cancelled which booking.
+    assert item.students_notified is None
     assert item.block_date == date(2026, 12, 13)
     assert (item.start, item.end) == (at(16, day=13), at(18, day=13))
     assert item.start.utcoffset() == timedelta(hours=5, minutes=30)
@@ -176,10 +175,10 @@ def test_an_item_has_a_series_only_when_every_row_shares_it(
 ) -> None:
     rows = [row("Court 1", series=series[0]), row("Court 2", series=series[1])]
 
-    item = upcoming_block_item(rows, {})
+    item = upcoming_block_item(rows)
 
     assert item.recurrence_group_id is None
-    assert item.students_notified == 0
+    assert item.students_notified is None
 
 
 def test_the_access_ending_window_never_overflows() -> None:

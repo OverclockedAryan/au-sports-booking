@@ -5,12 +5,10 @@ from collections.abc import Collection
 from datetime import date, datetime
 from typing import NamedTuple
 
-from sqlalchemy import and_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.admin_block import AdminBlock
-from app.models.booking import Booking
-from app.models.enums import BookingStatus
 from app.models.sport import Sport, Venue
 
 
@@ -128,39 +126,3 @@ async def list_upcoming_with_courts(
         )
     )
     return [UpcomingBlock(*row) for row in await session.execute(stmt)]
-
-
-async def cancelled_students_by_block(
-    session: AsyncSession, block_ids: Collection[uuid.UUID]
-) -> dict[uuid.UUID, frozenset[uuid.UUID]]:
-    """For each block, the students whose bookings it cancelled (and so emailed): one query.
-
-    A booking counts when it is ``CANCELLED_BY_ADMIN`` on the block's court, overlaps the block
-    and its ``cancellation_reason`` equals the block's ``reason`` (block preemption stores the
-    block's reason there, database.md ``bookings``; #58's ``students_notified_by_block``).
-    Nothing links a booking to the block that cancelled it, so a staff cancellation with the same
-    reason text on that court and time also counts, and editing a block's reason or times
-    afterwards loses its earlier cancellations. Blocks with none map to an empty set.
-    """
-    ids = list(block_ids)
-    if not ids:
-        return {}
-    found: dict[uuid.UUID, set[uuid.UUID]] = {block_id: set() for block_id in ids}
-    stmt = (
-        select(AdminBlock.id, Booking.user_id)
-        .join(
-            Booking,
-            and_(
-                Booking.venue_id == AdminBlock.venue_id,
-                Booking.status == BookingStatus.CANCELLED_BY_ADMIN,
-                Booking.cancellation_reason == AdminBlock.reason,
-                Booking.start_time < AdminBlock.end_time,
-                Booking.end_time > AdminBlock.start_time,
-            ),
-        )
-        .where(AdminBlock.id.in_(ids))
-        .distinct()
-    )
-    for block_id, user_id in await session.execute(stmt):
-        found[block_id].add(user_id)
-    return {block_id: frozenset(users) for block_id, users in found.items()}

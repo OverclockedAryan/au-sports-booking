@@ -175,7 +175,8 @@ async def build_world(session: AsyncSession) -> World:
         await make_booking(session, player, court_1, at(16))
     await make_booking(session, i, table_1, at(16))
     await make_booking(session, b, court_1, at(12), status=CANCELLED_BY_USER)
-    # Cancelled by the practice block (its reason), and by staff for another reason.
+    # Cancelled by staff: two with the practice block's reason, one with another reason. Not
+    # reported as students_notified: that stays null until #58 links bookings to their block.
     await make_booking(
         session, j, court_2, at(16), status=CANCELLED_BY_ADMIN, cancellation_reason=practice.reason
     )
@@ -269,6 +270,7 @@ def expected_home(world: World) -> dict[str, Any]:
                 },
             ],
         },
+        # students_notified is null until #58 records which block cancelled which booking.
         "upcoming_blocks": {
             "count_next_7_days": 4,
             "items": [
@@ -280,7 +282,7 @@ def expected_home(world: World) -> dict[str, Any]:
                     "end": iso(18),
                     "reason": "Inter-college practice",
                     "venue_names": ["Badminton · Court 2"],
-                    "students_notified": 2,
+                    "students_notified": None,
                 },
                 {
                     "block_ids": [str(w.wsp_tomorrow.id)],
@@ -290,7 +292,7 @@ def expected_home(world: World) -> dict[str, Any]:
                     "end": iso(9, 30, day=12),
                     "reason": "WSP",
                     "venue_names": ["Table tennis · Table 1"],
-                    "students_notified": 0,
+                    "students_notified": None,
                 },
                 {
                     "block_ids": [str(block.id) for block in w.tournament],
@@ -300,7 +302,7 @@ def expected_home(world: World) -> dict[str, Any]:
                     "end": iso(18, day=13),
                     "reason": "Tournament",
                     "venue_names": ["Badminton · Court 1", "Badminton · Court 3"],
-                    "students_notified": 0,
+                    "students_notified": None,
                 },
             ],
         },
@@ -650,7 +652,7 @@ async def test_upcoming_blocks_window_grouping_and_limit(
         iso(10, day=12),
         iso(11, day=12),
     )
-    assert all(item["students_notified"] == 0 for item in blocks["items"])
+    assert all(item["students_notified"] is None for item in blocks["items"])
 
 
 async def test_mixed_series_rows_share_no_recurrence_group_id(
@@ -675,39 +677,31 @@ async def test_mixed_series_rows_share_no_recurrence_group_id(
     assert items[0]["venue_names"] == ["Badminton · Court 1", "Badminton · Court 2"]
 
 
-async def test_students_notified_counts_the_students_the_block_cancelled(
+async def test_students_notified_is_null_until_bookings_record_their_block(
     db_session: AsyncSession, client_as: ClientAs, staff: dict[Role, User]
 ) -> None:
-    """Block preemption stores the block's reason on each booking it cancels (database.md)."""
+    """Nothing links a cancelled booking to the block that cancelled it yet (#58), so the API
+    says "not available" rather than guessing from the reason text, even when bookings on the
+    block's court and time were cancelled by staff with exactly the block's reason."""
     sport = await make_sport(db_session, name="Badminton")
-    court_1, court_2, court_3 = [
-        await make_venue(db_session, sport, name=f"Court {n}") for n in (1, 2, 3)
-    ]
+    court = await make_venue(db_session, sport, name="Court 1")
     reason = "Inter-college practice"
-    for court in (court_1, court_2):
-        await make_block(db_session, court, at(17), at(19), reason=reason)
-    ana, ben, cai, dev, eli = [await make_student(db_session) for _ in range(5)]
-
-    async def cancelled(
-        student: User, court: Venue, start: datetime, status: BookingStatus, why: str | None
-    ) -> None:
+    await make_block(db_session, court, at(17), at(19), reason=reason)
+    for start in (at(17), at(18)):
         await make_booking(
-            db_session, student, court, start, status=status, cancellation_reason=why
+            db_session,
+            await make_student(db_session),
+            court,
+            start,
+            status=CANCELLED_BY_ADMIN,
+            cancellation_reason=reason,
         )
 
-    # Told: one student on both courts of the block counts once; another in a later slot.
-    await cancelled(ana, court_1, at(17), CANCELLED_BY_ADMIN, reason)
-    await cancelled(ana, court_2, at(18), CANCELLED_BY_ADMIN, reason)
-    await cancelled(ben, court_2, at(18), CANCELLED_BY_ADMIN, reason)
-    # Not told by this block: another reason, a self-cancel, another court, before the block.
-    await cancelled(cai, court_1, at(17), CANCELLED_BY_ADMIN, "Repairs")
-    await cancelled(dev, court_1, at(18), CANCELLED_BY_USER, reason)
-    await cancelled(eli, court_3, at(17), CANCELLED_BY_ADMIN, reason)
-    await cancelled(eli, court_1, at(16), CANCELLED_BY_ADMIN, reason)
+    blocks = (await home(client_as, staff[Role.SUPER_ADMIN]))["upcoming_blocks"]
 
-    items = (await home(client_as, staff[Role.SUPER_ADMIN]))["upcoming_blocks"]["items"]
-
-    assert [(item["reason"], item["students_notified"]) for item in items] == [(reason, 2)]
+    assert [(item["reason"], item["students_notified"]) for item in blocks["items"]] == [
+        (reason, None)
+    ]
 
 
 # --- Queries --------------------------------------------------------------------------------
