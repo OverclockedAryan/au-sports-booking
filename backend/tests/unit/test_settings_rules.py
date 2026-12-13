@@ -472,3 +472,17 @@ def test_no_show_warning_compares_with_a_short_final_slot() -> None:
     assert _no_show_warning(
         closing_time=time(20, 10), no_show_after_mins=10, walk_in_cutoff_mins=10
     ) == short_final_slot_no_show_warning(10)
+
+
+def test_one_minute_is_singular_in_every_sentence() -> None:
+    # 08:00-08:01 is open for one minute; 08:00-20:01 with no cutoff ends with a 1-minute game.
+    assert slot_longer_than_hours_message(1) == (
+        "A booking can't last longer than the courts are open (1 minute)."
+    )
+    assert short_final_slot_no_show_warning(1) == (
+        "With these values, no-shows for the shorter last game of the day (1 minute) "
+        "can only be marked after it ends."
+    )
+    assert _no_show_warning(
+        closing_time=time(20, 1), no_show_after_mins=10, walk_in_cutoff_mins=0
+    ) == short_final_slot_no_show_warning(1)

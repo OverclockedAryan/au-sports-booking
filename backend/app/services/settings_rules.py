@@ -39,6 +39,7 @@ __all__ = [
     "ParsedPatch",
     "invalid_settings",
     "minutes_open",
+    "minutes_words",
     "parse_settings_patch",
     "settings_errors",
     "slot_longer_than_hours_message",
@@ -178,9 +179,14 @@ UNKNOWN_FIELD_MESSAGE: Final = "This is not a booking rule that can be changed."
 _FALLBACK_MESSAGE: Final = "Some booking rules are not valid."
 
 
+def minutes_words(minutes: int) -> str:
+    """``"1 minute"``, ``"50 minutes"``."""
+    return f"{minutes} minute" if minutes == 1 else f"{minutes} minutes"
+
+
 def slot_longer_than_hours_message(open_minutes: int) -> str:
     """``field_errors["slot_duration_mins"]`` when one booking would not fit in the hours."""
-    return f"A booking can't last longer than the courts are open ({open_minutes} minutes)."
+    return f"A booking can't last longer than the courts are open ({minutes_words(open_minutes)})."
 
 
 def walk_in_not_shorter_message(slot_minutes: int) -> str:

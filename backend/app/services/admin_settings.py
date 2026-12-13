@@ -31,7 +31,12 @@ from app.repositories import users as users_repo
 from app.repositories.system_settings import get_system_settings, get_system_settings_for_update
 from app.schemas.admin_settings import AdminSettings, SettingsUpdateResult
 from app.services.audit import changed_fields, record_audit
-from app.services.settings_rules import EDITABLE_SETTINGS, parse_settings_patch, validate_patch
+from app.services.settings_rules import (
+    EDITABLE_SETTINGS,
+    minutes_words,
+    parse_settings_patch,
+    validate_patch,
+)
 from app.services.slots import SettingsSnapshot, generate_windows
 
 __all__ = [
@@ -139,8 +144,8 @@ def bookings_keep_times_warning(counts: Mapping[date, int], today: date) -> str 
 def short_final_slot_no_show_warning(minutes: int) -> str:
     """The no-show warning when only the shorter last game of the day is affected."""
     return (
-        f"With these values, no-shows for the shorter last game of the day ({minutes} minutes) "
-        "can only be marked after it ends."
+        "With these values, no-shows for the shorter last game of the day "
+        f"({minutes_words(minutes)}) can only be marked after it ends."
     )
 
 

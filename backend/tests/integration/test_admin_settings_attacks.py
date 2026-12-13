@@ -450,6 +450,21 @@ async def test_a_booking_may_fill_the_day_exactly_but_not_one_minute_more(
     }
 
 
+async def test_one_minute_is_written_as_one_minute(admin: httpx.AsyncClient) -> None:
+    resp = await admin.patch(SETTINGS, json={"closing_time": "08:01"})
+    assert _field_errors(resp) == {
+        "slot_duration_mins": "A booking can't last longer than the courts are open (1 minute)."
+    }
+
+    # With no late booking cutoff, 08:00-20:01 ends with a 1-minute game.
+    saved = await admin.patch(SETTINGS, json={"closing_time": "20:01", "walk_in_cutoff_mins": 0})
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["warnings"] == [
+        "With these values, no-shows for the shorter last game of the day (1 minute) "
+        "can only be marked after it ends."
+    ]
+
+
 async def test_the_walk_in_cutoff_must_stay_below_the_slot_length_from_either_side(
     admin: httpx.AsyncClient, db_session: AsyncSession
 ) -> None:
