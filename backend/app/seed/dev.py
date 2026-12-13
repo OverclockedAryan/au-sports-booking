@@ -69,17 +69,17 @@ def dev_email(local_part: str) -> str:
     return f"{DEV_EMAIL_PREFIX}{local_part}{AU_EMAIL_DOMAIN}"
 
 
-# Sample only: the real list and durations are pending (open item 4, #46). ADR-003: 4 years for
-# most programmes, 5 for IMBA, IMBTech and Life Sciences. (name, duration_years, is_active)
-SAMPLE_PROGRAMS: Final[tuple[tuple[str, int, bool], ...]] = (
-    ("BTech", 4, True),
-    ("BSc", 4, True),
-    ("BA", 4, True),
-    ("BBA", 4, True),
-    ("IMBA", 5, True),
-    ("IMBTech", 5, True),
-    ("Integrated MSc Life Sciences", 5, True),
-    ("Old Programme (inactive)", 3, False),
+# Sample only: a Super admin enters the real list on Programmes. Names only, no length (ADR-012).
+# (name, is_active)
+SAMPLE_PROGRAMS: Final[tuple[tuple[str, bool], ...]] = (
+    ("BTech", True),
+    ("BSc", True),
+    ("BA", True),
+    ("BBA", True),
+    ("IMBA", True),
+    ("IMBTech", True),
+    ("Integrated MSc Life Sciences", True),
+    ("Old Programme (inactive)", False),
 )
 
 
@@ -243,14 +243,14 @@ async def seed_dev(session: AsyncSession, storage_dir: Path, now: datetime) -> D
 
 
 async def _ensure_programs(session: AsyncSession, result: DevSeedResult) -> dict[str, Program]:
-    names = [name for name, _, _ in SAMPLE_PROGRAMS]
+    names = [name for name, _ in SAMPLE_PROGRAMS]
     programs = {
         program.name: program
         for program in await session.scalars(select(Program).where(Program.name.in_(names)))
     }
-    for name, duration_years, is_active in SAMPLE_PROGRAMS:
+    for name, is_active in SAMPLE_PROGRAMS:
         if name not in programs:
-            program = Program(name=name, duration_years=duration_years, is_active=is_active)
+            program = Program(name=name, is_active=is_active)
             session.add(program)
             programs[name] = program
             result.programs_created += 1
@@ -402,7 +402,7 @@ async def _ensure_students(
     result: DevSeedResult,
 ) -> list[tuple[StudentSpec, User]]:
     users = await _users_by_email(session, [dev_email(spec.local_part) for spec in DEV_STUDENTS])
-    open_programs = [programs[name] for name, _, is_active in SAMPLE_PROGRAMS if is_active]
+    open_programs = [programs[name] for name, is_active in SAMPLE_PROGRAMS if is_active]
     approver, rejecter = staff[SUPER_ADMIN], staff[RECEPTION_ADMIN]
     photos = _Photos(storage_dir, result)
     created: list[tuple[StudentSpec, User]] = []

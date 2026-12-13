@@ -96,7 +96,8 @@ async def change_student_status(
     ``404 NOT_FOUND`` (staff, unknown id), ``409 INVALID_STATUS_TRANSITION`` (not in a state the
     change starts from, or ``expected_status`` is stale). Approve: ``409 ID_PHOTOS_CHANGED`` (new
     photos since ``expected_id_card_uploaded_at``), ``400 INVALID_ONBOARDING`` (details or photos
-    missing), ``400 VERIFICATION_EXPIRY_REQUIRED`` (no rule configured and no valid date given).
+    missing), ``400 VERIFICATION_EXPIRY_REQUIRED`` (a typed ``verified_until`` before today or
+    more than 10 years ahead; without one it is today + 6 months, ADR-012).
     Reject: ``422 VALIDATION_ERROR`` (missing or badly sized ``reason``).
     """
     response.headers["Cache-Control"] = NO_STORE

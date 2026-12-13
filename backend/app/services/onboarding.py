@@ -24,7 +24,10 @@ from app.services.verification import assert_transition, effective_status
 from app.storage.id_cards import delete_id_card, write_id_card
 
 ADMISSION_YEAR_MAX_AGE_YEARS: Final = 10
-"""Largest allowed ``programs.duration_years``; the oldest admission year still plausible."""
+"""How many years back an admission year may be: a plausibility window for a typo check only.
+
+The admission year is informational and never drives expiry (ADR-012), so this is a fixed
+window, not a programme length; the frontend dropdown offers the same years."""
 
 INVALID_PROGRAM_MESSAGE: Final = "Choose your programme from the list."
 # ``programs.id`` is a 4-byte ``integer``: anything outside 1..max is unknown, and is refused here

@@ -1,16 +1,15 @@
 """The single ``system_settings`` row: every booking rule a Super admin can change live.
 
 Every default is a server default, so ``INSERT INTO system_settings (id) VALUES (1)`` yields the
-documented defaults (``SETTINGS_DEFAULTS`` in ``app/core/settings_defaults.py``). Columns with no
-default stay ``NULL`` ("Not set yet") until the sports department decides them
-(docs/06-open-items.md). Read the row on every request through ``app.api.deps.get_settings``;
-never cache it.
+documented defaults (``SETTINGS_DEFAULTS`` in ``app/core/settings_defaults.py``). The only nullable
+setting is ``max_courts_per_day`` (``NULL`` = unlimited). Read the row on every request through
+``app.api.deps.get_settings``; never cache it.
 """
 
 import uuid
 from datetime import datetime, time
 
-from sqlalchemy import CheckConstraint, ForeignKey, SmallInteger, Text, func, text
+from sqlalchemy import CheckConstraint, ForeignKey, Text, func, text
 from sqlalchemy.dialects.postgresql import ARRAY
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -62,20 +61,7 @@ class SystemSettings(Base):
             "default_daily_quota >= 1 AND (max_courts_per_day IS NULL OR max_courts_per_day >= 1)",
             name="quota_positive",
         ),
-        CheckConstraint(
-            "verification_validity_months IS NULL OR verification_validity_months > 0",
-            name="validity_positive",
-        ),
-        CheckConstraint(
-            "(academic_year_end_month IS NULL) = (academic_year_end_day IS NULL)",
-            name="year_end_pair",
-        ),
-        # Exact calendar validity (no 30 February) is the settings API's job (#69).
-        CheckConstraint(
-            "academic_year_end_month IS NULL OR (academic_year_end_month BETWEEN 1 AND 12 "
-            "AND academic_year_end_day BETWEEN 1 AND 31)",
-            name="year_end_range",
-        ),
+        CheckConstraint("verification_validity_months > 0", name="validity_positive"),
     )
 
     # Server defaults are written exactly as in migration 0007. PostgreSQL reports the TIME and
@@ -116,11 +102,9 @@ class SystemSettings(Base):
         ARRAY(Text),
         server_default=text("'{super_admin,reception_admin}'"),
     )
-    # No default: NULL until decided (open item #46; 6 months proposed).
-    verification_validity_months: Mapped[int | None]
-    # No default: NULL until decided (open item #46). Both set or both NULL.
-    academic_year_end_month: Mapped[int | None] = mapped_column(SmallInteger)
-    academic_year_end_day: Mapped[int | None] = mapped_column(SmallInteger)
+    # How long an ID approval lasts: verified_until = approval date + this many calendar months.
+    # Everyone renews every 6 months (ADR-012, #46); never derived from the programme.
+    verification_validity_months: Mapped[int] = mapped_column(server_default=text("6"))
     expiry_reminder_days: Mapped[int] = mapped_column(server_default=text("30"))
     # The last Super admin who saved.
     updated_by: Mapped[uuid.UUID | None] = mapped_column(
@@ -143,10 +127,3 @@ class SystemSettings(Base):
         and ignores unknown values.
         """
         return frozenset(Role(role) for role in self.id_approver_roles)
-
-    @property
-    def academic_year_end(self) -> tuple[int, int] | None:
-        """``(month, day)`` of the academic year end, or ``None`` while it is not set yet."""
-        if self.academic_year_end_month is None or self.academic_year_end_day is None:
-            return None
-        return (self.academic_year_end_month, self.academic_year_end_day)

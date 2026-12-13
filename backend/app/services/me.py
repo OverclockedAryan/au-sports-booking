@@ -49,7 +49,7 @@ async def _program(user: User, session: AsyncSession) -> MeProgram | None:
     program = await session.get(Program, user.program_id, populate_existing=True)
     if program is None:
         return None
-    return MeProgram(id=program.id, name=program.name, duration_years=program.duration_years)
+    return MeProgram(id=program.id, name=program.name)
 
 
 def _rejection(user: User, status: VerificationStatus) -> MeRejection | None:

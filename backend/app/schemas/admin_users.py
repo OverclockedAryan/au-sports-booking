@@ -37,16 +37,19 @@ class _ResponseModel(BaseModel):
 
 
 class ProposedUntilSource(StrEnum):
-    """Where ``proposed_verified_until`` comes from (booking-engine.md §5)."""
+    """Where ``proposed_verified_until`` comes from (booking-engine.md §5).
+
+    Only ``validity_months`` (approval date + ``verification_validity_months``) since ADR-012
+    removed the programme-length limit; kept as a field so the UI can say where the date is from.
+    """
 
     VALIDITY_MONTHS = "validity_months"
-    PROGRAMME_END = "programme_end"
 
 
 class ApproveStudentRequest(_ResponseModel):
     """Body of ``PATCH /admin/users/{id}/status`` to approve (api-design.md "ID Checks").
 
-    ``verified_until`` overrides the computed date (``null`` = use the computed one);
+    ``verified_until`` overrides the computed date (``null`` = approval date + 6 months, ADR-012);
     ``expected_status`` makes a stale click a ``409`` (the queue always sends ``"PENDING"``).
     ``expected_id_card_uploaded_at`` is the ``id_card_uploaded_at`` of the photos the approver
     looked at: if the student has sent new photos since, the approval is ``409 ID_PHOTOS_CHANGED``
@@ -149,9 +152,9 @@ class AdminStudent(_ResponseModel):
     approved_by: StaffRef | None
     # Set only while the student is REVOKED.
     rejection: StudentRejection | None
-    # What approving now would store (``compute_verified_until``); null while no rule is set.
-    proposed_verified_until: date | None
-    proposed_verified_until_source: ProposedUntilSource | None
+    # What approving today would store with no date typed (``compute_verified_until``).
+    proposed_verified_until: date
+    proposed_verified_until_source: ProposedUntilSource
 
 
 class AdminStudentList(_ResponseModel):

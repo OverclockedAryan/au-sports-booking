@@ -32,11 +32,10 @@ class _ResponseModel(BaseModel):
 
 
 class MeProgram(_ResponseModel):
-    """The student's programme, kept even after a Super admin deactivates it."""
+    """The student's programme, kept even after a Super admin deactivates it (a name only)."""
 
     id: int
     name: str
-    duration_years: int
 
 
 class MeRejection(_ResponseModel):

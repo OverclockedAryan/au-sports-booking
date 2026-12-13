@@ -27,13 +27,18 @@ from app.repositories import users as users_repo
 from app.repositories.email_outbox import enqueue_email
 from app.repositories.system_settings import get_system_settings
 from app.repositories.users import StudentListStatus
-from app.schemas.admin_users import AdminStudent, AdminStudentList, StaffRef, StudentRejection
+from app.schemas.admin_users import (
+    AdminStudent,
+    AdminStudentList,
+    ProposedUntilSource,
+    StaffRef,
+    StudentRejection,
+)
 from app.schemas.me import MeProgram
 from app.services.audit import record_audit
 from app.services.verification import (
     DEFAULT_REJECTION_MESSAGES,
     INVALID_STATUS_TRANSITION_MESSAGE,
-    VerifiedUntilProposal,
     assert_transition,
     compute_verified_until,
     effective_status,
@@ -73,14 +78,12 @@ def _photo_url(user: User, side: str, present: bool) -> str | None:
     return f"/api/v1/admin/users/{user.id}/id-card/{side}" if present else None
 
 
-def build_student_item(
-    student: User, today: date | None = None, proposal: VerifiedUntilProposal | None = None
-) -> AdminStudent:
+def build_student_item(student: User, proposed_until: date, today: date) -> AdminStudent:
     """The response item for ``student``, whose programme, approver and rejecter must be loaded.
 
-    Uses the effective status, so an approval past ``verified_until`` reads ``EXPIRED``.
-    ``proposal`` (from ``compute_verified_until``) fills ``proposed_verified_until`` and its
-    source; without one they are ``None``.
+    Uses the effective status on ``today``, so an approval past ``verified_until`` reads
+    ``EXPIRED``. ``proposed_until`` is ``compute_verified_until(settings, today)``: what approving
+    today would store with no date typed (the same for every student, ADR-012).
     """
     status = effective_status(student, today)
     program = student.program
@@ -98,11 +101,7 @@ def build_student_item(
         id=student.id,
         email=student.email,
         full_name=student.full_name,
-        program=(
-            None
-            if program is None
-            else MeProgram(id=program.id, name=program.name, duration_years=program.duration_years)
-        ),
+        program=(None if program is None else MeProgram(id=program.id, name=program.name)),
         admission_year=student.admission_year,
         verification_status=status,
         verified_until=student.verified_until,
@@ -116,8 +115,8 @@ def build_student_item(
         approved_at=to_ist(student.approved_at) if student.approved_at else None,
         approved_by=_staff_ref(student.approver),
         rejection=rejection,
-        proposed_verified_until=proposal.verified_until if proposal else None,
-        proposed_verified_until_source=proposal.source if proposal else None,
+        proposed_verified_until=proposed_until,
+        proposed_verified_until_source=ProposedUntilSource.VALIDITY_MONTHS,
     )
 
 
@@ -148,7 +147,7 @@ async def list_students(
         # PostgreSQL text cannot hold NUL; the query would fail with a 500.
         raise ApiError(422, ErrorCode.VALIDATION_ERROR, SEARCH_BAD_CHARACTER)
     today = today_ist()
-    proposal = compute_verified_until(await get_system_settings(session), today)
+    proposed_until = compute_verified_until(await get_system_settings(session), today)
     result = await users_repo.list_students(
         session,
         status=status,
@@ -160,7 +159,7 @@ async def list_students(
     )
     queue = await users_repo.pending_queue(session)
     return AdminStudentList(
-        items=[build_student_item(student, today, proposal) for student in result.students],
+        items=[build_student_item(student, proposed_until, today) for student in result.students],
         total=result.total,
         page=page,
         page_size=page_size,
@@ -177,8 +176,8 @@ async def get_student_detail(session: AsyncSession, user_id: uuid.UUID) -> Admin
     if student is None:
         raise ApiError(404, ErrorCode.NOT_FOUND, NOT_FOUND_MESSAGE)
     today = today_ist()
-    proposal = compute_verified_until(await get_system_settings(session), today)
-    return build_student_item(student, today, proposal)
+    proposed_until = compute_verified_until(await get_system_settings(session), today)
+    return build_student_item(student, proposed_until, today)
 
 
 async def approve_locked_student(
@@ -197,12 +196,14 @@ async def approve_locked_student(
     too, a lapsed approval counts as ``EXPIRED``), that the photos are still the ones the approver
     saw when ``expected_uploaded_at`` is given (``409 ID_PHOTOS_CHANGED``; compared as instants,
     so any UTC offset works), complete onboarding including both ID photos
-    (``400 INVALID_ONBOARDING``) and the date (``400 VERIFICATION_EXPIRY_REQUIRED``), then sets
-    the approval columns, clears the rejection and the reminder stamp, and adds the
-    ``ID_APPROVED`` audit row and the ``VERIFICATION_APPROVED`` email to ``session``. Does not
-    commit; the caller commits (or rolls everything back). Bulk approval (#41) calls it per
-    student and lists a student refused with ``ID_PHOTOS_CHANGED`` as skipped, so one student's
-    new photos never block the rest of the batch.
+    (``400 INVALID_ONBOARDING``) and any typed ``requested_until`` (from today to 10 years ahead,
+    else ``400 VERIFICATION_EXPIRY_REQUIRED``). Without a typed date the student gets ``today`` +
+    ``verification_validity_months`` (ADR-012), so there is always one. Then sets the approval
+    columns, clears the rejection and the reminder stamp, and adds the ``ID_APPROVED`` audit row
+    and the ``VERIFICATION_APPROVED`` email to ``session``. Does not commit; the caller commits (or
+    rolls everything back). Bulk approval (#41) calls it per student and lists a student refused
+    with ``ID_PHOTOS_CHANGED`` as skipped, so one student's new photos never block the rest of the
+    batch.
     """
     current = effective_status(student, today)
     if current == VerificationStatus.APPROVED:
@@ -212,9 +213,7 @@ async def approve_locked_student(
         raise ApiError(409, ErrorCode.ID_PHOTOS_CHANGED, PHOTOS_CHANGED_MESSAGE)
     if not student.onboarding_complete:
         raise ApiError(400, ErrorCode.INVALID_ONBOARDING, ONBOARDING_INCOMPLETE_MESSAGE)
-    resolved = resolve_verified_until(
-        requested_until, compute_verified_until(settings, today), today
-    )
+    resolved = resolve_verified_until(requested_until, settings, today)
     before = {"verification_status": current, "verified_until": student.verified_until}
     student.verification_status = VerificationStatus.APPROVED
     student.verified_until = resolved.verified_until
