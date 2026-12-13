@@ -97,6 +97,11 @@ Browser
 
 - [Pending Decisions](docs/06-open-items.md)
 
+### Operations
+
+- [Security Scanning](docs/07-operations/security-scanning.md) — dependency, secret and image scanning in CI, Dependabot, repository security settings
+- [Security Policy](SECURITY.md) — how to report a vulnerability privately
+
 ## Key Defaults
 
 | Setting | Default |
@@ -108,7 +113,7 @@ Browser
 | Quota scope | Per sport |
 | Walk-in cutoff | 15 minutes |
 | Self-cancellation | Enabled |
-| Verification expiry | 6 months after approval, for everyone (`verification_validity_months`, ADR-012); an ID approver may type another date |
+| Verification expiry | 6 months from approval for everyone (`verification_validity_months`, 1–60; ADR-012) — never from programme length or course end; an ID approver may pick a one-off date |
 | Expiry reminder | 30 days before |
 | Recurring block span | Max 183 days |
 | Court capacity | Per court (placeholders: badminton 4, table tennis 2, tennis 1) |

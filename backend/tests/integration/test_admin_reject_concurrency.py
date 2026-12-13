@@ -46,7 +46,7 @@ async def _approve(session: AsyncSession, actor: User, student_id: uuid.UUID) ->
 
 async def _setup(committed_db: CommittedDb) -> tuple[uuid.UUID, uuid.UUID, uuid.UUID]:
     async with committed_db.session() as session:
-        await make_settings(session)
+        await make_settings(session, verification_validity_months=6)
         first = await make_staff(session)
         second = await make_staff(session, role=Role.RECEPTION_ADMIN)
         student = await make_student(session, status=VerificationStatus.PENDING)

@@ -69,7 +69,7 @@ async def make_program(
     is_active: bool = True,
     **fields: Any,
 ) -> Program:
-    """An active programme with a unique name."""
+    """An active programme with a unique name (programmes are names only, ADR-012)."""
     values: dict[str, Any] = {
         "name": name or f"Programme {_unique()}",
         "is_active": is_active,

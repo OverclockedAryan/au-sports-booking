@@ -99,8 +99,7 @@ async def change_student_status(
     change starts from, or ``expected_status`` is stale). Approve: ``409 ID_PHOTOS_CHANGED`` (new
     photos since ``expected_id_card_uploaded_at``), ``400 INVALID_ONBOARDING`` (details or photos
     missing), ``400 VERIFICATION_EXPIRY_REQUIRED`` (a typed ``verified_until`` before today or
-    more than 10 years ahead; without one it is today + ``verification_validity_months``, 6 by
-    default, ADR-012).
+    more than 10 years ahead; with no date, today + the renewal period is always used).
     Reject: ``422 VALIDATION_ERROR`` (missing or badly sized ``reason``).
     """
     response.headers["Cache-Control"] = NO_STORE

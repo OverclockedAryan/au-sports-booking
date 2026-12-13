@@ -15,7 +15,18 @@ ENV VITE_API_BASE_URL=$VITE_API_BASE_URL \
     VITE_GOOGLE_CLIENT_ID=$VITE_GOOGLE_CLIENT_ID
 RUN pnpm build
 
-FROM nginx:1.28-alpine
+# 1.30 is nginx's current stable line; 1.28 images are no longer rebuilt (Trivy, #108).
+# The official unprivileged variant listens on 8080 and keeps nginx's PID/temp files in /tmp.
+# Any nginx.conf that replaces the image's own (issue #9) must keep exactly that: listen 8080,
+# pid and every *_temp_path under /tmp, and no `user` directive -- see deploy/nginx/conf.d/default.conf.
+FROM nginx/nginx-unprivileged:1.30-alpine
+# Alpine security fixes published since the base image was built. The five nginx.org packages
+# (nginx, nginx-module-xslt/-geoip/-image-filter/-njs) stay untouched so Alpine's own nginx build
+# can never replace them. --ignore takes ONE glob: never pass package names on this command line,
+# apk would read them as upgrade *targets* and skip everything else.
+USER root
+RUN apk upgrade --no-cache --ignore 'nginx*'
 COPY deploy/nginx/conf.d/default.conf /etc/nginx/conf.d/default.conf
 COPY --from=build /app/dist /usr/share/nginx/html
-EXPOSE 80
+USER 101
+EXPOSE 8080

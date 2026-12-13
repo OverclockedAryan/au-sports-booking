@@ -1,0 +1,204 @@
+name: security
+
+# Dependency, secret and container-image scanning (#108). What fails the build, how to add an
+# exception and the repository settings that go with this workflow:
+# docs/07-operations/security-scanning.md.
+#
+# No `paths` filter on purpose: these jobs are required checks, and a required check that never
+# runs blocks the pull request. The weekly run catches advisories published after a change merged.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Mondays 08:30 IST (03:00 UTC). It also scans the full git history for secrets.
+    - cron: "0 3 * * 1"
+  # A manual run behaves like the weekly one (full-history secret scan included).
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: security-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  python-deps:
+    name: python-deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Accepted vulnerabilities, one per line: "<ID> <review-by YYYY-MM-DD> <reason>" (PYSEC-,
+      # GHSA- or CVE- IDs). Only when no fixed release exists yet or the vulnerable code cannot be
+      # reached; say which, and keep the review date at most 3 months ahead. After that date the
+      # entry stops applying and this job fails again (.github/scripts/scan-exceptions.sh).
+      PIP_AUDIT_EXCEPTIONS: |
+        # <ID> <review-by YYYY-MM-DD> <reason>
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
+        with:
+          enable-cache: false
+          python-version: "3.13"
+      # The runtime dependencies only (what the api image installs), exactly as locked.
+      - name: Export the locked runtime dependencies
+        working-directory: backend
+        run: >-
+          uv export --frozen --no-dev --no-emit-project --format requirements-txt
+          --output-file "$RUNNER_TEMP/requirements.txt"
+      # Any known vulnerability fails. --disable-pip audits the hashed, fully pinned list as it is,
+      # without installing or resolving anything.
+      - name: pip-audit
+        run: |
+          flags="$(bash .github/scripts/scan-exceptions.sh --ignore-vuln <<< "$PIP_AUDIT_EXCEPTIONS")"
+          ignore=()
+          if [ -n "$flags" ]; then mapfile -t ignore <<< "$flags"; fi
+          uvx pip-audit@2.10.1 --disable-pip --progress-spinner off \
+            --requirement "$RUNNER_TEMP/requirements.txt" "${ignore[@]}"
+
+  frontend-deps:
+    name: frontend-deps
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      # Accepted advisories, one per line: "<GHSA-ID> <review-by YYYY-MM-DD> <reason>", same rules
+      # as PIP_AUDIT_EXCEPTIONS above. Not in frontend/pnpm-workspace.yaml (`audit.ignore`), which
+      # has no review date; this job refuses that key.
+      PNPM_AUDIT_EXCEPTIONS: |
+        # <GHSA-ID> <review-by YYYY-MM-DD> <reason>
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          # The version pinned in frontend/package.json ("packageManager").
+          package_json_file: frontend/package.json
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: No audit exceptions outside this workflow
+        run: bash .github/scripts/check-pnpm-audit-config.sh frontend/pnpm-workspace.yaml
+      # Production dependencies (what ships in the bundle); HIGH and CRITICAL advisories fail. The
+      # audit reads frontend/pnpm-lock.yaml, so nothing is installed.
+      - name: pnpm audit
+        run: |
+          flags="$(bash .github/scripts/scan-exceptions.sh --ignore <<< "$PNPM_AUDIT_EXCEPTIONS")"
+          ignore=()
+          if [ -n "$flags" ]; then mapfile -t ignore <<< "$flags"; fi
+          pnpm --dir frontend audit --prod --audit-level=high "${ignore[@]}"
+
+  secrets:
+    name: secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      # gitleaks-action lists the pull request's commits through the API.
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Pull request: its commits. Push: the pushed commits. Weekly and manual runs: the full
+      # history. Always with --redact, so the log and the SARIF artifact never show the secret.
+      # No licence key while the repository belongs to a personal account; under an organisation,
+      # run the gitleaks binary or container instead (docs/07-operations/security-scanning.md).
+      - uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # Same version as the pre-commit hook (.pre-commit-config.yaml); both read .gitleaks.toml.
+          GITLEAKS_VERSION: 8.30.1
+          # Findings go to the job summary instead: PR comments would need write access.
+          GITLEAKS_ENABLE_COMMENTS: "false"
+
+  images:
+    name: images (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: api
+            context: backend
+            dockerfile: backend/Dockerfile
+          - image: nginx
+            context: .
+            dockerfile: deploy/nginx/Dockerfile
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Validate .trivyignore review dates and reasons
+        run: bash .github/scripts/validate-trivyignore.sh .trivyignore
+      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      # Fresh base image (pull) and no layer cache, so the OS package upgrade in each Dockerfile
+      # really runs and the scan sees what a build today would ship.
+      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          pull: true
+          no-cache: true
+          load: true
+          push: false
+          tags: au-sports-${{ matrix.image }}:scan
+      # Fails on a HIGH or CRITICAL vulnerability that has a fix; unfixed ones are skipped until a
+      # fix ships (the weekly run notices). Secrets are gitleaks' job, so only vulnerabilities here.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        with:
+          scan-type: image
+          image-ref: au-sports-${{ matrix.image }}:scan
+          scanners: vuln
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+          trivyignores: .trivyignore
+          hide-progress: true
+
+  # Misconfigurations in the Dockerfiles and Compose files. Warn only: a finding marks this step
+  # red but the job, and so the pull request, stays green.
+  trivy-config:
+    name: trivy-config (warn only)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25 # v0.36.0
+        continue-on-error: true
+        with:
+          scan-type: config
+          scan-ref: .
+          exit-code: "1"
+          hide-progress: true
+
+  # The workflow and exception helpers are checked with actionlint, shellcheck and regression cases.
+  actionlint:
+    name: actionlint
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: actionlint
+        run: >-
+          docker run --rm --volume "$PWD:/repo" --workdir /repo
+          rhysd/actionlint:1.7.12@sha256:b1934ee5f1c509618f2508e6eb47ee0d3520686341fec936f3b79331f9315667
+          -color .github/workflows/security.yml
+      - name: shellcheck
+        run: shellcheck .github/scripts/*.sh
+      - name: Scanner exception regression tests
+        run: bash .github/scripts/test-exception-validators.sh

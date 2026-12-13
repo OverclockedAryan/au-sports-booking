@@ -386,9 +386,13 @@ export function invitePath(sportId: number, venueId: number, start: string): str
   return `/book?${params.toString()}`;
 }
 
-/** Share text: "I booked Court 2 at 5:00 PM. Book your own spot:" (the link follows). */
-export function inviteText(courtName: string, start: string): string {
-  return `I booked ${courtName} at ${formatTime(start)}. Book your own spot:`;
+/**
+ * Share text: "I booked Badminton · Court 2 for Fri 11 Dec at 5:00 PM. Book your own spot:" (the
+ * link follows). The day is written out, never "today", because friends may read it on another
+ * day, and the sport is named because many apps drop the share title.
+ */
+export function inviteText(sportName: string, courtName: string, start: string): string {
+  return `I booked ${sportName} · ${courtName} for ${formatDate(start)} at ${formatTime(start)}. Book your own spot:`;
 }
 
 /* ───────────────────────────── Notices (banner above the grid) ───────────────────────────── */

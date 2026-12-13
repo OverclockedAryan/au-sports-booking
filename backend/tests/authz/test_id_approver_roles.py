@@ -38,7 +38,7 @@ from app.repositories.system_settings import get_system_settings_for_update
 from app.services.settings_rules import validate_id_approver_roles
 from app.storage.id_cards import write_id_card
 from tests import imaging
-from tests.authz.harness import is_registered
+from tests.authz.harness import call, describe, is_registered
 from tests.authz.role_matrix import (
     API_PREFIX,
     ENDPOINTS,
@@ -123,27 +123,15 @@ def registered_id_rows(test_app: FastAPI) -> tuple[Endpoint, ...]:
 
 
 def _url(endpoint: Endpoint, student_id: uuid.UUID) -> str:
-    """The row's URL aimed at ``student_id`` (``{side}`` stays ``front``)."""
+    """The row's URL aimed at ``student_id`` (``{side}`` stays ``front``).
+
+    The table's own ``endpoint.url`` carries a syntactically valid placeholder id, which would
+    answer ``404``; these rows are checked against a student that really exists.
+    """
     params = dict(endpoint.params)
     if "id" in params:
         params["id"] = str(student_id)
     return f"{API_PREFIX}{endpoint.path.format(**params)}"
-
-
-async def _call(
-    client: httpx.AsyncClient, endpoint: Endpoint, student_id: uuid.UUID
-) -> httpx.Response:
-    """A GET reads; any other method sends an empty JSON body, which never changes anything (it
-    fails validation after the permission check)."""
-    if endpoint.method == "GET":
-        return await client.get(_url(endpoint, student_id))
-    return await client.request(endpoint.method, _url(endpoint, student_id), json={})
-
-
-def _describe(resp: httpx.Response) -> str:
-    content_type = resp.headers.get("content-type", "")
-    body = resp.text[:200] if "json" in content_type else f"<{content_type or 'no body'}>"
-    return f"{resp.status_code} {body}"
 
 
 async def _access_problems(
@@ -161,7 +149,7 @@ async def _access_problems(
     problems: list[str] = []
     for endpoint in rows:
         for role in ROLES:
-            resp = await _call(clients[role], endpoint, student_id)
+            resp = await call(clients[role], endpoint, url=_url(endpoint, student_id))
             where = f"{endpoint} as {role}"
             if role in allowed:
                 if endpoint.method == "GET":
@@ -169,12 +157,12 @@ async def _access_problems(
                 else:
                     ok = resp.status_code not in (401, 403) and resp.status_code < 500
                 if not ok:
-                    problems.append(f"{where}: expected access, got {_describe(resp)}")
+                    problems.append(f"{where}: expected access, got {describe(resp)}")
                 continue
             denial = FORBIDDEN if role == STUDENT else FORBIDDEN_ROLE
             if resp.status_code != 403 or resp.json() != denial:
                 expected = f"403 {denial['error_code']}"
-                problems.append(f"{where}: expected {expected}, got {_describe(resp)}")
+                problems.append(f"{where}: expected {expected}, got {describe(resp)}")
     return problems
 
 
@@ -479,7 +467,12 @@ async def test_changing_the_setting_through_the_api_is_validated_and_audited(
     registered_id_rows: tuple[Endpoint, ...],
 ) -> None:
     """#69: ``PATCH /admin/settings`` refuses a bad list with ``400 INVALID_SETTINGS`` (nothing
-    saved) and records a good change as ``SETTINGS_UPDATED`` with before/after (logging.md)."""
+    saved) and records a good change as ``SETTINGS_UPDATED`` with before/after (logging.md).
+
+    This pins the contract #69 must meet: exactly one audit row, ``target_type`` =
+    ``system_settings`` / ``target_id`` = ``"1"``, and ``details.before`` and ``details.after``
+    each carrying ``id_approver_roles``.
+    """
     patch_settings = _row("PATCH", "/admin/settings")
     if not is_registered(test_app, patch_settings):
         pytest.skip("PATCH /admin/settings is not built yet (#69)")

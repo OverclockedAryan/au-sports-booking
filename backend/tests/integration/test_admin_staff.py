@@ -431,6 +431,7 @@ async def test_delete_unused_pre_created_row_deletes_from_users(
 ) -> None:
     actor = await make_staff(db_session, role=Role.SUPER_ADMIN)
     pending = await make_staff(db_session, role=Role.VIEW_ONLY, signed_in=False)
+    pending_email = pending.email
 
     resp = await client_as(actor).delete(_staff_url(pending))
 
@@ -444,6 +445,8 @@ async def test_delete_unused_pre_created_row_deletes_from_users(
     assert audits[0].action_type == AuditAction.STAFF_REMOVED.value
     assert audits[0].details["before"] == {"role": "view_only"}
     assert audits[0].details["deleted"] is True
+    # The row is gone, so the Activity log label is stored with the audit row (#71).
+    assert audits[0].details["target_label"] == pending_email
 
 
 async def test_delete_referenced_pre_created_row_reverts_instead_of_deleting(
