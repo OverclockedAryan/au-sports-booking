@@ -356,8 +356,22 @@ def _block_deleted(ctx: SummaryContext) -> str:
     return f"{ctx.actor} removed the block on {_block_place(ctx)}"
 
 
+def _settings_changed_keys(ctx: SummaryContext) -> list[str]:
+    """Changed settings, leaving out a key whose value is the same before and after.
+
+    A schedule change keeps both operating hours in ``before`` / ``after`` even if only one
+    changed (so utilisation can rebuild each day, #69); the sentence names only the one that did.
+    """
+    before, after = ctx.before, ctx.after
+    return [
+        key
+        for key in ctx.changed_keys()
+        if key not in before or key not in after or before[key] != after[key]
+    ]
+
+
 def _settings_updated(ctx: SummaryContext) -> str:
-    fields = _field_words(ctx.changed_keys(), SETTING_WORDS)
+    fields = _field_words(_settings_changed_keys(ctx), SETTING_WORDS)
     suffix = f": {fields}" if fields else ""
     return f"{ctx.actor} changed booking rules{suffix}"
 

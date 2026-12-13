@@ -360,6 +360,30 @@ def test_settings_words_are_plain_and_deduplicated() -> None:
     assert _summary(AuditAction.SETTINGS_UPDATED, {}) == "Sonia Mehta changed booking rules"
 
 
+def test_a_schedule_change_names_only_the_time_that_changed() -> None:
+    # #69 keeps both hours in before/after (and effective_at) when either changes, so that
+    # utilisation can rebuild the day; the sentence names only the values that differ.
+    details = {
+        "before": {"opening_time": "08:00", "closing_time": "20:00", "slot_duration_mins": 60},
+        "after": {"opening_time": "08:00", "closing_time": "21:00", "slot_duration_mins": 45},
+        "effective_at": "2026-12-14T14:20:00+05:30",
+    }
+
+    assert _summary(AuditAction.SETTINGS_UPDATED, details) == (
+        "Sonia Mehta changed booking rules: closing time and booking length"
+    )
+
+
+def test_settings_keys_with_the_same_value_before_and_after_are_not_named() -> None:
+    same = {"before": {"opening_time": "08:00"}, "after": {"opening_time": "08:00"}}
+    only_before = {"before": {"expiry_reminder_days": 30}, "after": {}}
+
+    assert _summary(AuditAction.SETTINGS_UPDATED, same) == "Sonia Mehta changed booking rules"
+    assert _summary(AuditAction.SETTINGS_UPDATED, only_before) == (
+        "Sonia Mehta changed booking rules: expiry reminder"
+    )
+
+
 def test_settings_words_cover_exactly_the_current_settings() -> None:
     # One plain word per system_settings column of today's schema (migration 0012 dropped the
     # academic-year-end pair; ADR-012), so a new setting cannot slip in unnamed.

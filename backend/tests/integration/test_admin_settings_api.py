@@ -28,6 +28,7 @@ SETTINGS = "/api/v1/admin/settings"
 ME = "/api/v1/me"
 SLOTS = "/api/v1/slots"
 ID_CHECKS = "/api/v1/admin/users"
+AUDIT_LOGS = "/api/v1/admin/audit-logs"
 NOW = "2026-12-14T14:20:00+05:30"
 SUPER_ADMIN_NAME = "Sonia Mehta"
 # The same sentence as the frontend mock (frontend/src/mocks/handlers/staffAdmin.ts).
@@ -605,6 +606,30 @@ async def test_one_audit_row_per_effective_change(
         ({"advance_booking_days": 0}, {"advance_booking_days": 1}),
         ({"advance_booking_days": 1}, {"advance_booking_days": 2}),
     ]
+
+
+@pytest.mark.parametrize(
+    ("body", "sentence"),
+    [
+        ({"closing_time": "21:00"}, "closing time"),
+        ({"opening_time": "08:30"}, "opening time"),
+        ({"closing_time": "21:00", "slot_duration_mins": 45}, "closing time and booking length"),
+    ],
+)
+async def test_the_activity_log_names_only_the_settings_that_changed(
+    admin: httpx.AsyncClient, body: dict[str, Any], sentence: str
+) -> None:
+    """The audit row keeps both hours for utilisation; the Activity log sentence must not claim
+    that the time which stayed the same was changed."""
+    await patch_ok(admin, body)
+
+    resp = await admin.get(AUDIT_LOGS, params={"action_type": "SETTINGS_UPDATED"})
+
+    assert resp.status_code == 200, resp.text
+    (item,) = resp.json()["items"]
+    assert item["summary"] == f"{SUPER_ADMIN_NAME} changed booking rules: {sentence}"
+    # The details still hold both hours (issue #69, booking-engine.md §1).
+    assert set(item["details"]["before"]) >= {"opening_time", "closing_time"}
 
 
 async def test_id_approver_roles_are_saved_super_admin_first(admin: httpx.AsyncClient) -> None:
