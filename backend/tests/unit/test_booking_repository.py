@@ -132,3 +132,16 @@ async def test_naive_datetimes_are_rejected(start: datetime, end: datetime) -> N
     with pytest.raises(ValueError, match="timezone-aware"):
         await taken_spot_numbers(cast(AsyncSession, session), 7, start, end)
     assert session.statements == []
+
+
+@pytest.mark.parametrize("end", [START, START - timedelta(minutes=15)])
+async def test_an_empty_or_reversed_range_is_rejected(end: datetime) -> None:
+    # [start, start) is empty and overlaps nothing, but "start_time < end AND end_time > start"
+    # would still count every booking around that instant; a reversed range is a caller error.
+    session = _RecordingSession(0)
+
+    with pytest.raises(ValueError, match="start must be before end"):
+        await count_confirmed_overlapping(cast(AsyncSession, session), 7, START, end)
+    with pytest.raises(ValueError, match="start must be before end"):
+        await taken_spot_numbers(cast(AsyncSession, session), 7, START, end)
+    assert session.statements == []

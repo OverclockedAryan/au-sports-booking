@@ -11,6 +11,10 @@ export default mergeConfig(
       css: false,
       restoreMocks: true,
       unstubGlobals: true,
+      // Page tests render whole flows (router + TanStack Query + MSW + user-event). Alone they take
+      // 0.5–4 s, but with every file running in parallel workers on a shared CI runner the first
+      // test of a file (cold module graph + jsdom) regularly went past the 5 s default.
+      testTimeout: 20_000,
     },
   }),
 );

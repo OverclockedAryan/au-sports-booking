@@ -1,4 +1,4 @@
-import { configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http } from 'msw';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -16,9 +16,6 @@ import VerificationsPage from './VerificationsPage';
  * Mock backend: 7 students waiting, oldest first (Riya Shah 49 h, Meera Vora 30 h, Diya Joshi …).
  * Expiry rules are "Not set yet", so approving needs a date.
  */
-// Multi-step flows against the mock backend; give them room when the whole suite runs in parallel.
-vi.setConfig({ testTimeout: 20_000 });
-configure({ asyncUtilTimeout: 4_000 });
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
@@ -131,6 +128,28 @@ describe('ID checks — desktop review (AD03)', () => {
     await user.keyboard('{ArrowRight}');
     expect(await reviewHeading('Diya Joshi')).toBeInTheDocument();
   });
+
+  it('refuses to approve photos the student replaced after they were opened, and stays on them', async () => {
+    setViewport(1440);
+    const user = renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    // Riya re-uploads while the approver is looking at the old photos.
+    findUser('u-riya')!.id_card_uploaded_at = new Date().toISOString();
+
+    fireEvent.change(screen.getByLabelText(/Access lasts until/), {
+      target: { value: addDays(mockToday(), 180) },
+    });
+    (document.activeElement as HTMLElement).blur();
+    await user.keyboard('a');
+
+    expect(
+      await screen.findByText(
+        'This student has sent new photos since you opened them. Please look again.',
+      ),
+    ).toBeInTheDocument();
+    expect(findUser('u-riya')!.verification_status).toBe('PENDING');
+    expect(screen.getByRole('heading', { level: 2, name: 'Riya Shah' })).toBeInTheDocument();
+  });
 });
 
 describe('ID checks — approve with and without a date', () => {
@@ -149,8 +168,18 @@ describe('ID checks — approve with and without a date', () => {
     expect(screen.getByText(/from the re-check period/)).toBeInTheDocument();
     await user.keyboard('a');
     expect(await screen.findByText('Approved. Riya will get an email.')).toBeInTheDocument();
-    // The proposed date is the server's to apply; the stale-click guard is always sent.
-    expect(body).toEqual({ status: 'APPROVED', expected_status: 'PENDING' });
+    // The proposed date is the server's to apply; the stale-click and new-photos guards are
+    // always sent (the latter is the upload time of the photos on screen).
+    const sent = body as unknown as Record<string, string>;
+    expect(Object.keys(sent).sort()).toEqual([
+      'expected_id_card_uploaded_at',
+      'expected_status',
+      'status',
+    ]);
+    expect(sent).toMatchObject({ status: 'APPROVED', expected_status: 'PENDING' });
+    expect(Date.parse(sent.expected_id_card_uploaded_at)).toBe(
+      Date.parse(findUser('u-riya')!.id_card_uploaded_at!),
+    );
     expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
   });
 
@@ -473,6 +502,31 @@ describe('ID checks — approve several at once (AM06)', () => {
     );
     expect(approved.map((u) => u.id).sort()).toEqual(['u-aarav', 'u-meera', 'u-riya']);
     await waitFor(() => expect(screen.getByText('Student 1 of 4')).toBeInTheDocument());
+  });
+
+  it('skips only a student whose photos changed after they were looked at; the rest are approved', async () => {
+    setViewport(1440);
+    db.settings.verification_validity_months = 6; // the server proposes the end date
+    const user = renderIdChecks();
+    await user.click(await screen.findByRole('button', { name: 'Approve several at once' }));
+    await user.click(screen.getByRole('button', { name: 'Select all' }));
+    const button = screen.getByRole('button', { name: /^Approve \d+ students$/ });
+    const total = Number(/\d+/.exec(button.textContent ?? '')?.[0]);
+    expect(total).toBeGreaterThan(2);
+    // Meera re-uploads after the approver ticked her.
+    findUser('u-meera')!.id_card_uploaded_at = new Date().toISOString();
+
+    await user.click(button);
+
+    expect(await screen.findByText(`Approved ${total - 1} students`)).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        'Meera Vora sent new photos after you looked, so they were not approved. Tap the name to check the new photos.',
+      ),
+    ).toBeInTheDocument();
+    expect(findUser('u-meera')!.verification_status).toBe('PENDING');
+    expect(findUser('u-riya')!.verification_status).toBe('APPROVED');
+    expect(screen.getByRole('checkbox', { name: 'Select Meera Vora' })).toBeChecked();
   });
 });
 

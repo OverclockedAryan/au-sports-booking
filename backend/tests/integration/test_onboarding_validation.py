@@ -112,3 +112,14 @@ async def test_error_is_the_400_invalid_onboarding_envelope(db_session: AsyncSes
 
     assert excinfo.value.status_code == 400
     assert excinfo.value.error_code is ErrorCode.INVALID_ONBOARDING
+
+
+@pytest.mark.parametrize("program_id", [2**31, 2**63, -(2**31) - 1, 0, -1])
+async def test_an_id_outside_integer_range_is_unknown_not_a_database_error(
+    db_session: AsyncSession, program_id: int
+) -> None:
+    # Also the path of the staff correction (#42): the id never reaches PostgreSQL.
+    with pytest.raises(InvalidOnboardingError) as excinfo:
+        await _validate(db_session, program_id=program_id)
+
+    assert excinfo.value.message == INVALID_PROGRAM_MESSAGE

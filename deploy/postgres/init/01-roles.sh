@@ -11,7 +11,8 @@
 # Passwords reach psql through \getenv, so they never appear in argv, SQL text or output.
 # Safe to re-run by hand (e.g. to rotate passwords), but a re-run grants the app role
 # SELECT/INSERT/UPDATE/DELETE on every existing table in public again: it undoes any per-table
-# REVOKE a migration made, so re-apply such a REVOKE afterwards.
+# REVOKE a migration made, so re-apply such a REVOKE afterwards. The one such REVOKE so far
+# (migration 0011: alembic_version is read-only for the app role) is re-applied below.
 set -euo pipefail
 
 readonly TEST_DATABASE=au_sports_test
@@ -107,6 +108,13 @@ ALTER DEFAULT PRIVILEGES FOR ROLE :"owner_user" IN SCHEMA public
 -- REVOKE a migration made; see the header).
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO :"app_user";
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO :"app_user";
+
+-- Migration 0011: the app role may read alembic_version but never write it. The GRANT above just
+-- gave the writes back, so take them away again (only once migrations have created the table).
+SELECT format('REVOKE INSERT, UPDATE, DELETE, TRUNCATE ON public.alembic_version FROM %I',
+              :'app_user')
+WHERE to_regclass('public.alembic_version') IS NOT NULL
+\gexec
 SQL
 }
 

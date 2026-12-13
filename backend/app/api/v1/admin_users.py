@@ -32,6 +32,8 @@ router = APIRouter(
 )
 
 MAX_PAGE_SIZE = 100
+# The service enforces 2-100 characters after trimming; this only bounds what is read at all.
+MAX_RAW_QUERY_LENGTH = 200
 
 
 @router.get(
@@ -44,7 +46,7 @@ async def list_students(
     response: Response,
     status: Annotated[StudentListStatus, Query()] = StudentListStatus.PENDING,
     expiring_within_days: Annotated[int | None, Query(ge=1, le=365)] = None,
-    q: Annotated[str | None, Query(min_length=2, max_length=100)] = None,
+    q: Annotated[str | None, Query(max_length=MAX_RAW_QUERY_LENGTH)] = None,
     page: Annotated[int, Query(ge=1, le=100_000)] = 1,
     page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 25,
 ) -> AdminStudentList:
@@ -92,9 +94,10 @@ async def change_student_status(
     ``REVOKED`` rejects a ``PENDING`` student's ID (#40).
 
     ``404 NOT_FOUND`` (staff, unknown id), ``409 INVALID_STATUS_TRANSITION`` (not in a state the
-    change starts from, or ``expected_status`` is stale). Approve: ``400 INVALID_ONBOARDING``
-    (details or photos missing), ``400 VERIFICATION_EXPIRY_REQUIRED`` (no rule configured and no
-    valid date given). Reject: ``422 VALIDATION_ERROR`` (missing or badly sized ``reason``).
+    change starts from, or ``expected_status`` is stale). Approve: ``409 ID_PHOTOS_CHANGED`` (new
+    photos since ``expected_id_card_uploaded_at``), ``400 INVALID_ONBOARDING`` (details or photos
+    missing), ``400 VERIFICATION_EXPIRY_REQUIRED`` (no rule configured and no valid date given).
+    Reject: ``422 VALIDATION_ERROR`` (missing or badly sized ``reason``).
     """
     response.headers["Cache-Control"] = NO_STORE
     if isinstance(body, ApproveStudentRequest):
@@ -104,6 +107,7 @@ async def change_student_status(
             user_id=user_id,
             verified_until=body.verified_until,
             expected_status=body.expected_status,
+            expected_id_card_uploaded_at=body.expected_id_card_uploaded_at,
         )
     return await admin_users_service.reject_student(
         session,

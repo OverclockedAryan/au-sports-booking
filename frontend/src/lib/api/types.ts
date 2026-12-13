@@ -188,6 +188,9 @@ export interface ApproveUserInput {
   verified_until?: IsoDate | null;
   /** The status the approver saw; a stale click is `409 INVALID_STATUS_TRANSITION`. */
   expected_status?: VerificationStatus | null;
+  /** `id_card_uploaded_at` of the photos the approver looked at; new photos since are
+   *  `409 ID_PHOTOS_CHANGED`. The ID checks page always sends it. */
+  expected_id_card_uploaded_at?: IsoDateTime | null;
 }
 
 /**
@@ -205,13 +208,19 @@ export type UpdateUserStatusInput = ApproveUserInput | RejectUserInput;
 
 /** `POST /admin/users/bulk-approve` */
 export interface BulkApproveInput {
-  user_ids: string[];
+  /** Each student with the `id_card_uploaded_at` of the photos the approver looked at. */
+  students: { user_id: string; expected_id_card_uploaded_at: IsoDateTime | null }[];
   verified_until: IsoDate | null;
 }
 
+/** Why a student in a bulk approval was left out (#41). Only that student is skipped. */
+export type BulkSkipReason = 'NOT_FOUND' | 'NOT_PENDING' | 'INCOMPLETE' | 'PHOTOS_CHANGED';
+
 export interface BulkApproveResult {
-  approved: string[]; // TODO(contract): not in api-design.md (only needs_verified_until is named)
+  // TODO(contract): #41 returns objects ({ id, full_name, ... }) in approved and needs_verified_until.
+  approved: string[];
   needs_verified_until: string[];
+  skipped: { id: string; reason: BulkSkipReason }[];
 }
 
 /** `PATCH /admin/users/{id}/verification` */
@@ -772,7 +781,7 @@ export type ExportFormat = 'csv' | 'xlsx';
 /** An `audit_logs` row (`GET /admin/audit-logs`). */
 export interface AuditEntry {
   id: string;
-  actor_id: string;
+  actor_id: string | null;
   /** TODO(contract): action_type values are not enumerated in the docs. */
   action_type: string;
   target_type: string;
@@ -785,7 +794,8 @@ export interface AuditEntry {
     [key: string]: unknown;
   };
   created_at: IsoDateTime;
-  actor_name: string; // TODO(contract): not in api-design.md (DB has actor_id)
+  /** Null for a system action (CLI, worker sweeps): `audit_logs.actor_id` is nullable. */
+  actor_name: string | null; // TODO(contract): not in api-design.md (DB has actor_id)
   /** One plain-English line ("Ravi Kumar approved Aarav Patel's ID"). */
   summary: string; // TODO(contract): not in api-design.md
 }
@@ -847,6 +857,7 @@ export type KnownApiErrorCode =
   | 'ALREADY_STAFF'
   | 'LAST_SUPER_ADMIN'
   | 'INVALID_STATUS_TRANSITION'
+  | 'ID_PHOTOS_CHANGED'
   | 'DUPLICATE_RESOURCE'
   | 'RATE_LIMITED'
   /* framework-level codes (error-handling.md) */

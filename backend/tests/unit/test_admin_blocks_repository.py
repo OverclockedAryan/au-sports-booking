@@ -5,7 +5,7 @@ Behaviour against real rows is covered by tests/integration/test_admin_blocks_re
 """
 
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from typing import Any, cast
 
 import pytest
@@ -89,6 +89,17 @@ async def test_find_overlapping_rejects_naive_datetimes(start: datetime, end: da
 
     with pytest.raises(ValueError, match="timezone-aware"):
         await admin_blocks.find_overlapping(cast(AsyncSession, session), [1], start, end)
+    assert session.statements == []
+
+
+@pytest.mark.parametrize("end", [START, START - timedelta(minutes=15)])
+async def test_find_overlapping_rejects_an_empty_or_reversed_range(end: datetime) -> None:
+    # The EXCLUDE constraint's tstzrange(start, start) is empty and overlaps nothing; the plain
+    # comparison would still return every block around that instant.
+    session = _RecordingSession()
+
+    with pytest.raises(ValueError, match="start must be before end"):
+        await admin_blocks.find_overlapping(cast(AsyncSession, session), [1], START, end)
     assert session.statements == []
 
 

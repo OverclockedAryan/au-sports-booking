@@ -24,6 +24,7 @@ import {
   useToast,
   type TagTone,
 } from '@/components/ui';
+import { shortName } from '@/features/blocks/blockModel';
 import { useDebouncedValue } from '@/features/blocks/hooks';
 import { getErrorMessage } from '@/lib/api/errors';
 import { useSports, useStaffHomeSummary } from '@/lib/api/queries';
@@ -78,9 +79,7 @@ function rangeDates(preset: RangePreset, today: string, custom: { from: string; 
 }
 
 function firstNameInitial(name: string | null) {
-  if (!name) return null;
-  const parts = name.split(' ');
-  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1].charAt(0)}.` : parts[0];
+  return name?.trim() ? shortName(name) : null;
 }
 
 /** "What happened" tag + extra words (who marked a no-show, why it was cancelled). */

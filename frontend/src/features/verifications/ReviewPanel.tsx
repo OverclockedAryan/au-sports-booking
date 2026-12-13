@@ -33,6 +33,8 @@ export interface ReviewPanelProps {
   onDeciding: (id: string) => void;
   /** After approve/reject (or a 409): open the next student. */
   onDecided: () => void;
+  /** The student sent new photos meanwhile: keep this student open (they move in the queue). */
+  onKeep: () => void;
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -61,6 +63,7 @@ export function ReviewPanel({
   onNext,
   onDeciding,
   onDecided,
+  onKeep,
 }: ReviewPanelProps) {
   const toast = useToast();
   const status = useUpdateUserStatus();
@@ -115,6 +118,8 @@ export function ReviewPanel({
           status: 'APPROVED',
           expected_status: 'PENDING',
           ...(expiry ? { verified_until: expiry } : {}),
+          // Photos the student replaced after they were opened come back as 409 too.
+          expected_id_card_uploaded_at: student.id_card_uploaded_at,
         },
       });
       toast.show({
@@ -130,6 +135,10 @@ export function ReviewPanel({
         setExpiryError(getErrorMessage(error));
         setEditingExpiry(true);
         setFocusExpiry((n) => n + 1);
+      } else if (isApiError(error, 'ID_PHOTOS_CHANGED')) {
+        // Stay on this student: the list refetches, so the new photos show here.
+        toast.show({ message: getErrorMessage(error), tone: 'danger' });
+        onKeep();
       } else {
         toast.show({ message: getErrorMessage(error), tone: 'danger' });
       }

@@ -6,7 +6,7 @@ locking and changing it) into the same response. Reads only; nothing here commit
 """
 
 import uuid
-from datetime import date
+from datetime import date, datetime
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -54,6 +54,12 @@ __all__ = [
 NOT_FOUND_MESSAGE = "We couldn't find that student."
 EXPIRING_ONLY_WITH_APPROVED = "expiring_within_days can only be used with status=APPROVED."
 SEARCH_TOO_SHORT = "Search needs at least 2 characters."
+SEARCH_TOO_LONG = "Search can be at most 100 characters."
+SEARCH_MAX_LENGTH = 100
+SEARCH_BAD_CHARACTER = "Search can't contain that character."
+PHOTOS_CHANGED_MESSAGE = (
+    "This student has sent new photos since you opened them. Please look again."
+)
 REASON_REQUIRED_MESSAGE = "Write the message the student will see."
 REUPLOAD_PATH = "/onboarding/photos"
 ONBOARDING_INCOMPLETE_MESSAGE = "This student hasn't sent their details and photos yet."
@@ -127,15 +133,20 @@ async def list_students(
     """One page of the ID checks list plus the waiting-queue header (api-design.md "ID Checks").
 
     ``expiring_within_days`` is only valid with ``APPROVED`` (``422 VALIDATION_ERROR`` otherwise);
-    ``q`` is trimmed and needs 2 characters. ``waiting_count`` and ``oldest_waiting_since``
-    describe the ``PENDING`` queue whatever the filter. The router bounds ``page`` and
-    ``page_size``.
+    ``q`` is trimmed, needs 2-100 characters and may not contain a NUL byte (also ``422``).
+    ``waiting_count`` and ``oldest_waiting_since`` describe the ``PENDING`` queue whatever the
+    filter. The router bounds ``page`` and ``page_size``.
     """
     if expiring_within_days is not None and status != StudentListStatus.APPROVED:
         raise ApiError(422, ErrorCode.VALIDATION_ERROR, EXPIRING_ONLY_WITH_APPROVED)
     term = q.strip() if q is not None else None
     if term is not None and len(term) < 2:
         raise ApiError(422, ErrorCode.VALIDATION_ERROR, SEARCH_TOO_SHORT)
+    if term is not None and len(term) > SEARCH_MAX_LENGTH:
+        raise ApiError(422, ErrorCode.VALIDATION_ERROR, SEARCH_TOO_LONG)
+    if term is not None and "\x00" in term:
+        # PostgreSQL text cannot hold NUL; the query would fail with a 500.
+        raise ApiError(422, ErrorCode.VALIDATION_ERROR, SEARCH_BAD_CHARACTER)
     today = today_ist()
     proposal = compute_verified_until(await get_system_settings(session), today)
     result = await users_repo.list_students(
@@ -178,20 +189,27 @@ async def approve_locked_student(
     settings: SystemSettings,
     today: date,
     requested_until: date | None = None,
+    expected_uploaded_at: datetime | None = None,
 ) -> None:
     """Approve ``student``, who must already be locked ``FOR NO KEY UPDATE`` (and re-read).
 
     Checks the transition (``409 INVALID_STATUS_TRANSITION``; already ``APPROVED`` is refused
-    too, a lapsed approval counts as ``EXPIRED``), complete onboarding including both ID photos
+    too, a lapsed approval counts as ``EXPIRED``), that the photos are still the ones the approver
+    saw when ``expected_uploaded_at`` is given (``409 ID_PHOTOS_CHANGED``; compared as instants,
+    so any UTC offset works), complete onboarding including both ID photos
     (``400 INVALID_ONBOARDING``) and the date (``400 VERIFICATION_EXPIRY_REQUIRED``), then sets
     the approval columns, clears the rejection and the reminder stamp, and adds the
     ``ID_APPROVED`` audit row and the ``VERIFICATION_APPROVED`` email to ``session``. Does not
-    commit; the caller commits (or rolls everything back). ``#41`` calls it per student.
+    commit; the caller commits (or rolls everything back). Bulk approval (#41) calls it per
+    student and lists a student refused with ``ID_PHOTOS_CHANGED`` as skipped, so one student's
+    new photos never block the rest of the batch.
     """
     current = effective_status(student, today)
     if current == VerificationStatus.APPROVED:
         raise ApiError(409, ErrorCode.INVALID_STATUS_TRANSITION, INVALID_STATUS_TRANSITION_MESSAGE)
     assert_transition(current, VerificationStatus.APPROVED)
+    if expected_uploaded_at is not None and student.id_card_uploaded_at != expected_uploaded_at:
+        raise ApiError(409, ErrorCode.ID_PHOTOS_CHANGED, PHOTOS_CHANGED_MESSAGE)
     if not student.onboarding_complete:
         raise ApiError(400, ErrorCode.INVALID_ONBOARDING, ONBOARDING_INCOMPLETE_MESSAGE)
     resolved = resolve_verified_until(
@@ -236,6 +254,7 @@ async def approve_student(
     user_id: uuid.UUID,
     verified_until: date | None = None,
     expected_status: VerificationStatus | None = None,
+    expected_id_card_uploaded_at: datetime | None = None,
 ) -> AdminStudent:
     """Approve one student in one transaction and return the updated item (#39).
 
@@ -258,6 +277,7 @@ async def approve_student(
         settings=settings,
         today=today,
         requested_until=verified_until,
+        expected_uploaded_at=expected_id_card_uploaded_at,
     )
     try:
         await session.commit()

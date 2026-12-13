@@ -1,5 +1,7 @@
 """Unit tests for the FastAPI application factory, CORS, lifespan, and OpenAPI visibility."""
 
+from pathlib import Path
+
 import httpx
 import pytest
 from pydantic import SecretStr
@@ -204,3 +206,126 @@ async def test_lifespan_startup_log_includes_unmasked_smtp_from(
     out = capsys.readouterr().out
     assert cfg.SMTP_FROM in out
     assert cfg.DATABASE_URL.get_secret_value() not in out
+
+
+# --- Startup checks and CORS/CSRF ordering under attack ---------------------------------------
+
+
+class _NoEngine:
+    async def dispose(self) -> None:
+        return None
+
+
+async def test_startup_skips_the_super_admin_check_when_the_list_is_set(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    opened: list[bool] = []
+
+    def _factory() -> object:
+        opened.append(True)
+        raise AssertionError("no session may be opened")
+
+    monkeypatch.setattr("app.main.create_engine", lambda _url: _NoEngine())
+    monkeypatch.setattr("app.main.create_session_factory", lambda _engine: _factory)
+    app = create_app(make_test_config(SUPER_ADMIN_EMAILS="boss@ahduni.edu.in"))
+
+    async with app.router.lifespan_context(app):
+        pass
+
+    assert opened == []
+
+
+async def test_a_failing_startup_check_logs_the_error_type_only_and_the_api_still_starts(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    db_password = "pw-never-in-logs-123"  # noqa: S105
+    jwt_secret = "jwt-secret-never-in-logs-0123456789abcdef"  # noqa: S105
+    dsn = f"postgresql+asyncpg://app:{db_password}@db:5432/au_sports"
+
+    def _factory() -> object:
+        raise ConnectionRefusedError(f"could not connect to {dsn}")
+
+    monkeypatch.setattr("app.main.create_engine", lambda _url: _NoEngine())
+    monkeypatch.setattr("app.main.create_session_factory", lambda _engine: _factory)
+    app = create_app(
+        make_test_config(DATABASE_URL=SecretStr(dsn), JWT_SECRET=SecretStr(jwt_secret))
+    )
+
+    async with app.router.lifespan_context(app):
+        started = True
+
+    assert started
+    out = capsys.readouterr().out
+    assert "Could not check for a super_admin at startup (ConnectionRefusedError)" in out
+    for secret in (db_password, jwt_secret, dsn):
+        assert secret not in out
+
+
+async def test_startup_refuses_an_id_card_dir_that_is_a_file(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    not_a_dir = tmp_path / "id-cards"
+    not_a_dir.write_bytes(b"")
+    monkeypatch.setattr("app.main.create_engine", lambda _url: _NoEngine())
+    app = create_app(make_test_config(ID_CARD_STORAGE_DIR=not_a_dir))
+
+    with pytest.raises(RuntimeError, match="ID_CARD_STORAGE_DIR"):
+        async with app.router.lifespan_context(app):
+            pass
+
+
+def _preflight(origin: str, method: str, headers: str = "Content-Type") -> dict[str, str]:
+    return {
+        "Origin": origin,
+        "Access-Control-Request-Method": method,
+        "Access-Control-Request-Headers": headers,
+    }
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        _preflight("https://evil.example", "DELETE"),
+        _preflight("null", "POST"),
+        _preflight("http://localhost:5173", "PUT"),
+        _preflight("http://localhost:5173", "POST", "Content-Type, X-Evil"),
+        _preflight("http://localhost:5173", "POST", "Cookie"),
+    ],
+    ids=["evil-origin", "null-origin", "method-not-allowed", "header-not-allowed", "cookie-header"],
+)
+async def test_a_refused_preflight_never_reaches_a_route_or_grants_access(
+    test_config: AppConfig, headers: dict[str, str]
+) -> None:
+    calls: list[str] = []
+    app = create_app(test_config)
+
+    @app.api_route("/api/v1/_test/target", methods=["OPTIONS", "POST", "PUT", "DELETE"])
+    async def _target() -> dict[str, bool]:
+        calls.append("target")
+        return {"ok": True}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        resp = await client.options("/api/v1/_test/target", headers=headers)
+
+    assert resp.status_code == 400
+    assert calls == []
+    assert resp.headers.get("access-control-allow-origin") in {None, headers["Origin"]}
+    assert "x-request-id" in resp.headers
+    if headers["Origin"] != "http://localhost:5173":
+        assert "access-control-allow-origin" not in resp.headers
+
+
+async def test_a_cross_origin_read_gets_no_cors_grant(test_config: AppConfig) -> None:
+    app = create_app(test_config)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        resp = await client.get("/api/v1/health/live", headers={"Origin": "https://evil.example"})
+
+    assert resp.status_code == 200  # a simple GET is answered; the browser hides it
+    # Without Access-Control-Allow-Origin the browser hides the body (allow-credentials alone,
+    # which Starlette always adds, grants nothing).
+    assert "access-control-allow-origin" not in resp.headers

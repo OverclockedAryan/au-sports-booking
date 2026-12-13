@@ -3,9 +3,11 @@
 import re
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import cast
 
 import pytest
 from sqlalchemy import select, text
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import EmailOutbox
@@ -157,3 +159,70 @@ async def test_pending_index(db_session: AsyncSession) -> None:
     normalized = _normalize_indexdef(indexdef)
     assert re.search(r" ON (public\.)?email_outbox USING ", normalized)
     assert normalized.endswith("USING btree next_attempt_at WHERE status = 'PENDING'")
+
+
+# --- Attacks --------------------------------------------------------------------------------
+
+
+async def test_a_nul_character_in_the_payload_is_refused_before_the_flush(
+    db_session: AsyncSession,
+) -> None:
+    with pytest.raises(ValueError, match="NUL"):
+        await enqueue_email(
+            db_session,
+            to_email="aarav@ahduni.edu.in",
+            template=EmailTemplate.BOOKING_CANCELLED_BY_ADMIN,
+            payload={"reason": "closed\x00"},
+        )
+
+    assert (await db_session.scalar(select(EmailOutbox.id).limit(1))) is None
+    assert len(db_session.new) == 0
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        "  MIXED.Case@AhDuni.Edu.In\t",
+        "aarav+tag@ahduni.edu.in",
+        "o'brien@ahduni.edu.in",
+    ],
+)
+async def test_enqueue_email_stores_odd_addresses_lowercase(
+    db_session: AsyncSession, address: str
+) -> None:
+    email = await enqueue_email(
+        db_session,
+        to_email=address,
+        template=EmailTemplate.VERIFICATION_APPROVED,
+        payload={},
+    )
+
+    stored = await db_session.scalar(
+        text("SELECT to_email FROM email_outbox WHERE id = :id"), {"id": email.id}
+    )
+    assert stored == address.strip().lower()
+
+
+async def test_an_address_longer_than_320_characters_is_rejected(
+    db_session: AsyncSession,
+) -> None:
+    with pytest.raises(DBAPIError) as excinfo:
+        await enqueue_email(
+            db_session,
+            to_email="a" * 310 + "@ahduni.edu.in",
+            template=EmailTemplate.VERIFICATION_APPROVED,
+            payload={},
+        )
+    await db_session.rollback()
+    assert getattr(excinfo.value.orig, "sqlstate", None) == "22001"
+
+
+@pytest.mark.parametrize("template", ["verification_approved", "WELCOME", ""])
+async def test_enqueue_email_refuses_a_template_outside_the_four(template: str) -> None:
+    with pytest.raises(ValueError):
+        await enqueue_email(
+            cast(AsyncSession, None),
+            to_email="aarav@ahduni.edu.in",
+            template=cast(EmailTemplate, template),
+            payload={},
+        )

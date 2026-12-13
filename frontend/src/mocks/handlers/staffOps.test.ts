@@ -439,13 +439,45 @@ describe('ID checks', () => {
     expect(runExpirySweep()).toBe(0);
   });
 
+  /** Each id with the upload time of the photos on file now (what an approver just looked at). */
+  const seenNow = (...ids: string[]) =>
+    ids.map((id) => ({
+      user_id: id,
+      expected_id_card_uploaded_at: db.users.find((u) => u.id === id)!.id_card_uploaded_at,
+    }));
+
   it('bulk-approves, leaving students without a computable date in needs_verified_until', async () => {
     as('super_admin');
-    const none = await bulkApproveUsers({ user_ids: ['u-riya', 'u-meera'], verified_until: null });
-    expect(none).toEqual({ approved: [], needs_verified_until: ['u-riya', 'u-meera'] });
+    const none = await bulkApproveUsers({
+      students: seenNow('u-riya', 'u-meera'),
+      verified_until: null,
+    });
+    expect(none).toEqual({
+      approved: [],
+      needs_verified_until: ['u-riya', 'u-meera'],
+      skipped: [],
+    });
     const until = addDays(mockToday(), 100);
-    const all = await bulkApproveUsers({ user_ids: ['u-riya', 'u-meera'], verified_until: until });
+    const all = await bulkApproveUsers({
+      students: seenNow('u-riya', 'u-meera'),
+      verified_until: until,
+    });
     expect(all.approved).toEqual(['u-riya', 'u-meera']);
+  });
+
+  it('bulk approve skips only the student whose photos changed since they were seen', async () => {
+    as('reception_admin');
+    const batch = seenNow('u-riya', 'u-meera');
+    db.users.find((u) => u.id === 'u-meera')!.id_card_uploaded_at = new Date().toISOString();
+
+    const result = await bulkApproveUsers({
+      students: batch,
+      verified_until: addDays(mockToday(), 100),
+    });
+
+    expect(result.approved).toEqual(['u-riya']);
+    expect(result.skipped).toEqual([{ id: 'u-meera', reason: 'PHOTOS_CHANGED' }]);
+    expect(db.users.find((u) => u.id === 'u-meera')!.verification_status).toBe('PENDING');
   });
 
   it('extends an expired student back to APPROVED', async () => {

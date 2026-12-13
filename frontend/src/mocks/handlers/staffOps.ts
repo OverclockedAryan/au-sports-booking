@@ -188,6 +188,13 @@ function cancelStudentBookings(
   ).bookings;
 }
 
+/** The approver saw other photos than the ones on file now (compared as instants, as the API does). */
+function photosChanged(student: DbUser, seen: string | null | undefined): boolean {
+  if (seen === undefined || seen === null) return false;
+  const current = student.id_card_uploaded_at;
+  return current === null || Date.parse(current) !== Date.parse(seen);
+}
+
 function approveStudent(student: DbUser, until: string, actor: DbUser): void {
   const before = {
     verification_status: student.verification_status,
@@ -505,15 +512,33 @@ export const staffOpsHandlers = [
     const user = requireStaff('review_ids');
     if (user instanceof Response) return user;
     const body = await readJson<Partial<BulkApproveInput>>(request);
-    if (!Array.isArray(body.user_ids)) return invalid('Pick at least one student.');
+    if (!Array.isArray(body.students) || body.students.length === 0) {
+      return invalid('Pick at least one student.');
+    }
     const override = body.verified_until ?? null;
     if (override !== null && (!DATE_RE.test(override) || override < mockToday())) {
       return invalid('The end date must be today or later.');
     }
-    const result: BulkApproveResult = { approved: [], needs_verified_until: [] };
-    for (const id of body.user_ids) {
+    const result: BulkApproveResult = { approved: [], needs_verified_until: [], skipped: [] };
+    // Each student is checked on their own: one student's new photos never block the others.
+    for (const { user_id: id, expected_id_card_uploaded_at: seen } of body.students) {
       const student = findStudent(id);
-      if (!student?.onboarding_complete || student.verification_status === 'APPROVED') continue;
+      if (!student) {
+        result.skipped.push({ id, reason: 'NOT_FOUND' });
+        continue;
+      }
+      if (effectiveStatus(student) === 'APPROVED') {
+        result.skipped.push({ id, reason: 'NOT_PENDING' });
+        continue;
+      }
+      if (photosChanged(student, seen)) {
+        result.skipped.push({ id, reason: 'PHOTOS_CHANGED' });
+        continue;
+      }
+      if (!student.onboarding_complete) {
+        result.skipped.push({ id, reason: 'INCOMPLETE' });
+        continue;
+      }
       const until = override ?? proposedVerifiedUntil().date;
       if (!until) {
         result.needs_verified_until.push(student.id);
@@ -544,6 +569,7 @@ export const staffOpsHandlers = [
       reason_code?: RejectionCode | null;
       reason?: string | null;
       expected_status?: VerificationStatus | null;
+      expected_id_card_uploaded_at?: string | null;
     }>(request);
 
     // A stale click is 409, always against the effective status (an approval past
@@ -559,6 +585,13 @@ export const staffOpsHandlers = [
 
     if (body.status === 'APPROVED') {
       if (current === 'APPROVED') return stale();
+      if (photosChanged(student, body.expected_id_card_uploaded_at)) {
+        return apiError(
+          409,
+          'ID_PHOTOS_CHANGED',
+          'This student has sent new photos since you opened them. Please look again.',
+        );
+      }
       if (!student.onboarding_complete) {
         return apiError(400, 'INVALID_ONBOARDING', "This student hasn't sent ID photos yet.");
       }

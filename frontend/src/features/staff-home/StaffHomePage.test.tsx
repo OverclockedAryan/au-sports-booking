@@ -1,6 +1,6 @@
-import { configure, screen } from '@testing-library/react';
+import { screen } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { VIEW_ONLY_SENTENCE } from '@/auth/roles';
 import { getStaffHome } from '@/lib/api/endpoints';
@@ -13,9 +13,6 @@ import { createTestQueryClient, makeSession, renderRoutes } from '@/test/utils';
 import StaffHomePage from './StaffHomePage';
 
 /* Mock backend at 2:20 PM: 7 IDs waiting, 3 PM games next, "Practice" block at 6 PM. */
-// Multi-step flows against the mock backend; give them room when the whole suite runs in parallel.
-vi.setConfig({ testTimeout: 20_000 });
-configure({ asyncUtilTimeout: 4_000 });
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());

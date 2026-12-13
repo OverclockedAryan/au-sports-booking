@@ -13,7 +13,7 @@ from datetime import date, datetime
 from enum import StrEnum
 from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.models.enums import RejectionCode, VerificationStatus
 from app.schemas.me import MeProgram, MeRejection
@@ -48,11 +48,15 @@ class ApproveStudentRequest(_ResponseModel):
 
     ``verified_until`` overrides the computed date (``null`` = use the computed one);
     ``expected_status`` makes a stale click a ``409`` (the queue always sends ``"PENDING"``).
+    ``expected_id_card_uploaded_at`` is the ``id_card_uploaded_at`` of the photos the approver
+    looked at: if the student has sent new photos since, the approval is ``409 ID_PHOTOS_CHANGED``
+    (the ID checks page always sends it; it must carry a UTC offset).
     """
 
     status: Literal[VerificationStatus.APPROVED]
     verified_until: date | None = None
     expected_status: VerificationStatus | None = None
+    expected_id_card_uploaded_at: AwareDatetime | None = None
 
 
 REASON_MIN_LENGTH = 5

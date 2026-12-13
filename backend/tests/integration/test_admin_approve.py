@@ -5,7 +5,7 @@ install) and checks the response, the stored row, and the one audit row and one 
 """
 
 import uuid
-from datetime import date, timedelta
+from datetime import UTC, date, timedelta
 from typing import Any
 
 import pytest
@@ -277,6 +277,72 @@ async def test_a_stale_expected_status_is_a_conflict(
     assert resp.status_code == 409
     assert resp.json()["error_code"] == "INVALID_STATUS_TRANSITION"
     await _unchanged(db_session, student, S.REVOKED)
+
+
+async def test_the_photos_the_approver_saw_are_still_on_file_so_the_student_is_approved(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    admin = await make_staff(db_session)
+    student = await make_student(db_session, status=S.PENDING)
+    seen = (await client_as(admin).get(f"/api/v1/admin/users/{student.id}")).json()
+
+    resp = await client_as(admin).patch(
+        _url(student),
+        json=_body(
+            expected_status="PENDING",
+            expected_id_card_uploaded_at=seen["id_card_uploaded_at"],
+        ),
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verification_status"] == "APPROVED"
+
+
+async def test_the_same_instant_in_another_offset_still_matches(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    admin = await make_staff(db_session)
+    student = await make_student(db_session, status=S.PENDING)
+    assert student.id_card_uploaded_at is not None
+    as_utc = student.id_card_uploaded_at.astimezone(UTC).isoformat()
+
+    resp = await client_as(admin).patch(
+        _url(student), json=_body(expected_id_card_uploaded_at=as_utc)
+    )
+
+    assert resp.status_code == 200, resp.text
+
+
+@pytest.mark.parametrize("status", [S.PENDING, S.REVOKED, S.EXPIRED])
+async def test_photos_replaced_after_the_approver_saw_them_are_a_conflict(
+    db_session: AsyncSession, client_as: ClientAs, status: VerificationStatus
+) -> None:
+    admin = await make_staff(db_session)
+    student = await make_student(db_session, status=status)
+    assert student.id_card_uploaded_at is not None
+    older = (student.id_card_uploaded_at - timedelta(seconds=1)).isoformat()
+
+    resp = await client_as(admin).patch(
+        _url(student), json=_body(expected_id_card_uploaded_at=older)
+    )
+
+    assert resp.status_code == 409
+    assert resp.json()["error_code"] == "ID_PHOTOS_CHANGED"
+    await _unchanged(db_session, student, status)
+
+
+async def test_a_seen_upload_time_without_an_offset_is_a_validation_error(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    admin = await make_staff(db_session)
+    student = await make_student(db_session, status=S.PENDING)
+
+    resp = await client_as(admin).patch(
+        _url(student), json=_body(expected_id_card_uploaded_at="2026-12-11T14:20:00")
+    )
+
+    assert resp.status_code == 422
+    await _unchanged(db_session, student, S.PENDING)
 
 
 async def test_staff_and_unknown_ids_are_not_found(
