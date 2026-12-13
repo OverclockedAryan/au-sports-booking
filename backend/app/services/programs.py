@@ -23,7 +23,7 @@ from app.models.enums import AuditAction, AuditTarget
 from app.models.program import Program
 from app.models.user import User
 from app.repositories import programs as programs_repo
-from app.schemas.programs import AdminProgram
+from app.schemas.programs import AdminProgram, program_name_key
 from app.services.audit import changed_fields, record_audit
 
 __all__ = [
@@ -74,10 +74,16 @@ def _integrity_as_api_error() -> Iterator[None]:
 async def _assert_name_free(
     session: AsyncSession, name: str, *, exclude_id: int | None = None
 ) -> None:
-    """``409 DUPLICATE_RESOURCE`` if another programme already has ``name`` in any case."""
-    clash = await programs_repo.find_by_name_ignoring_case(session, name, exclude_id=exclude_id)
-    if clash is not None:
-        raise ApiError(409, ErrorCode.DUPLICATE_RESOURCE, duplicate_name_message(clash.name))
+    """``409 DUPLICATE_RESOURCE`` if another programme already has the same name.
+
+    "The same" compares ``program_name_key``: case, Unicode forms, invisible characters and
+    repeated spaces are ignored. Every programme is read (a short list); ``exclude_id`` leaves out
+    the programme being renamed, so it may change the case or spacing of its own name.
+    """
+    key = program_name_key(name)
+    for program in await programs_repo.list_all(session):
+        if program.id != exclude_id and program_name_key(program.name) == key:
+            raise ApiError(409, ErrorCode.DUPLICATE_RESOURCE, duplicate_name_message(program.name))
 
 
 async def list_admin_programs(session: AsyncSession) -> list[AdminProgram]:
@@ -92,7 +98,7 @@ async def create_program(
 ) -> AdminProgram:
     """Add a programme (``name`` already trimmed and checked by the schema) and audit it.
 
-    ``409 DUPLICATE_RESOURCE`` when another programme has the same name in any case.
+    ``409 DUPLICATE_RESOURCE`` when another programme has the same name (``program_name_key``).
     """
     await programs_repo.lock_program_names(session)
     await _assert_name_free(session, name)
@@ -122,9 +128,9 @@ async def update_program(
     """Rename a programme and/or turn it on or off; ``None`` leaves that field as it is.
 
     ``404 NOT_FOUND`` for an unknown id, ``409 DUPLICATE_RESOURCE`` when another programme has
-    the new name in any case (changing only the case of its own name is fine). A body that
-    changes nothing is a ``200`` no-op with no audit row. Never touches ``users``: students on a
-    programme that is turned off keep it.
+    the same name (``program_name_key``; changing only the case of its own name is fine). A
+    body that changes nothing is a ``200`` no-op with no audit row. Never touches ``users``:
+    students on a programme that is turned off keep it.
     """
     await programs_repo.lock_program_names(session)
     program = await programs_repo.get_for_no_key_update(session, program_id)

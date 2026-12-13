@@ -521,16 +521,3 @@ async def test_student_counts_can_be_limited_to_some_programmes(db_session: Asyn
     assert await programs_repo.student_counts(db_session) == {btech.id: 2, imba.id: 1}
     assert await programs_repo.student_counts(db_session, [imba.id, unused.id]) == {imba.id: 1}
     assert await programs_repo.student_counts(db_session, []) == {}
-
-
-async def test_find_by_name_ignoring_case_can_leave_one_programme_out(
-    db_session: AsyncSession,
-) -> None:
-    btech = await make_program(db_session, name="BTech")
-
-    assert await programs_repo.find_by_name_ignoring_case(db_session, "BTECH") == btech
-    assert await programs_repo.find_by_name_ignoring_case(db_session, "B_ech") is None
-    assert (
-        await programs_repo.find_by_name_ignoring_case(db_session, "btech", exclude_id=btech.id)
-        is None
-    )

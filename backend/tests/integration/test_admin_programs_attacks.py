@@ -288,7 +288,7 @@ async def test_an_id_postgresql_cannot_hold_is_422_never_a_500(
 async def test_names_are_stored_exactly_as_plain_text(
     db_session: AsyncSession, client_as: ClientAs, name: str
 ) -> None:
-    """Bound parameters, and ``lower(name) = lower(:name)`` is not a ``LIKE``: no wildcards."""
+    """Bound parameters, and names are compared in Python, never with ``LIKE``: no wildcards."""
     admin = await make_staff(db_session)
     await make_program(db_session, name="BTech")
     client = client_as(admin)
@@ -370,3 +370,64 @@ async def test_a_decomposed_accent_is_stored_composed_and_clashes_with_the_compo
     assert created.json()["name"] == "Caf\u00e9 Studies"
     assert (again.status_code, again.json()["error_code"]) == (409, "DUPLICATE_RESOURCE")
     assert [name for _, name, _ in await _rows(db_session)] == ["Caf\u00e9 Studies"]
+
+
+@pytest.mark.parametrize(
+    ("existing", "typed"),
+    [
+        ("BTech", "\uff22\uff34\uff45\uff43\uff48"),  # fullwidth letters
+        ("B Tech", "B\u00a0Tech"),  # no-break space
+        ("B Tech", "B\u2003Tech"),  # em space
+        ("B Tech", "B  Tech"),  # a page shows two spaces as one
+        ("BTech", "B\u200bTech"),  # zero-width space inside
+        ("BTech", "B\u00adTech"),  # soft hyphen inside
+        ("Fine Arts", "\ufb01ne arts"),  # "fi" ligature
+        ("MSc II", "MSc \u2161"),  # Roman numeral two
+        ("Stra\u00dfe Studies", "STRASSE STUDIES"),  # full case folding
+        ("B\u0130o", "bi\u0307o"),  # dotted capital I folds to i + combining dot above
+    ],
+)
+async def test_names_that_differ_only_in_unicode_form_spacing_or_invisible_marks_are_409(
+    db_session: AsyncSession, client_as: ClientAs, existing: str, typed: str
+) -> None:
+    admin = await make_staff(db_session)
+    taken = await make_program(db_session, name=existing)
+    other = await make_program(db_session, name="Zoology")
+    client = client_as(admin)
+
+    add = await client.post(PATH, json={"name": typed})
+    rename = await client.patch(_url(other), json={"name": typed})
+
+    for resp in (add, rename):
+        assert (resp.status_code, resp.json()["error_code"]) == (409, "DUPLICATE_RESOURCE")
+        assert resp.json()["message"] == (
+            f'There is already a programme called "{existing}". Pick a different name.'
+        )
+    assert await _rows(db_session) == [(taken.id, existing, True), (other.id, "Zoology", True)]
+    assert await _audit_count(db_session) == 0
+
+
+@pytest.mark.parametrize("typed", ["B\u0130O SCIENCES", "b\u0131o sciences"])
+async def test_dotted_and_dotless_i_are_different_letters_whatever_the_database_locale(
+    db_session: AsyncSession, client_as: ClientAs, typed: str
+) -> None:
+    """Names are compared by Unicode case folding in Python, never by the server's ``lower()``."""
+    admin = await make_staff(db_session)
+    await make_program(db_session, name="Bio Sciences")
+
+    resp = await client_as(admin).post(PATH, json={"name": typed})
+
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["name"] == typed
+
+
+async def test_a_programme_may_change_the_spacing_or_form_of_its_own_name(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    admin = await make_staff(db_session)
+    program = await make_program(db_session, name="B Tech")
+
+    resp = await client_as(admin).patch(_url(program), json={"name": "B\u00a0TECH"})
+
+    assert resp.status_code == 200, resp.text
+    assert await _rows(db_session) == [(program.id, "B\u00a0TECH", True)]

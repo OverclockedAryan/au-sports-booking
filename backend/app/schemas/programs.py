@@ -18,6 +18,7 @@ __all__ = [
     "ProgramOut",
     "UpdateProgramRequest",
     "clean_program_name",
+    "program_name_key",
 ]
 
 PROGRAM_NAME_MAX_LENGTH: Final = 80
@@ -61,7 +62,7 @@ def clean_program_name(value: str) -> str:
     Gujarati, Hindi and emoji need them. A control character left inside (a NUL cannot even be
     stored) is refused, not removed. Raises ``ValueError`` (a ``422 VALIDATION_ERROR`` in a
     request body) with a sentence the Programmes page can show. Case is kept as typed;
-    uniqueness ignores it (the service checks).
+    uniqueness compares ``program_name_key`` (the service checks).
     """
     if any(unicodedata.category(ch) == "Cs" or ch in _DIRECTION_CONTROLS for ch in value):
         raise ValueError(NAME_PLAIN_TEXT_MESSAGE)
@@ -73,6 +74,19 @@ def clean_program_name(value: str) -> str:
     if len(name) > PROGRAM_NAME_MAX_LENGTH:
         raise ValueError(NAME_TOO_LONG_MESSAGE)
     return name
+
+
+def program_name_key(name: str) -> str:
+    """What two programme names are compared by: equal keys = the same name (``409``).
+
+    Unicode compatibility forms are folded (NFKC: fullwidth letters, ligatures, no-break and other
+    spaces, Roman numerals), then case (full case folding: ``"Stra\u00dfe"`` = ``"STRASSE"``,
+    and ``"\u0130"`` folds to ``"i"`` + combining dot, so dotted and dotless i stay different
+    letters), invisible characters are left out and every run of spaces counts as one (a page
+    shows them the same). Computed in Python, so it never depends on the database locale.
+    """
+    folded = unicodedata.normalize("NFKC", unicodedata.normalize("NFKC", name).casefold())
+    return " ".join("".join(ch for ch in folded if not _is_invisible(ch)).split())
 
 
 type ProgramName = Annotated[StrictStr, AfterValidator(clean_program_name)]

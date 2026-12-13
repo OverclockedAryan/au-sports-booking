@@ -11,6 +11,7 @@ from app.schemas.programs import (
     CreateProgramRequest,
     UpdateProgramRequest,
     clean_program_name,
+    program_name_key,
 )
 from app.services.programs import duplicate_name_message
 
@@ -90,6 +91,44 @@ def test_clean_program_name_trims_invisible_edges_and_composes(raw: str, clean: 
 def test_clean_program_name_refuses_invisible_or_reordered_names(raw: str, message: str) -> None:
     with pytest.raises(ValueError, match=message):
         clean_program_name(raw)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("BTech", "btech"),
+        ("BTech", "BTECH"),
+        ("BTech", "\uff22\uff34\uff45\uff43\uff48"),  # fullwidth
+        ("B Tech", "B\u00a0tech"),  # no-break space
+        ("B Tech", "B \u3000 Tech"),  # spaces of any kind and number count as one
+        ("BTech", "B\u200b\u200cTe\u2060ch"),  # invisible characters are left out
+        ("BTech", "BT\u3164ech"),  # a blank letter too
+        ("Fine Arts", "\ufb01ne arts"),
+        ("MSc II", "msc \u2161"),
+        ("Stra\u00dfe", "STRASSE"),
+        ("Caf\u00e9", "CAFE\u0301"),
+        ("\u0391\u03b8\u03ae\u03bd\u03b1", "\u03b1\u03b8\u03b7\u0301\u03bd\u03b1"),  # Greek
+        ("B\u0130o", "bi\u0307o"),
+    ],
+)
+def test_program_name_key_matches_names_a_page_would_show_the_same(a: str, b: str) -> None:
+    assert program_name_key(a) == program_name_key(b)
+
+
+@pytest.mark.parametrize(
+    ("a", "b"),
+    [
+        ("BTech", "B.Tech"),
+        ("BTech", "B Tech"),  # a space where there was none is a different name
+        ("Bio", "B\u0130o"),  # dotted capital I
+        ("Bio", "B\u0131o"),  # dotless small i
+        ("Cafe", "Caf\u00e9"),
+        ("B_ech", "BTech"),  # no wildcards
+        ("BTech", "\u0412Tech"),  # Cyrillic Ve: look-alike letters are not folded
+    ],
+)
+def test_program_name_key_keeps_different_letters_apart(a: str, b: str) -> None:
+    assert program_name_key(a) != program_name_key(b)
 
 
 def test_the_limit_is_80_and_fits_the_column() -> None:

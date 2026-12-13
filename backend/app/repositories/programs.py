@@ -13,8 +13,9 @@ from app.models.user import User
 PROGRAM_NAMES_LOCK_KEY: Final = 0x50524F47
 """``pg_advisory_xact_lock`` key that serialises programme writes ("PROG" in ASCII hex).
 
-``uq_programs_name`` compares names exactly; the "same name in any case" check is a read, so two
-writes must not run it at the same time. The seed uses a different key (``0x5EED``).
+``uq_programs_name`` compares names exactly; the "same name" check (``program_name_key``) is a
+read of every programme, so two writes must not run it at the same time. The seed uses a
+different key (``0x5EED``).
 """
 _LOCK_PROGRAM_NAMES = text("SELECT pg_advisory_xact_lock(:key)")
 
@@ -26,7 +27,10 @@ async def list_active(session: AsyncSession) -> list[Program]:
 
 
 async def list_all(session: AsyncSession) -> list[Program]:
-    """Every programme, active or not, ordered by name (then id)."""
+    """Every programme, active or not, ordered by name (then id).
+
+    Also the read behind the duplicate-name check (a few dozen rows), under the advisory lock.
+    """
     stmt = select(Program).order_by(Program.name, Program.id)
     return list((await session.scalars(stmt)).all())
 
@@ -58,20 +62,6 @@ async def get_for_no_key_update(session: AsyncSession, program_id: int) -> Progr
         .execution_options(populate_existing=True)
     )
     return (await session.execute(stmt)).scalar_one_or_none()
-
-
-async def find_by_name_ignoring_case(
-    session: AsyncSession, name: str, *, exclude_id: int | None = None
-) -> Program | None:
-    """A programme whose name equals ``name`` ignoring case (PostgreSQL ``lower()``), or ``None``.
-
-    ``exclude_id`` leaves out the programme being renamed, so changing only the case of its own
-    name is not a clash.
-    """
-    stmt = select(Program).where(func.lower(Program.name) == func.lower(name))
-    if exclude_id is not None:
-        stmt = stmt.where(Program.id != exclude_id)
-    return (await session.scalars(stmt.order_by(Program.id).limit(1))).first()
 
 
 async def add(session: AsyncSession, *, name: str, is_active: bool) -> Program:
