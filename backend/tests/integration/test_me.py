@@ -37,6 +37,7 @@ DEFAULT_SETTINGS = {
     "no_show_after_mins": 10,
     "default_daily_quota": 1,
     "walk_in_cutoff_mins": 15,
+    "verification_validity_months": 6,
 }
 
 # permissions.md §4, effective matrix with the default id_approver_roles; sorted, as sent.
@@ -318,7 +319,8 @@ async def test_a_settings_change_shows_on_the_next_call(
             "slot_duration_mins = 45, block_granularity_mins = 30, max_block_series_days = 90, "
             "quota_scope = 'per_court', max_courts_per_day = 2, enable_self_cancellation = false, "
             "self_cancel_cutoff_mins = 0, advance_booking_days = 1, no_show_after_mins = 5, "
-            "default_daily_quota = 3, walk_in_cutoff_mins = 20 WHERE id = 1"
+            "default_daily_quota = 3, walk_in_cutoff_mins = 20, "
+            "verification_validity_months = 12 WHERE id = 1"
         )
     )
 
@@ -336,6 +338,7 @@ async def test_a_settings_change_shows_on_the_next_call(
         "no_show_after_mins": 5,
         "default_daily_quota": 3,
         "walk_in_cutoff_mins": 20,
+        "verification_validity_months": 12,
     }
 
 
@@ -472,3 +475,21 @@ async def test_verified_until_today_is_still_approved(
     )
 
     assert (await _get_me(client_as(student)))["verification_status"] == "APPROVED"
+
+
+@pytest.mark.parametrize("months", [1, 60])
+@pytest.mark.parametrize(
+    "role", [Role.STUDENT, Role.SUPER_ADMIN, Role.RECEPTION_ADMIN, Role.VIEW_ONLY]
+)
+async def test_every_role_reads_the_renewal_period(
+    db_session: AsyncSession, make_user: MakeUser, client_as: ClientAs, role: Role, months: int
+) -> None:
+    """Student copy ("renew every N months") follows Booking rules (#148, PR #185 decision 1)."""
+    await db_session.execute(
+        text("UPDATE system_settings SET verification_validity_months = :m WHERE id = 1"),
+        {"m": months},
+    )
+
+    body = await _get_me(client_as(await make_user(role=role)))
+
+    assert body["settings"]["verification_validity_months"] == months

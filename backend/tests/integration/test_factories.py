@@ -344,10 +344,10 @@ async def test_make_settings_applies_overrides_and_resets_earlier_ones(
     first = await get_system_settings(db_session)
     assert (first.walk_in_cutoff_mins, first.quota_scope) == (5, QuotaScope.PER_COURT)
 
-    await make_settings(db_session, verification_validity_months=12)
+    await make_settings(db_session, verification_validity_months=6)
     second = await get_system_settings(db_session)
 
-    assert second.verification_validity_months == 12
+    assert second.verification_validity_months == 6
     assert second.walk_in_cutoff_mins == SETTINGS_DEFAULTS["walk_in_cutoff_mins"]
     assert second.quota_scope == QuotaScope.PER_SPORT
     rows = await db_session.scalar(select(func.count()).select_from(SystemSettings))

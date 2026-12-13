@@ -32,7 +32,10 @@ class _ResponseModel(BaseModel):
 
 
 class MeProgram(_ResponseModel):
-    """The student's programme, kept even after a Super admin deactivates it (a name only)."""
+    """The student's programme, kept even after a Super admin deactivates it.
+
+    A name only: programmes have no length since ADR-012 (#148).
+    """
 
     id: int
     name: str
@@ -55,7 +58,8 @@ class MeSettings(_ResponseModel):
 
     The api-design.md fields, including ``max_block_series_days`` (Block courts, for Reception
     admins who cannot read ``GET /admin/settings``), plus ``default_daily_quota`` (Profile &
-    rules, S12) and ``walk_in_cutoff_mins`` (Profile & rules and the confirm sheet).
+    rules, S12), ``walk_in_cutoff_mins`` (Profile & rules and the confirm sheet) and
+    ``verification_validity_months`` (the "renew every 6 months" copy on Profile and re-verify).
     """
 
     opening_time: HhMm
@@ -74,6 +78,8 @@ class MeSettings(_ResponseModel):
     no_show_after_mins: int
     default_daily_quota: int
     walk_in_cutoff_mins: int
+    # Everyone renews their ID check every this many months (ADR-012; 6 by default).
+    verification_validity_months: int
 
 
 class MeResponse(_ResponseModel):

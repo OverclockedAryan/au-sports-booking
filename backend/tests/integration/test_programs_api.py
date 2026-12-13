@@ -101,8 +101,8 @@ async def test_each_item_has_only_id_and_name(
 
     resp = await client_as(await make_staff(db_session)).get(PATH)
 
-    # Names only: programmes carry no length (ADR-012, #148).
-    assert all(set(item) == {"id", "name"} for item in resp.json())
+    # ADR-012 / #148: no programme length.
+    assert resp.json() and all(set(item) == {"id", "name"} for item in resp.json())
 
 
 async def test_query_parameters_cannot_reveal_inactive_programmes(

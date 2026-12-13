@@ -1,6 +1,6 @@
 """Student verification rules in one place (business-rules.md Rule 5; ADR-002, ADR-003, ADR-012).
 
-This module owns five things and nothing else owns them:
+This module owns four things and nothing else owns them:
 
 * the allowed ``verification_status`` changes (``TRANSITIONS``, ``assert_transition``), which every
   endpoint or job that writes the status calls before it writes;
@@ -8,10 +8,7 @@ This module owns five things and nothing else owns them:
 * the status a student has *today*, including an expiry the nightly sweep has not recorded yet
   (``effective_status``);
 * the "approved and not expired" guard for booking (``assert_verified_student``,
-  ``assert_can_book`` and, for routes, ``app.auth.verified.require_verified_student``);
-* the ``verified_until`` an approval stores (``compute_verified_until``: approval date +
-  ``verification_validity_months``, 6 by default, ADR-012; ``resolve_verified_until`` when the
-  approver may type a date instead).
+  ``assert_can_book`` and, for routes, ``app.auth.verified.require_verified_student``).
 
 It is plain functions over a ``User`` row: no database access, no commit, no clock except the
 ``today`` default, so it is cheap to call under a row lock and easy to test. Writing the
@@ -43,11 +40,11 @@ __all__ = [
     "MAX_VERIFIED_UNTIL_YEARS",
     "TRANSITIONS",
     "ResolvedVerifiedUntil",
+    "VerifiedUntilProposal",
     "add_months",
     "assert_can_book",
     "assert_transition",
     "assert_verified_student",
-    "assert_verified_until_in_range",
     "compute_verified_until",
     "effective_status",
     "is_allowed_transition",
@@ -223,6 +220,13 @@ MAX_VERIFIED_UNTIL_YEARS: Final = 10
 EXPIRY_OUT_OF_RANGE_MESSAGE: Final = "Pick an expiry date from today to 10 years ahead."
 
 
+class VerifiedUntilProposal(NamedTuple):
+    """The ``verified_until`` an approval with no typed date stores, and where it comes from."""
+
+    verified_until: date
+    source: ProposedUntilSource
+
+
 class ResolvedVerifiedUntil(NamedTuple):
     """The date an approval stores and where it came from (``validity_months`` | ``manual``)."""
 
@@ -233,8 +237,7 @@ class ResolvedVerifiedUntil(NamedTuple):
 def add_months(start: date, months: int) -> date:
     """``start`` plus ``months`` calendar months, clamped to the month's last day.
 
-    31 Jan + 1 month is 28 (or 29) Feb, and 31 Aug + 6 months is 28 (or 29) Feb, never a day in
-    March; no external date library is needed.
+    31 Jan + 1 month is 28 (or 29) Feb; no external date library is needed.
     """
     year, month_index = divmod(start.month - 1 + months, 12)
     year += start.year
@@ -242,39 +245,32 @@ def add_months(start: date, months: int) -> date:
     return date(year, month, min(start.day, calendar.monthrange(year, month)[1]))
 
 
-def compute_verified_until(settings: SystemSettings, approved_on: date) -> date:
-    """The ``verified_until`` an approval on ``approved_on`` (an IST date) gets by default.
+def compute_verified_until(settings: SystemSettings, today: date) -> VerifiedUntilProposal:
+    """The ``verified_until`` an approval on ``today`` (IST) gets by default (ADR-012; #46, #148).
 
-    ``approved_on`` plus ``settings.verification_validity_months`` calendar months, clamped to the
-    end of the month (``add_months``): with the default 6, 12 Dec gives 12 Jun and 31 Aug gives
-    28 Feb (29 Feb in a leap year). ADR-012: everyone renews every 6 months; programme length,
-    admission year and the academic year end never take part. Pure: no database, no clock.
+    Pure: no database access. It is ``today`` plus ``settings.verification_validity_months``
+    (1..60, 6 by default, never ``NULL``) calendar months with the end-of-month clamp, so an
+    approval on 31 Aug lasts until 28 Feb (29 Feb in a leap year). Programme length and an
+    academic year end are never used.
     """
-    return add_months(approved_on, settings.verification_validity_months)
-
-
-def assert_verified_until_in_range(value: date, today: date) -> None:
-    """Raise ``400 VERIFICATION_EXPIRY_REQUIRED`` unless ``today <= value <= today + 10 years``.
-
-    The check for a ``verified_until`` an ID approver types by hand (approve, bulk approve,
-    ``PATCH /admin/users/{id}/verification``).
-    """
-    if value < today or value > add_months(today, 12 * MAX_VERIFIED_UNTIL_YEARS):
-        raise ApiError(400, ErrorCode.VERIFICATION_EXPIRY_REQUIRED, EXPIRY_OUT_OF_RANGE_MESSAGE)
+    return VerifiedUntilProposal(
+        add_months(today, settings.verification_validity_months),
+        ProposedUntilSource.VALIDITY_MONTHS,
+    )
 
 
 def resolve_verified_until(
-    requested: date | None, settings: SystemSettings, today: date
+    requested: date | None, proposal: VerifiedUntilProposal, today: date
 ) -> ResolvedVerifiedUntil:
-    """The date an approval on ``today`` stores, and its source for the audit row.
+    """The date to store: the approver's ``requested`` date, else the computed ``proposal``.
 
-    The approver's ``requested`` date (``manual``; checked by ``assert_verified_until_in_range``)
-    wins; without one it is ``compute_verified_until(settings, today)`` (``validity_months``).
-    There is always a date: no approval ever waits for an expiry rule.
+    A requested date must be from ``today`` to ten years ahead (end-of-month clamp, so from
+    29 Feb the last day is 28 Feb ten years on); anything else raises
+    ``400 VERIFICATION_EXPIRY_REQUIRED`` "Pick an expiry date from today to 10 years ahead.".
+    With no requested date the proposal is always used.
     """
     if requested is not None:
-        assert_verified_until_in_range(requested, today)
+        if requested < today or requested > add_months(today, 12 * MAX_VERIFIED_UNTIL_YEARS):
+            raise ApiError(400, ErrorCode.VERIFICATION_EXPIRY_REQUIRED, EXPIRY_OUT_OF_RANGE_MESSAGE)
         return ResolvedVerifiedUntil(requested, MANUAL_SOURCE)
-    return ResolvedVerifiedUntil(
-        compute_verified_until(settings, today), ProposedUntilSource.VALIDITY_MONTHS.value
-    )
+    return ResolvedVerifiedUntil(proposal.verified_until, proposal.source.value)

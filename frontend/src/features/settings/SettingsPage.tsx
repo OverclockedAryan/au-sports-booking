@@ -17,23 +17,7 @@ type Key = keyof SettingsPatch;
 /** Keys that belong to one sentence count as one changed rule. */
 const RULE_OF: Partial<Record<Key, string>> = {
   closing_time: 'opening_time',
-  academic_year_end_day: 'academic_year_end_month',
 };
-
-const MONTHS = [
-  'January',
-  'February',
-  'March',
-  'April',
-  'May',
-  'June',
-  'July',
-  'August',
-  'September',
-  'October',
-  'November',
-  'December',
-];
 
 const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
 
@@ -42,13 +26,14 @@ function numberOptions(
   values: readonly number[],
   current: number | null,
   label: (n: number) => string,
-  notSetLabel?: string,
+  /** Label of the extra empty option (`null`, e.g. "any number of"); none when left out. */
+  emptyLabel?: string,
 ): PillOption[] {
   const list = [...values];
   if (current !== null && !list.includes(current)) list.push(current);
   list.sort((a, b) => a - b);
   return [
-    ...(notSetLabel !== undefined ? [{ value: '', label: notSetLabel }] : []),
+    ...(emptyLabel !== undefined ? [{ value: '', label: emptyLabel }] : []),
     ...list.map((n) => ({ value: String(n), label: label(n) })),
   ];
 }
@@ -83,12 +68,16 @@ function Section({
 }
 
 /**
- * AD08 — Booking rules (Super admin). Every rule is a sentence with its value in a pill; unset
- * values show an amber "Not set yet"; the sticky save bar appears only when something changed.
+ * AD08 — Booking rules (Super admin). Every rule is a sentence with its value in a pill; the
+ * sticky save bar appears only when something changed.
  */
 /** Under the opening-hours sentence (schedule changes are recorded with when they take effect). */
 export const HOURS_HELP =
   'New hours count from the moment you save. Usage numbers on History keep the hours that applied on each day.';
+
+/** Under "Approved access lasts" (ADR-012: the same period for everyone, no programme end date). */
+export const RENEWAL_HELP =
+  'Then everyone renews their ID check: they send new ID photos and staff check they are still at AU. The programme makes no difference. Staff can pick a different end date for one student when approving.';
 
 export default function SettingsPage() {
   const settings = useSettings();
@@ -183,9 +172,6 @@ export default function SettingsPage() {
   const lateExample = `Example: a ${clock(14 * 60)}–${clock(14 * 60 + slot)} PM game can still be booked until ${clock(14 * 60 + slot - value.walk_in_cutoff_mins)} PM.`;
   const minutes = (n: number) => (n === 0 ? 'right' : plural(n, 'minute'));
   const approverValue = value.id_approver_roles.includes('reception_admin') ? 'both' : 'super';
-  const monthDays = value.academic_year_end_month
-    ? new Date(Date.UTC(2025, value.academic_year_end_month, 0)).getUTCDate()
-    : 31;
 
   return (
     <div>
@@ -401,62 +387,18 @@ export default function SettingsPage() {
             />
           </RuleSentence>
 
-          <RuleSentence help="Until this is set, staff choose an end date each time they approve. Options: a number of months, or until the end of the student's programme (below). If both are set, the earlier date wins.">
+          <RuleSentence help={RENEWAL_HELP}>
             <span>Approved access lasts</span>
             <PillSelect
               label="Approved access lasts"
-              value={
-                value.verification_validity_months === null
-                  ? ''
-                  : String(value.verification_validity_months)
-              }
+              value={String(value.verification_validity_months)}
               options={numberOptions(
                 [3, 6, 9, 12, 18, 24],
                 value.verification_validity_months,
                 (n) => plural(n, 'month'),
-                'Not set yet',
               )}
-              onChange={(v) => set('verification_validity_months', toNumber(v))}
-              notSet={value.verification_validity_months === null}
+              onChange={(v) => set('verification_validity_months', Number(v))}
               changed={isChanged('verification_validity_months')}
-            />
-          </RuleSentence>
-
-          <RuleSentence help="Access then ends on this date in the year the student's programme finishes (admission year + programme length).">
-            <span>Or until the end of their programme — the academic year ends on</span>
-            {value.academic_year_end_month !== null && (
-              <PillSelect
-                label="Academic year ends: day"
-                value={String(value.academic_year_end_day ?? monthDays)}
-                options={Array.from({ length: monthDays }, (_, i) => ({
-                  value: String(i + 1),
-                  label: String(i + 1),
-                }))}
-                onChange={(v) => set('academic_year_end_day', Number(v))}
-                changed={isChanged('academic_year_end_day')}
-              />
-            )}
-            <PillSelect
-              label="Academic year ends: month"
-              value={
-                value.academic_year_end_month === null ? '' : String(value.academic_year_end_month)
-              }
-              options={[
-                { value: '', label: 'Not set yet' },
-                ...MONTHS.map((m, i) => ({ value: String(i + 1), label: m })),
-              ]}
-              onChange={(v) => {
-                const month = toNumber(v);
-                set('academic_year_end_month', month);
-                if (month === null) set('academic_year_end_day', null);
-                else {
-                  const days = new Date(Date.UTC(2025, month, 0)).getUTCDate();
-                  const day = value.academic_year_end_day;
-                  set('academic_year_end_day', day === null || day > days ? days : day);
-                }
-              }}
-              notSet={value.academic_year_end_month === null}
-              changed={isChanged('academic_year_end_month')}
             />
           </RuleSentence>
 

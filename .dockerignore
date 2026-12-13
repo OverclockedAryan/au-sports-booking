@@ -1,0 +1,17 @@
+# The nginx build context is the repository root. Send only its Dockerfile and frontend inputs;
+# keep the deployment .env, git history, backend files, caches and unrelated docs out of the build.
+**
+!frontend/
+!frontend/**
+frontend/.env*
+frontend/**/.env*
+frontend/node_modules/
+frontend/**/node_modules/
+frontend/dist/
+frontend/**/dist/
+!deploy/
+!deploy/nginx/
+!deploy/nginx/Dockerfile
+!deploy/nginx/nginx.conf
+!deploy/nginx/conf.d/
+!deploy/nginx/conf.d/default.conf

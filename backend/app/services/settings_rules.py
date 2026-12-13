@@ -87,10 +87,10 @@ class IntRule:
         return self.low <= value <= self.high and value % self.step == 0
 
 
-# The limits of every whole-number setting. All but no_show_after_mins >= 0 and the lower bound of
-# verification_validity_months (ADR-012; its CHECK allows 1..120) are proposals from #69
-# (docs/06-open-items.md has no values for them); they must stay at least as strict as the CHECKs
-# in database.md.
+# The limits of every whole-number setting. All but no_show_after_mins >= 0 and
+# verification_validity_months 1..60 (ADR-012; the same range as its CHECK
+# ck_system_settings_validity_months_range) are proposals from #69 (docs/06-open-items.md has no
+# values for them); they must stay at least as strict as the CHECKs in database.md.
 _BLOCK_STEPS: Final = (5, 10, 15, 20, 30, 60)
 INT_RULES: Final[Mapping[str, IntRule]] = MappingProxyType(
     {
@@ -203,11 +203,11 @@ def invalid_settings(field_errors: Mapping[str, str]) -> ApiError:
 def validate_id_approver_roles(value: object) -> list[str]:
     """Return ``value`` as the list to store in ``system_settings.id_approver_roles``.
 
-    Valid: a list of distinct strings, each ``super_admin`` or ``reception_admin``, that includes
-    ``super_admin`` (so ID checks can never be left without an approver). Anything else, including
-    an empty list, a repeated role, another role, a different spelling or a non-list, raises
-    ``400 INVALID_SETTINGS``. The same rule backs the database as
-    ``ck_system_settings_id_approver_roles_valid``.
+    Valid: a list or tuple of distinct strings, each ``super_admin`` or ``reception_admin``, that
+    includes ``super_admin`` (so ID checks can never be left without an approver). Anything else
+    is rejected with ``400 INVALID_SETTINGS``: an empty list, a repeated role, another role, a
+    different spelling, and any value that is not a list or tuple. The same rule backs the
+    database as ``ck_system_settings_id_approver_roles_valid``.
 
     The result is in ``ID_APPROVER_ROLE_CHOICES`` order (``super_admin`` first), whatever order the
     caller sent, so the same choice is always stored (and audited) the same way.

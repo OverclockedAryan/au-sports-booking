@@ -1,4 +1,4 @@
-"""Academic programmes students pick from at onboarding; names only (ADR-012)."""
+"""Academic programmes: the list a student picks from at onboarding (names only, ADR-012)."""
 
 from sqlalchemy import String, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
@@ -7,10 +7,9 @@ from app.db.base import Base
 
 
 class Program(Base):
-    """A programme (BTech, IMBA, ...) on the onboarding list; managed by Super admins.
+    """A programme (BTech, IMBA, ...); managed by Super admins.
 
-    Informational only: the programme never drives verification expiry, which is a fixed renewal
-    period (``system_settings.verification_validity_months``, ADR-012).
+    It has no length: ``verified_until`` never depends on the programme (ADR-012, #148).
     """
 
     __tablename__ = "programs"

@@ -69,8 +69,8 @@ def dev_email(local_part: str) -> str:
     return f"{DEV_EMAIL_PREFIX}{local_part}{AU_EMAIL_DOMAIN}"
 
 
-# Sample only: a Super admin enters the real list on Programmes. Names only, no length (ADR-012).
-# (name, is_active)
+# Sample only: the real list is pending. Programmes are names only and never affect expiry
+# (ADR-012, #148). (name, is_active)
 SAMPLE_PROGRAMS: Final[tuple[tuple[str, bool], ...]] = (
     ("BTech", True),
     ("BSc", True),
