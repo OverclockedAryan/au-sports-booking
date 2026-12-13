@@ -11,6 +11,7 @@ from typing import Annotated, Any, cast
 
 import httpx
 import pytest
+from alembic.script import ScriptDirectory
 from fastapi import Depends, FastAPI
 from sqlalchemy import CheckConstraint, DefaultClause
 from sqlalchemy.dialects import postgresql
@@ -28,6 +29,7 @@ from app.repositories.system_settings import (
     get_system_settings,
     get_system_settings_for_update,
 )
+from tests.conftest import make_alembic_config
 
 TABLE = Base.metadata.tables["system_settings"]
 _PG = postgresql.dialect()  # type: ignore[no-untyped-call]
@@ -190,6 +192,15 @@ def test_approver_roles_check_allows_only_the_frontend_roles() -> None:
     allowed = set(re.findall(r"'([^']*)'", _check_sql("id_approver_roles_valid")))
     assert allowed == FRONTEND_APPROVER_ROLES
     assert allowed == {Role.SUPER_ADMIN.value, Role.RECEPTION_ADMIN.value}
+
+
+def test_approver_roles_check_matches_migration_0012() -> None:
+    """Autogenerate (``alembic check``) never compares CHECK text, so pin the model's CHECK to the
+    one migration 0012 creates."""
+    script = ScriptDirectory.from_config(make_alembic_config("postgresql+asyncpg://unused/x_test"))
+    revision = script.get_revision("0012")
+    assert revision is not None
+    assert _check_sql("id_approver_roles_valid") == revision.module.NEW_CHECK
 
 
 # --- Model helpers ------------------------------------------------------------------------
