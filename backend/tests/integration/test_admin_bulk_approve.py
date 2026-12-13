@@ -128,6 +128,35 @@ async def test_waiting_students_are_approved_with_their_own_audit_row_and_email(
     assert uuid.UUID(batch_ids.pop())  # one shared batch id, a UUID
 
 
+async def test_the_activity_log_shows_each_bulk_approval_as_one(
+    db_session: AsyncSession, client_as: ClientAs, frozen_time: FreezeTime
+) -> None:
+    """``GET /admin/audit-logs`` reads a bulk row as a bulk approval (logging.md "Reading the
+    Activity log": bulk adds "bulk approval"); a single approval keeps the plain sentence."""
+    frozen_time("2026-12-12T10:00:00+05:30")
+    approver = await make_staff(db_session, role=Role.RECEPTION_ADMIN, full_name="Ravi Kumar")
+    owner = await make_staff(db_session, full_name="Sonia Mehta")
+    in_batch = await make_student(db_session, status=S.PENDING, full_name="Riya Shah")
+    alone = await make_student(db_session, status=S.PENDING, full_name="Aarav Patel")
+
+    bulk = await client_as(approver).post(URL, json=_body(in_batch))
+    single = await client_as(approver).patch(
+        f"/api/v1/admin/users/{alone.id}/status", json={"status": "APPROVED"}
+    )
+    log = await client_as(owner).get(
+        "/api/v1/admin/audit-logs", params={"action_type": "ID_APPROVED"}
+    )
+
+    assert (bulk.status_code, single.status_code, log.status_code) == (200, 200, 200), log.text
+    summaries = {item["target_id"]: item["summary"] for item in log.json()["items"]}
+    assert summaries == {
+        str(in_batch.id): (
+            "Ravi Kumar approved Riya Shah's ID (bulk approval, can book until 12 Jun 2027)"
+        ),
+        str(alone.id): "Ravi Kumar approved Aarav Patel's ID (can book until 12 Jun 2027)",
+    }
+
+
 async def test_a_mixed_batch_puts_each_id_in_the_right_list_in_request_order(
     db_session: AsyncSession, client_as: ClientAs
 ) -> None:

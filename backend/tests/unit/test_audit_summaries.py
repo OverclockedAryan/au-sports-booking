@@ -463,6 +463,28 @@ def test_time_and_date_words() -> None:
             {"after": {"verified_until": "end of term"}},
             "Sonia Mehta approved Riya Shah's ID (can book until end of term)",
         ),
+        # Bulk approval (#41) writes ID_APPROVED with details.bulk = true and a batch_id.
+        (
+            AuditAction.ID_APPROVED,
+            {"after": {"verified_until": "2027-06-11"}, "bulk": True, "batch_id": "b"},
+            "Sonia Mehta approved Riya Shah's ID (bulk approval, can book until 11 Jun 2027)",
+        ),
+        (
+            AuditAction.ID_APPROVED,
+            {"bulk": True},
+            "Sonia Mehta approved Riya Shah's ID (bulk approval)",
+        ),
+        # Only a real JSON true counts; anything else reads as a single approval.
+        (
+            AuditAction.ID_APPROVED,
+            {"after": {"verified_until": "2027-06-11"}, "bulk": "true"},
+            "Sonia Mehta approved Riya Shah's ID (can book until 11 Jun 2027)",
+        ),
+        (
+            AuditAction.ID_APPROVED,
+            {"after": {"verified_until": "2027-06-11"}, "bulk": 1},
+            "Sonia Mehta approved Riya Shah's ID (can book until 11 Jun 2027)",
+        ),
         # Only the new name or role known (an old row without "before").
         (
             AuditAction.SPORT_UPDATED,
