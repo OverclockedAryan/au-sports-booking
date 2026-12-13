@@ -17,7 +17,7 @@ import { useSession } from '@/auth/useSession';
 import { Avatar, Button, Card, Skeleton, Tag } from '@/components/ui';
 import { useQuota, useSports } from '@/lib/api/queries';
 import type { Me } from '@/lib/api/types';
-import { ID_CHECK_RENEWAL_MONTHS } from '@/lib/constants';
+import { renewalEvery } from '@/lib/renewal';
 import { formatLongDate } from '@/lib/time';
 import { bookingRules, type RuleId } from './bookingRules';
 
@@ -111,7 +111,7 @@ function IdCheckCard({ me }: { me: Me }) {
       </dl>
       {/* TODO(contract): expiry_reminder_days isn't in GET /me settings, so no day count here. */}
       <p className="mt-3 text-[0.9375rem] text-slate">
-        Everyone renews their ID check every {ID_CHECK_RENEWAL_MONTHS} months.
+        Everyone renews their ID check {renewalEvery(me.settings.verification_validity_months)}.
         {me.verified_until && " We'll email you a reminder before yours ends."}
       </p>
     </Card>

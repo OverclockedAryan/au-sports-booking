@@ -89,6 +89,47 @@ describe('ReverifyPage (S13)', () => {
   });
 });
 
+describe('ReverifyPage renewal period (ADR-012, from GET /me settings)', () => {
+  function renderWithPeriod(months: unknown) {
+    const base = makeMe();
+    return renderAt(
+      '/reverify',
+      <ReverifyPage />,
+      makeMe({
+        verification_status: 'EXPIRED',
+        verified_until: '2027-06-30',
+        settings: { ...base.settings, verification_validity_months: months as number },
+      }),
+    );
+  }
+
+  it.each([
+    [3, 'every 3 months'],
+    [1, 'every 1 month'],
+  ])('says the configured period: %s -> "%s"', (months, words) => {
+    renderWithPeriod(months);
+    expect(
+      screen.getByText(
+        new RegExp(
+          `Everyone renews their ID check ${words}, so courts stay for current AU students`,
+        ),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['0', 0],
+    ['61', 61],
+    ['a float', 2.5],
+    ['a string', '3'],
+  ])('falls back to 6 months when the period is %s', (_label, months) => {
+    renderWithPeriod(months);
+    expect(screen.getByText(/Everyone renews their ID check every 6 months,/)).toBeInTheDocument();
+  });
+});
+
 describe('ReverifyPage cancelled bookings', () => {
   it('uses expired_on and names cancelled bookings only when there are some', () => {
     const base = { verification_status: 'EXPIRED' as const, verified_until: '2027-06-30' };

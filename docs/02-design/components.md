@@ -50,7 +50,7 @@
 | `<ConsentCheckbox>` | Required: "I agree that AU sports staff can keep these photos to confirm who I am. They are never shown to other students." | `checked` | S3 |
 | `<StatusTimeline>` | Waiting screen: Sent → Sports office checks (usually within 1 working day) → You can book, plus "We'll email you". | `status` | S4 |
 | `<RejectedNotice>` | Quotes the staff reason, gives fix tips, and one button back to the photos step. | `reason` | S11 |
-| `<ReverifyNotice>` | "Time to re-check your ID": expiry date, that everyone renews their ID check every 6 months ([ADR-012](../05-decisions/ADR-012-six-month-renewal.md)), what happened to future bookings, and a button into the pre-filled re-verify flow. | `verifiedUntil`, `cancelledCount` | S13 |
+| `<ReverifyNotice>` | "Time to re-check your ID": expiry date, that everyone renews their ID check every N months (`verification_validity_months` from `GET /me` settings, 6 by default; "every 1 month" for one; 6 if the value is missing or not a whole number from 1 to 60 — [ADR-012](../05-decisions/ADR-012-six-month-renewal.md)), what happened to future bookings, and a button into the pre-filled re-verify flow. | `verifiedUntil`, `cancelledCount` | S13 |
 
 ## 5. Staff: Home & Today
 | Component | Purpose | Key props / states | Used in |

@@ -55,6 +55,8 @@ export interface Program {
  * `settings` embedded in `GET /me` — exactly the api-design.md list. `max_block_series_days` is
  * added by #174 (Block courts for Reception admins, who can't read `GET /admin/settings`); it is
  * optional until that lands, and the block form falls back to the documented default.
+ * `verification_validity_months` (#148, ADR-012) is for the student "renews every N months" copy;
+ * read it through `renewalMonths()` / `renewalEvery()`, which fall back to 6.
  */
 export type PublicSettings = Partial<Pick<Settings, 'max_block_series_days'>> &
   Pick<
@@ -71,6 +73,7 @@ export type PublicSettings = Partial<Pick<Settings, 'max_block_series_days'>> &
     | 'no_show_after_mins'
     | 'default_daily_quota'
     | 'walk_in_cutoff_mins'
+    | 'verification_validity_months'
   >;
 
 /** `GET /me` — the signed-in user. */

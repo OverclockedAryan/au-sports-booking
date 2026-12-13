@@ -100,6 +100,56 @@ describe('ProfilePage (S12)', () => {
   });
 });
 
+describe('ProfilePage — renewal period from GET /me (ADR-012)', () => {
+  function renderWithPeriod(months: unknown, verifiedUntil: string | null = '2027-06-30') {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(queryKeys.quota.byDate(), quota([2, 2]));
+    queryClient.setQueryData(queryKeys.sports, SPORTS);
+    const me = makeMe({
+      verified_until: verifiedUntil,
+      settings: { ...makeMe().settings, verification_validity_months: months as number },
+    });
+    return renderRoutes([{ path: '/profile', element: <ProfilePage /> }], {
+      initialPath: '/profile',
+      session: makeSession(me),
+      queryClient,
+    });
+  }
+  const card = () => within(screen.getByRole('region', { name: 'Your ID check' }));
+
+  it.each([
+    [12, 'every 12 months'],
+    [1, 'every 1 month'],
+    [60, 'every 60 months'],
+  ])('follows Booking rules: %s -> "%s"', (months, words) => {
+    renderWithPeriod(months);
+    expect(
+      card().getByText(
+        `Everyone renews their ID check ${words}. We'll email you a reminder before yours ends.`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['0', 0],
+    ['61', 61],
+    ['a float', 6.5],
+    ['a string', '12'],
+    ['huge', 1e12],
+  ])('says 6 months when the period is %s', (_label, months) => {
+    renderWithPeriod(months);
+    expect(card().getByText(/Everyone renews their ID check every 6 months\./)).toBeInTheDocument();
+  });
+
+  it('leaves out the reminder when there is no end date', () => {
+    renderWithPeriod(3, null);
+    expect(card().getByText('Everyone renews their ID check every 3 months.')).toBeInTheDocument();
+    expect(card().queryByText(/reminder/)).not.toBeInTheDocument();
+  });
+});
+
 describe('bookingRules', () => {
   it('follows the switches and limits instead of fixed numbers', () => {
     const settings = {

@@ -385,6 +385,7 @@ export function toMe(user: DbUser): Me {
       no_show_after_mins: s.no_show_after_mins,
       default_daily_quota: s.default_daily_quota,
       walk_in_cutoff_mins: s.walk_in_cutoff_mins,
+      verification_validity_months: s.verification_validity_months,
     },
     // Every key is always present (MeResponse); students get [] and null for staff-only values.
     permissions: permissionsFor(user),
