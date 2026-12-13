@@ -7,9 +7,9 @@ never (``403 FORBIDDEN``), on every ID check route, from the next request with t
 The routes are the role-matrix rows marked ``depends_on_id_approver_roles``
 (tests/authz/role_matrix.py). A row whose route is not built yet (``POST
 /admin/users/bulk-approve``, #41; ``PATCH /admin/users/{id}/verification``, #42) is left out
-until its route is registered and then runs here with no change to this file. Two follow-ups are
-skipped until their endpoint exists: ``GET /admin/home`` leaving out ``ids_waiting`` (#62) and
-``PATCH /admin/settings`` writing ``SETTINGS_UPDATED`` (#69).
+until its route is registered and then runs here with no change to this file. ``PATCH
+/admin/settings`` (#69) validates and audits a change of the setting; ``GET /admin/home`` leaving
+out ``ids_waiting`` (#62) is skipped until that endpoint exists.
 """
 
 import itertools
@@ -179,7 +179,7 @@ async def _access_problems(
 
 
 async def _set_approvers(session: AsyncSession, roles: list[str]) -> None:
-    """Save ``id_approver_roles`` the way the settings API (#69) will: validate, then assign.
+    """Save ``id_approver_roles`` the way the settings API (#69) does: validate, then assign.
 
     The commit only releases the test session's SAVEPOINT; the test still rolls everything back.
     """
@@ -438,7 +438,7 @@ async def test_the_check_and_the_validator_agree_on_every_short_list(
     assert disagreements == []
 
 
-# --- Follow-ups: run as soon as their endpoint exists ---------------------------------------
+# --- Follow-up: runs as soon as its endpoint exists ------------------------------------------
 
 
 @pytest.mark.db
@@ -469,6 +469,9 @@ async def test_admin_home_shows_ids_waiting_only_to_id_approvers(
     assert not await card_shown(VIEW_ONLY)
 
 
+# --- Through the Booking rules API (#69) ------------------------------------------------------
+
+
 @pytest.mark.db
 async def test_changing_the_setting_through_the_api_is_validated_and_audited(
     test_app: FastAPI,
@@ -481,8 +484,7 @@ async def test_changing_the_setting_through_the_api_is_validated_and_audited(
     """#69: ``PATCH /admin/settings`` refuses a bad list with ``400 INVALID_SETTINGS`` (nothing
     saved) and records a good change as ``SETTINGS_UPDATED`` with before/after (logging.md)."""
     patch_settings = _row("PATCH", "/admin/settings")
-    if not is_registered(test_app, patch_settings):
-        pytest.skip("PATCH /admin/settings is not built yet (#69)")
+    assert is_registered(test_app, patch_settings)
     super_admin = clients_by_role[SUPER_ADMIN]
 
     for bad in ([], [RECEPTION_ADMIN], [SUPER_ADMIN, VIEW_ONLY], [STUDENT], [SUPER_ADMIN] * 2):

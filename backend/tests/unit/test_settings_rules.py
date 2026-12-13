@@ -1,0 +1,358 @@
+"""Booking rules validation without a database (``app.services.settings_rules``; #69).
+
+Expectations follow issue #69's validation table and api-design.md ``PATCH /admin/settings``; the
+id_approver_roles validator itself is covered in tests/authz/test_id_approver_roles.py (#45). The
+API behaviour is in tests/integration/test_admin_settings_api.py.
+"""
+
+from collections.abc import Mapping
+from datetime import date, time
+
+import pytest
+from sqlalchemy import CheckConstraint
+
+from app.core.errors import ApiError, ErrorCode
+from app.core.settings_defaults import SETTINGS_DEFAULTS, settings_defaults
+from app.db.base import Base
+from app.models.enums import QuotaScope
+from app.services.admin_settings import bookings_keep_times_warning
+from app.services.settings_rules import (
+    EDITABLE_SETTINGS,
+    HOURS_ORDER_MESSAGE,
+    INT_RULES,
+    READ_ONLY_FIELD_MESSAGE,
+    SETTING_MESSAGES,
+    UNKNOWN_FIELD_MESSAGE,
+    invalid_settings,
+    minutes_open,
+    parse_settings_patch,
+    settings_errors,
+    slot_longer_than_hours_message,
+    walk_in_not_shorter_message,
+)
+
+# The issue's table (proposed limits marked † there), written out by hand, not read from code.
+INT_LIMITS = {
+    "slot_duration_mins": (15, 240),
+    "max_block_series_days": (1, 366),
+    "default_daily_quota": (1, 20),
+    "max_courts_per_day": (1, 20),
+    "walk_in_cutoff_mins": (0, 120),
+    "self_cancel_cutoff_mins": (0, 1440),
+    "advance_booking_days": (0, 30),
+    "no_show_after_mins": (0, 240),
+    "verification_validity_months": (1, 60),
+    "expiry_reminder_days": (1, 180),
+}
+BLOCK_STEPS = {5, 10, 15, 20, 30, 60}
+
+
+def _errors(**changes: object) -> dict[str, str]:
+    """``settings_errors`` for the defaults with ``changes`` applied (as stored values)."""
+    return settings_errors(settings_defaults() | changes)
+
+
+def _field_errors(exc: pytest.ExceptionInfo[ApiError]) -> Mapping[str, str]:
+    assert exc.value.status_code == 400
+    assert exc.value.error_code is ErrorCode.INVALID_SETTINGS
+    assert exc.value.details is not None
+    field_errors: Mapping[str, str] = exc.value.details["field_errors"]
+    return field_errors
+
+
+# --- The tables ------------------------------------------------------------------------------
+
+
+def test_every_documented_setting_is_editable_and_has_a_sentence() -> None:
+    assert tuple(SETTINGS_DEFAULTS) == EDITABLE_SETTINGS
+    assert set(SETTING_MESSAGES) == set(EDITABLE_SETTINGS)
+    assert all(message.endswith(".") for message in SETTING_MESSAGES.values())
+    # No academic-year-end settings any more (ADR-012).
+    assert not any(key.startswith("academic_year_end") for key in EDITABLE_SETTINGS)
+
+
+def test_the_documented_defaults_are_valid() -> None:
+    assert settings_errors(settings_defaults()) == {}
+
+
+@pytest.mark.parametrize(("key", "limits"), sorted(INT_LIMITS.items()))
+def test_number_limits_match_the_issue_table(key: str, limits: tuple[int, int]) -> None:
+    low, high = limits
+    rule = INT_RULES[key]
+    assert (rule.low, rule.high) == (low, high)
+    assert rule.allows(low)
+    assert rule.allows(high)
+    assert not rule.allows(low - 1)
+    assert not rule.allows(high + 1)
+
+
+def test_block_granularity_is_one_of_the_listed_steps() -> None:
+    rule = INT_RULES["block_granularity_mins"]
+    allowed = {step for step in range(0, 121) if rule.allows(step)}
+    assert allowed == BLOCK_STEPS
+
+
+def test_only_max_courts_per_day_may_be_null() -> None:
+    assert {key for key, rule in INT_RULES.items() if rule.nullable} == {"max_courts_per_day"}
+    assert _errors(max_courts_per_day=None) == {}
+    assert set(_errors(verification_validity_months=None)) == {"verification_validity_months"}
+
+
+def test_numbers_are_whole_numbers_never_booleans_or_floats() -> None:
+    rule = INT_RULES["default_daily_quota"]
+    assert rule.allows(1)
+    assert not rule.allows(True)
+    assert not rule.allows(1.0)
+    assert not rule.allows("1")
+
+
+def test_every_rule_is_at_least_as_strict_as_the_database_checks() -> None:
+    """A value the API accepts never reaches a CHECK (which would be a 500)."""
+    checks = " ".join(
+        str(constraint.sqltext)
+        for constraint in Base.metadata.tables["system_settings"].constraints
+        if isinstance(constraint, CheckConstraint)
+    )
+    for key in ("slot_duration_mins", "block_granularity_mins", "max_block_series_days"):
+        assert f"{key} > 0" in checks
+        assert INT_RULES[key].low > 0
+    for key in (
+        "walk_in_cutoff_mins",
+        "self_cancel_cutoff_mins",
+        "advance_booking_days",
+        "no_show_after_mins",
+        "expiry_reminder_days",
+    ):
+        assert f"{key} >= 0" in checks
+        assert INT_RULES[key].low >= 0
+    assert "default_daily_quota >= 1" in checks
+    assert INT_RULES["default_daily_quota"].low >= 1
+    assert "max_courts_per_day >= 1" in checks
+    assert INT_RULES["max_courts_per_day"].low >= 1
+    assert "verification_validity_months > 0" in checks
+    assert INT_RULES["verification_validity_months"].low > 0
+
+
+# --- settings_errors: one rule per setting -------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("slot_duration_mins", 20),
+        ("slot_duration_mins", 45),
+        ("slot_duration_mins", 240),
+        ("block_granularity_mins", 20),
+        ("max_block_series_days", 366),
+        ("quota_scope", QuotaScope.PER_COURT),
+        ("default_daily_quota", 20),
+        ("max_courts_per_day", 1),
+        ("walk_in_cutoff_mins", 0),
+        ("walk_in_cutoff_mins", 59),
+        ("enable_self_cancellation", False),
+        ("self_cancel_cutoff_mins", 1440),
+        ("advance_booking_days", 30),
+        ("no_show_after_mins", 240),
+        ("id_approver_roles", ["super_admin"]),
+        ("verification_validity_months", 60),
+        ("expiry_reminder_days", 180),
+    ],
+)
+def test_a_valid_value_passes(key: str, value: object) -> None:
+    assert _errors(**{key: value}) == {}
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("slot_duration_mins", 62),
+        ("slot_duration_mins", 0),
+        ("block_granularity_mins", 25),
+        ("max_block_series_days", 0),
+        ("quota_scope", "per_day"),
+        ("default_daily_quota", 0),
+        ("max_courts_per_day", 21),
+        ("walk_in_cutoff_mins", -1),
+        ("enable_self_cancellation", 1),
+        ("self_cancel_cutoff_mins", -1),
+        ("advance_booking_days", 31),
+        ("no_show_after_mins", -1),
+        ("id_approver_roles", ["reception_admin"]),
+        ("verification_validity_months", 0),
+        ("expiry_reminder_days", 0),
+        ("opening_time", "08:00"),
+    ],
+)
+def test_a_bad_value_is_reported_with_its_sentence(key: str, value: object) -> None:
+    assert _errors(**{key: value}) == {key: SETTING_MESSAGES[key]}
+
+
+def test_opening_must_be_before_closing() -> None:
+    expected = {"opening_time": HOURS_ORDER_MESSAGE, "closing_time": HOURS_ORDER_MESSAGE}
+    assert _errors(opening_time=time(20, 0)) == expected
+    assert _errors(opening_time=time(21, 0)) == expected
+    assert _errors(opening_time=time(19, 0)) == {}
+
+
+def test_one_booking_must_fit_in_the_opening_hours() -> None:
+    assert _errors(closing_time=time(9, 0)) == {}
+    assert _errors(closing_time=time(8, 59)) == {
+        "slot_duration_mins": slot_longer_than_hours_message(59)
+    }
+    assert slot_longer_than_hours_message(59) == (
+        "A booking can't last longer than the courts are open (59 minutes)."
+    )
+
+
+def test_hours_need_not_divide_by_the_slot_length() -> None:
+    """08:10-20:00 with 60-minute slots: a short final slot, not an error (Rule 1)."""
+    assert _errors(opening_time=time(8, 10)) == {}
+    assert _errors(opening_time=time(8, 10), slot_duration_mins=45) == {}
+
+
+def test_the_shortest_booking_needs_a_shorter_late_booking_cutoff() -> None:
+    assert _errors(slot_duration_mins=15, walk_in_cutoff_mins=14) == {}
+
+
+def test_the_late_booking_cutoff_must_be_shorter_than_a_booking() -> None:
+    assert _errors(slot_duration_mins=15) == {
+        "walk_in_cutoff_mins": walk_in_not_shorter_message(15)
+    }
+    assert _errors(slot_duration_mins=30, walk_in_cutoff_mins=30) == {
+        "walk_in_cutoff_mins": walk_in_not_shorter_message(30)
+    }
+    assert _errors(slot_duration_mins=30, walk_in_cutoff_mins=29) == {}
+
+
+def test_settings_errors_needs_every_setting() -> None:
+    values = settings_defaults()
+    del values["expiry_reminder_days"]
+    with pytest.raises(KeyError, match="expiry_reminder_days"):
+        settings_errors(values)
+
+
+def test_minutes_open() -> None:
+    assert minutes_open(time(8, 0), time(20, 0)) == 720
+    assert minutes_open(time(8, 10), time(20, 0)) == 710
+    assert minutes_open(time(20, 0), time(8, 0)) == -720
+
+
+# --- parse_settings_patch: types and unknown fields ----------------------------------------
+
+
+def test_parse_converts_json_values_to_stored_types() -> None:
+    parsed = parse_settings_patch(
+        {
+            "opening_time": "08:30",
+            "closing_time": "23:59",
+            "quota_scope": "per_court",
+            "enable_self_cancellation": False,
+            "id_approver_roles": ["reception_admin", "super_admin"],
+            "max_courts_per_day": None,
+            "advance_booking_days": 3,
+        }
+    )
+
+    assert parsed == {
+        "opening_time": time(8, 30),
+        "closing_time": time(23, 59),
+        "quota_scope": QuotaScope.PER_COURT,
+        "enable_self_cancellation": False,
+        "id_approver_roles": ["super_admin", "reception_admin"],
+        "max_courts_per_day": None,
+        "advance_booking_days": 3,
+    }
+    assert parse_settings_patch({}) == {}
+
+
+@pytest.mark.parametrize(
+    ("key", "raw"),
+    [
+        ("opening_time", "8:00"),
+        ("opening_time", "08:00:00"),
+        ("opening_time", "24:00"),
+        ("opening_time", "08:60"),
+        ("opening_time", 800),
+        ("opening_time", None),
+        ("closing_time", " 20:00"),
+        ("slot_duration_mins", "60"),
+        ("slot_duration_mins", 60.0),
+        ("slot_duration_mins", True),
+        ("slot_duration_mins", None),
+        ("max_courts_per_day", "2"),
+        ("max_courts_per_day", False),
+        ("quota_scope", "PER_SPORT"),
+        ("quota_scope", None),
+        ("enable_self_cancellation", "true"),
+        ("enable_self_cancellation", 0),
+        ("enable_self_cancellation", None),
+        ("id_approver_roles", "super_admin"),
+        ("id_approver_roles", ["super_admin", "super_admin"]),
+        ("id_approver_roles", None),
+        ("verification_validity_months", None),
+        ("expiry_reminder_days", [30]),
+    ],
+)
+def test_parse_refuses_a_badly_typed_value(key: str, raw: object) -> None:
+    with pytest.raises(ApiError) as exc:
+        parse_settings_patch({key: raw})
+
+    assert _field_errors(exc) == {key: SETTING_MESSAGES[key]}
+    assert exc.value.message == SETTING_MESSAGES[key]
+
+
+def test_parse_refuses_read_only_and_unknown_fields_all_at_once() -> None:
+    with pytest.raises(ApiError) as exc:
+        parse_settings_patch(
+            {
+                "opening_time": "09:00",
+                "updated_at": "2026-12-11T15:55:00+05:30",
+                "updated_by": None,
+                "updated_by_name": "Sonia Mehta",
+                "id": 2,
+                "academic_year_end_month": 5,
+                "slot_duration_mins": "60",
+            }
+        )
+
+    assert _field_errors(exc) == {
+        "updated_at": READ_ONLY_FIELD_MESSAGE,
+        "updated_by": READ_ONLY_FIELD_MESSAGE,
+        "updated_by_name": READ_ONLY_FIELD_MESSAGE,
+        "id": READ_ONLY_FIELD_MESSAGE,
+        "academic_year_end_month": UNKNOWN_FIELD_MESSAGE,
+        "slot_duration_mins": SETTING_MESSAGES["slot_duration_mins"],
+    }
+    # Each sentence once, in order.
+    assert exc.value.message == " ".join(
+        [READ_ONLY_FIELD_MESSAGE, UNKNOWN_FIELD_MESSAGE, SETTING_MESSAGES["slot_duration_mins"]]
+    )
+
+
+def test_invalid_settings_builds_the_documented_envelope() -> None:
+    error = invalid_settings({"a": "One.", "b": "Two.", "c": "One."})
+
+    assert (error.status_code, error.error_code) == (400, ErrorCode.INVALID_SETTINGS)
+    assert error.message == "One. Two."
+    assert error.details == {"field_errors": {"a": "One.", "b": "Two.", "c": "One."}}
+
+
+# --- Warning wording -------------------------------------------------------------------------
+
+TODAY = date(2026, 12, 14)
+
+
+def test_bookings_keep_times_warning_wording() -> None:
+    assert bookings_keep_times_warning({}, TODAY) is None
+    assert bookings_keep_times_warning({TODAY: 1}, TODAY) == (
+        "1 booking later today keeps its original times."
+    )
+    assert bookings_keep_times_warning({TODAY: 12}, TODAY) == (
+        "12 bookings later today keep their original times."
+    )
+    assert bookings_keep_times_warning({TODAY: 2, date(2026, 12, 15): 1}, TODAY) == (
+        "3 upcoming bookings keep their original times."
+    )
+    assert bookings_keep_times_warning({date(2026, 12, 16): 1}, TODAY) == (
+        "1 upcoming booking keeps its original times."
+    )
