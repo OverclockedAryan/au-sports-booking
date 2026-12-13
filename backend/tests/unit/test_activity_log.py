@@ -120,3 +120,13 @@ def test_maximum_date_keeps_an_inclusive_upper_bound_without_overflow() -> None:
     assert filters.created_from == datetime.combine(date.max, time.min, tzinfo=IST)
     assert filters.created_before is None
     assert filters.created_through == datetime.combine(date.max, time.max, tzinfo=IST)
+
+
+def test_minimum_date_means_no_lower_bound_rather_than_a_year_0_timestamp() -> None:
+    filters = _filters(from_date=date.min, to_date=date.min)
+
+    assert filters.created_from is None
+    assert filters.created_before == datetime.combine(date(1, 1, 2), time.min, tzinfo=IST)
+    assert _filters(from_date=date(1, 1, 2)).created_from == datetime.combine(
+        date(1, 1, 2), time.min, tzinfo=IST
+    )

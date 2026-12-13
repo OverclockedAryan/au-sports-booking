@@ -277,6 +277,11 @@ def _filters(
         raise ApiError(422, ErrorCode.VALIDATION_ERROR, SEARCH_BAD_CHARACTER)
     if target_id is not None and "\x00" in target_id:
         raise ApiError(422, ErrorCode.VALIDATION_ERROR, TARGET_ID_BAD_CHARACTER)
+    created_from = None
+    if from_date is not None and from_date != date.min:
+        # Midnight IST on 1 Jan of year 1 is still year 0 in UTC, which the driver cannot send
+        # (a 500). Every timestamp Python can hold is later, so that day means "no lower bound".
+        created_from = datetime.combine(from_date, time.min, tzinfo=IST)
     # datetime.max + a day overflows. Preserve inclusive date semantics at the Python boundary
     # with an explicit inclusive timestamp instead of constructing the next midnight.
     created_before = None
@@ -292,7 +297,7 @@ def _filters(
         target_type=target_type.value if target_type is not None else None,
         target_id=target_id,
         # Dates are whole IST days, both ends inclusive.
-        created_from=datetime.combine(from_date, time.min, tzinfo=IST) if from_date else None,
+        created_from=created_from,
         created_before=created_before,
         created_through=created_through,
         q=term or None,

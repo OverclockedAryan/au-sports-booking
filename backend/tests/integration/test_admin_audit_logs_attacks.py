@@ -206,6 +206,30 @@ async def test_the_search_text_is_a_bound_parameter_never_sql_text(
 # --- Dates -----------------------------------------------------------------------------------
 
 
+@pytest.mark.parametrize(
+    ("params", "expected"),
+    [
+        ({"from_date": "0001-01-01"}, 1),
+        ({"from_date": "0001-01-01", "to_date": "0001-01-01"}, 0),
+        ({"to_date": "0001-01-01"}, 0),
+        ({"from_date": "0001-01-02"}, 1),
+        ({"from_date": "9999-12-31"}, 0),
+        ({"from_date": "9999-12-31", "to_date": "9999-12-31"}, 0),
+        ({"from_date": "0001-01-01", "to_date": "9999-12-31"}, 1),
+    ],
+)
+async def test_the_first_and_last_representable_days_are_not_a_500(
+    db_session: AsyncSession,
+    client_as: ClientAs,
+    admin: User,
+    params: dict[str, str],
+    expected: int,
+) -> None:
+    await _log(db_session, actor=admin)
+
+    assert _ok(await _get(client_as(admin), params))["total"] == expected
+
+
 async def test_ist_midnight_to_the_microsecond(
     db_session: AsyncSession, client_as: ClientAs, admin: User
 ) -> None:
