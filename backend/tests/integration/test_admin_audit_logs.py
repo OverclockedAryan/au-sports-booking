@@ -2,11 +2,12 @@
 
 import logging
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import httpx
 import pytest
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AuditLog, User
@@ -711,3 +712,45 @@ async def test_staff_changes_appear_with_summaries(
     }
     labels = {item["target_label"] for item in response.json()["items"]}
     assert labels == {"kunal.shah@ahduni.edu.in"}
+
+
+async def test_id_checks_appear_with_summaries_and_no_copied_names(
+    db_session: AsyncSession, client_as: ClientAs, admin: User
+) -> None:
+    ravi = await make_staff(
+        db_session, role=Role.RECEPTION_ADMIN, full_name="Ravi Kumar", email="ravi.k@ahduni.edu.in"
+    )
+    riya = await make_student(db_session, full_name="Riya Shah", status=VerificationStatus.PENDING)
+    aarav = await make_student(
+        db_session, full_name="Aarav Patel", status=VerificationStatus.PENDING
+    )
+    reception = client_as(ravi)
+    approved = await reception.patch(
+        f"/api/v1/admin/users/{riya.id}/status",
+        json={"status": "APPROVED", "expected_status": "PENDING"},
+    )
+    assert approved.status_code == 200, approved.text
+    rejected = await reception.patch(
+        f"/api/v1/admin/users/{aarav.id}/status",
+        json={"status": "REVOKED", "reason_code": "PHOTO_UNCLEAR", "expected_status": "PENDING"},
+    )
+    assert rejected.status_code == 200, rejected.text
+    until = date.fromisoformat(approved.json()["verified_until"])
+
+    response = await _get(client_as(admin), actor_id=ravi.id)
+
+    items = {item["target_id"]: item for item in response.json()["items"]}
+    assert items[str(riya.id)]["summary"] == (
+        f"Ravi Kumar approved Riya Shah's ID (can book until {until.day} "
+        f"{until.strftime('%b')} {until.year})"
+    )
+    assert (
+        items[str(aarav.id)]["summary"]
+        == "Ravi Kumar rejected Aarav Patel's ID: photo blurry or dark"
+    )
+    assert {item["actor_role"] for item in items.values()} == {"reception_admin"}
+    # Names come from the live rows: the immutable audit rows hold none (Decision 1).
+    stored = (await db_session.scalars(select(AuditLog).where(AuditLog.actor_id == ravi.id))).all()
+    assert len(stored) == 2
+    assert not any("Riya" in str(row.details) or "Aarav" in str(row.details) for row in stored)
+    assert not any("target_label" in row.details for row in stored)
