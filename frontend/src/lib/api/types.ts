@@ -306,11 +306,14 @@ export interface Settings {
 export type SettingsPatch = Partial<Omit<Settings, 'updated_at' | 'updated_by_name'>>;
 
 /**
- * `PATCH /admin/settings` response.
- * TODO(contract): api-design.md says the server "warns if active future bookings exist today";
- * the response shape is not defined. Assumed: the updated settings plus optional `warnings`.
+ * `PATCH /admin/settings` response (api-design.md, #69): the saved rules and plain warnings that
+ * never block the save (`[]` when there is nothing to say, always for a change that changes
+ * nothing).
  */
-export type SettingsPatchResult = Settings & { warnings?: string[] };
+export interface SettingsPatchResult {
+  settings: Settings;
+  warnings: string[];
+}
 
 /* ───────────────────────────── Sports, courts & slots ───────────────────────────── */
 

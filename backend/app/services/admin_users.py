@@ -1,12 +1,18 @@
-"""ID checks reads: the student queue and one student's record (#38).
+"""ID checks: the student queue and one student's record (#38), approve (#39), reject (#40) and
+bulk approve (#41).
 
-#39 (approve) and #40 (reject) build on these: ``get_student_detail`` returns the item to send
-back after an action, and ``build_student_item`` turns a student row they already hold (after
-locking and changing it) into the same response. Reads only; nothing here commits.
+``get_student_detail`` returns the item to send back after an action, and
+``build_student_item`` turns a student row already held (after locking and changing it) into the
+same response. ``approve_locked_student`` / ``reject_locked_student`` change one locked student
+and never commit; ``approve_student``, ``reject_student`` and ``bulk_approve_students`` own the
+transaction and commit once at the end.
 """
 
 import uuid
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
+from types import MappingProxyType
+from typing import Final
 
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -27,12 +33,24 @@ from app.repositories import users as users_repo
 from app.repositories.email_outbox import enqueue_email
 from app.repositories.system_settings import get_system_settings
 from app.repositories.users import StudentListStatus
-from app.schemas.admin_users import AdminStudent, AdminStudentList, StaffRef, StudentRejection
+from app.schemas.admin_users import (
+    AdminStudent,
+    AdminStudentList,
+    BulkApprovedStudent,
+    BulkApproveResult,
+    BulkApproveStudent,
+    BulkSkippedStudent,
+    BulkSkipReason,
+    StaffRef,
+    StudentRejection,
+    VerifiedUntilSource,
+)
 from app.schemas.me import MeProgram
 from app.services.audit import record_audit
 from app.services.verification import (
     DEFAULT_REJECTION_MESSAGES,
     INVALID_STATUS_TRANSITION_MESSAGE,
+    ResolvedVerifiedUntil,
     VerifiedUntilProposal,
     assert_transition,
     compute_verified_until,
@@ -45,6 +63,7 @@ __all__ = [
     "approve_locked_student",
     "approve_student",
     "build_student_item",
+    "bulk_approve_students",
     "get_student_detail",
     "list_students",
     "reject_locked_student",
@@ -184,20 +203,24 @@ async def approve_locked_student(
     today: date,
     requested_until: date | None = None,
     expected_uploaded_at: datetime | None = None,
-) -> None:
+    batch_id: uuid.UUID | None = None,
+) -> ResolvedVerifiedUntil:
     """Approve ``student``, who must already be locked ``FOR NO KEY UPDATE`` (and re-read).
 
     Checks the transition (``409 INVALID_STATUS_TRANSITION``; already ``APPROVED`` is refused
     too, a lapsed approval counts as ``EXPIRED``), that the photos are still the ones the approver
     saw when ``expected_uploaded_at`` is given (``409 ID_PHOTOS_CHANGED``; compared as instants,
     so any UTC offset works), complete onboarding including both ID photos
-    (``400 INVALID_ONBOARDING``) and a typed date (``400 VERIFICATION_EXPIRY_REQUIRED`` unless
-    from today to 10 years ahead; with none, today + the renewal period is stored), then sets
-    the approval columns, clears the rejection and the reminder stamp, and adds the
-    ``ID_APPROVED`` audit row and the ``VERIFICATION_APPROVED`` email to ``session``. Does not
-    commit; the caller commits (or rolls everything back). Bulk approval (#41) calls it per
-    student and lists a student refused with ``ID_PHOTOS_CHANGED`` as skipped, so one student's
-    new photos never block the rest of the batch.
+    (``400 INVALID_ONBOARDING``) and any typed ``requested_until`` (from today to 10 years ahead,
+    else ``400 VERIFICATION_EXPIRY_REQUIRED``). Without a typed date the student gets ``today`` +
+    ``verification_validity_months`` (ADR-012), so there is always one. Then sets the approval
+    columns, clears the rejection and the reminder stamp, and adds the ``ID_APPROVED`` audit row
+    and the ``VERIFICATION_APPROVED`` email to ``session``, and returns the date stored and its
+    source. Every check comes before the first write. Does not commit; the caller commits (or
+    rolls everything back). Bulk approval (#41) calls it per student with the batch's
+    ``batch_id`` (the audit row then also gets ``details.bulk = true`` and ``details.batch_id``)
+    and lists a student refused with ``ID_PHOTOS_CHANGED`` or ``INVALID_ONBOARDING`` as skipped,
+    so one student never blocks the rest of the batch.
     """
     current = effective_status(student, today)
     if current == VerificationStatus.APPROVED:
@@ -232,7 +255,11 @@ async def approve_locked_student(
             "verification_status": VerificationStatus.APPROVED,
             "verified_until": resolved.verified_until,
         },
-        extra={"source": resolved.source},
+        extra=(
+            {"source": resolved.source}
+            if batch_id is None
+            else {"source": resolved.source, "bulk": True, "batch_id": batch_id}
+        ),
     )
     await enqueue_email(
         session,
@@ -240,6 +267,7 @@ async def approve_locked_student(
         template=EmailTemplate.VERIFICATION_APPROVED,
         payload={"full_name": student.full_name, "verified_until": resolved.verified_until},
     )
+    return resolved
 
 
 async def approve_student(
@@ -281,6 +309,89 @@ async def approve_student(
             raise
         raise mapped from exc
     return await get_student_detail(session, user_id)
+
+
+_BULK_SKIP_REASONS: Final[Mapping[ErrorCode, BulkSkipReason]] = MappingProxyType(
+    {
+        ErrorCode.ID_PHOTOS_CHANGED: BulkSkipReason.PHOTOS_CHANGED,
+        ErrorCode.INVALID_ONBOARDING: BulkSkipReason.INCOMPLETE,
+    }
+)
+"""``approve_locked_student`` refusals that skip one student of a batch instead of failing it."""
+
+
+async def bulk_approve_students(
+    session: AsyncSession,
+    *,
+    actor: User,
+    students: Sequence[BulkApproveStudent],
+    verified_until: date | None = None,
+) -> BulkApproveResult:
+    """Approve several waiting students in one transaction ("Approve several at once", #41).
+
+    A typed ``verified_until`` (shared by everyone) is checked first: outside today..today + 10
+    years the whole request is ``400 VERIFICATION_EXPIRY_REQUIRED`` and nothing changes. Then
+    every named student is locked at once, ``ORDER BY id FOR NO KEY UPDATE``, and each is decided
+    on their own, in request order: staff and unknown ids are skipped as ``NOT_FOUND``, anyone not
+    ``PENDING`` (someone else acted, or a resend of the same batch) as ``NOT_PENDING``; the rest go
+    through ``approve_locked_student`` exactly like a single approval, which skips a student with
+    new photos as ``PHOTOS_CHANGED`` and one with missing details or photos as ``INCOMPLETE``.
+    Each approved student gets their own ``ID_APPROVED`` audit row (``details.bulk = true`` and one
+    ``details.batch_id`` for the whole request) and their own ``VERIFICATION_APPROVED`` email,
+    which is only queued: the worker throttles sending. Commits once at the end.
+    """
+    today = today_ist()
+    settings = await get_system_settings(session)
+    if verified_until is not None:
+        # The shared date applies to everyone: refuse a bad one before anyone is locked.
+        resolve_verified_until(verified_until, compute_verified_until(settings, today), today)
+    locked = await users_repo.lock_students_for_no_key_update(
+        session, [entry.user_id for entry in students]
+    )
+    by_id = {student.id: student for student in locked}
+    batch_id = uuid.uuid4()
+    approved: list[BulkApprovedStudent] = []
+    skipped: list[BulkSkippedStudent] = []
+    for entry in students:
+        student = by_id.get(entry.user_id)
+        if student is None:
+            skipped.append(BulkSkippedStudent(id=entry.user_id, reason=BulkSkipReason.NOT_FOUND))
+            continue
+        if effective_status(student, today) != VerificationStatus.PENDING:
+            skipped.append(BulkSkippedStudent(id=student.id, reason=BulkSkipReason.NOT_PENDING))
+            continue
+        try:
+            resolved = await approve_locked_student(
+                session,
+                actor=actor,
+                student=student,
+                settings=settings,
+                today=today,
+                requested_until=verified_until,
+                expected_uploaded_at=entry.expected_id_card_uploaded_at,
+                batch_id=batch_id,
+            )
+        except ApiError as exc:
+            reason = _BULK_SKIP_REASONS.get(exc.error_code)
+            if reason is None:
+                raise
+            skipped.append(BulkSkippedStudent(id=student.id, reason=reason))
+            continue
+        approved.append(
+            BulkApprovedStudent(
+                id=student.id,
+                full_name=student.full_name,
+                verified_until=resolved.verified_until,
+                source=VerifiedUntilSource(resolved.source),
+            )
+        )
+    try:
+        await session.commit()
+    except IntegrityError as exc:
+        if (mapped := map_integrity_error(exc)) is None:
+            raise
+        raise mapped from exc
+    return BulkApproveResult(approved=approved, skipped=skipped, approved_count=len(approved))
 
 
 async def reject_locked_student(

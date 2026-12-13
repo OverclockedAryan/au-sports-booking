@@ -360,6 +360,43 @@ def test_settings_words_are_plain_and_deduplicated() -> None:
     assert _summary(AuditAction.SETTINGS_UPDATED, {}) == "Sonia Mehta changed booking rules"
 
 
+def test_a_schedule_change_names_only_the_time_that_changed() -> None:
+    # #69 keeps both hours in before/after (and effective_at) when either changes, so that
+    # utilisation can rebuild the day; the sentence names only the values that differ.
+    details = {
+        "before": {"opening_time": "08:00", "closing_time": "20:00", "slot_duration_mins": 60},
+        "after": {"opening_time": "08:00", "closing_time": "21:00", "slot_duration_mins": 45},
+        "effective_at": "2026-12-14T14:20:00+05:30",
+    }
+
+    assert _summary(AuditAction.SETTINGS_UPDATED, details) == (
+        "Sonia Mehta changed booking rules: closing time and booking length"
+    )
+
+
+def test_settings_are_named_in_the_order_of_the_booking_rules_page() -> None:
+    # JSONB keeps keys shortest first, so a stored row reads back closing_time before
+    # opening_time; the sentence follows the page (SETTING_WORDS), unknown keys last.
+    details = {
+        "before": {"new_thing": 0, "closing_time": "20:00", "opening_time": "08:00"},
+        "after": {"new_thing": 1, "closing_time": "21:00", "opening_time": "07:00"},
+    }
+
+    assert _summary(AuditAction.SETTINGS_UPDATED, details) == (
+        "Sonia Mehta changed booking rules: opening time, closing time and new thing"
+    )
+
+
+def test_settings_keys_with_the_same_value_before_and_after_are_not_named() -> None:
+    same = {"before": {"opening_time": "08:00"}, "after": {"opening_time": "08:00"}}
+    only_before = {"before": {"expiry_reminder_days": 30}, "after": {}}
+
+    assert _summary(AuditAction.SETTINGS_UPDATED, same) == "Sonia Mehta changed booking rules"
+    assert _summary(AuditAction.SETTINGS_UPDATED, only_before) == (
+        "Sonia Mehta changed booking rules: expiry reminder"
+    )
+
+
 def test_settings_words_cover_exactly_the_current_settings() -> None:
     # One plain word per system_settings column of today's schema (migration 0012 dropped the
     # academic-year-end pair; ADR-012), so a new setting cannot slip in unnamed.
@@ -462,6 +499,28 @@ def test_time_and_date_words() -> None:
             AuditAction.ID_APPROVED,
             {"after": {"verified_until": "end of term"}},
             "Sonia Mehta approved Riya Shah's ID (can book until end of term)",
+        ),
+        # Bulk approval (#41) writes ID_APPROVED with details.bulk = true and a batch_id.
+        (
+            AuditAction.ID_APPROVED,
+            {"after": {"verified_until": "2027-06-11"}, "bulk": True, "batch_id": "b"},
+            "Sonia Mehta approved Riya Shah's ID (bulk approval, can book until 11 Jun 2027)",
+        ),
+        (
+            AuditAction.ID_APPROVED,
+            {"bulk": True},
+            "Sonia Mehta approved Riya Shah's ID (bulk approval)",
+        ),
+        # Only a real JSON true counts; anything else reads as a single approval.
+        (
+            AuditAction.ID_APPROVED,
+            {"after": {"verified_until": "2027-06-11"}, "bulk": "true"},
+            "Sonia Mehta approved Riya Shah's ID (can book until 11 Jun 2027)",
+        ),
+        (
+            AuditAction.ID_APPROVED,
+            {"after": {"verified_until": "2027-06-11"}, "bulk": 1},
+            "Sonia Mehta approved Riya Shah's ID (can book until 11 Jun 2027)",
         ),
         # Only the new name or role known (an old row without "before").
         (

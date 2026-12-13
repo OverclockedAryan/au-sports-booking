@@ -25,8 +25,9 @@ describe('areaForPath', () => {
     ['/admin/users/:id', 'idChecks'],
     ['/admin/users/:id/status', 'idChecks'],
     ['/admin/users/:id/id-card/:side', 'idChecks'],
-    // Not built yet (#41, #42, #44): their own area, so idChecks can use the real API.
-    ['/admin/users/bulk-approve', 'idCheckTools'],
+    // Built (#41): goes to the real API together with the list it approves from.
+    ['/admin/users/bulk-approve', 'idChecks'],
+    // Not built yet (#42, #44): their own area, so idChecks can use the real API.
     ['/admin/users/:id/verification', 'idCheckTools'],
     ['/admin/users/:id/id-card', 'idCheckTools'],
     ['/admin/blocks/preview', 'staffSetup'],
@@ -129,11 +130,14 @@ describe('filterHandlersByAreas', () => {
     const tools = paths(filterHandlersByAreas(handlers, ['idCheckTools']));
     expect(checks.some((p) => p.startsWith('GET ') && p.endsWith('/admin/users'))).toBe(true);
     expect(checks.some((p) => p.endsWith('/admin/users/:id/status'))).toBe(true);
-    expect(checks.some((p) => /bulk-approve|verification|DELETE/.test(p))).toBe(false);
+    // Bulk approve (#41) is built: with idChecks off it reaches the real API, never the mock.
+    expect(
+      checks.some((p) => p.startsWith('POST ') && p.endsWith('/admin/users/bulk-approve')),
+    ).toBe(true);
+    expect(checks.some((p) => /verification|DELETE/.test(p))).toBe(false);
     expect(tools.map((p) => p.replace(/^.*\/api\/v1/, '')).sort()).toEqual([
       '/admin/users/:id/id-card',
       '/admin/users/:id/verification',
-      '/admin/users/bulk-approve',
     ]);
   });
 

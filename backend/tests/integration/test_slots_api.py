@@ -227,7 +227,8 @@ async def test_tomorrow_is_400_when_booking_is_same_day_only(
 async def test_huge_advance_booking_days_does_not_crash_the_window_check(
     db_session: AsyncSession, client_as: ClientAs, days: int
 ) -> None:
-    # The column only checks >= 0; the settings API (#69) is not built yet.
+    # The column only checks >= 0. The settings API (#69) refuses more than 30 days, but a value
+    # written another way must still not crash the window check.
     await make_settings(db_session, advance_booking_days=days)
     venue = await court(db_session)
     client = client_as(await make_student(db_session))

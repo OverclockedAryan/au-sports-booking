@@ -70,6 +70,24 @@ async def user_has_confirmed_overlapping(
     return bool((await session.execute(stmt)).scalar_one())
 
 
+async def count_confirmed_not_ended_by_date(
+    session: AsyncSession, now: datetime
+) -> dict[date, int]:
+    """``CONFIRMED`` bookings on every court whose ``end_time`` is after ``now``, per IST date.
+
+    For the Booking rules warning that bookings keep their times when the hours change (#69).
+    Dates with none are left out, so ``{}`` means no booking is still to come or running.
+    """
+    if now.tzinfo is None or now.utcoffset() is None:
+        raise ValueError("now must be a timezone-aware datetime.")
+    stmt = (
+        select(Booking.booking_date, func.count())
+        .where(Booking.status == BookingStatus.CONFIRMED, Booking.end_time > now)
+        .group_by(Booking.booking_date)
+    )
+    return {booking_date: count for booking_date, count in await session.execute(stmt)}
+
+
 async def add_booking(
     session: AsyncSession,
     *,
