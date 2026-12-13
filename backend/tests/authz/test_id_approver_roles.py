@@ -5,9 +5,9 @@ get in, Reception admins only while listed, View only never (``403 FORBIDDEN_ROL
 never (``403 FORBIDDEN``), on every ID check route, from the next request with the same cookie.
 
 The routes are the role-matrix rows marked ``depends_on_id_approver_roles``
-(tests/authz/role_matrix.py). A row whose route is not built yet (``POST
-/admin/users/bulk-approve``, #41; ``PATCH /admin/users/{id}/verification``, #42) is left out
-until its route is registered and then runs here with no change to this file. Two follow-ups are
+(tests/authz/role_matrix.py). A row whose route is not built yet (``PATCH
+/admin/users/{id}/verification``, #42) is left out until its route is registered and then runs
+here with no change to this file. Two follow-ups are
 skipped until their endpoint exists: ``GET /admin/home`` leaving out ``ids_waiting`` (#62) and
 ``PATCH /admin/settings`` writing ``SETTINGS_UPDATED`` (#69).
 """
