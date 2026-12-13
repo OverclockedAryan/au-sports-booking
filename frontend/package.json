@@ -32,7 +32,7 @@
     "lucide-react": "^1.89.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "react-router": "^7.18.7"
+    "react-router": "^8.5.4"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -52,7 +52,7 @@
     "eslint-plugin-react-refresh": "^0.5.8",
     "globals": "^17.15.0",
     "jsdom": "^31.0.1",
-    "msw": "^2.15.0",
+    "msw": "^3.0.10",
     "prettier": "^3.10.2",
     "tailwindcss": "^4.3.5",
     "typescript": "~6.0.3",

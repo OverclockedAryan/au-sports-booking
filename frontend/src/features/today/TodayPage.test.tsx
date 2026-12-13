@@ -16,7 +16,7 @@ import TodayPage from './TodayPage';
  * Against the mock backend at the mock clock's 2:20 PM: Badminton Court 1 at 2 PM has 3 of 4
  * players (game started 20 min ago, so No-show is allowed), and a seeded no-show at 1 PM.
  */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => {

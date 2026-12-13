@@ -43,7 +43,7 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           enable-cache: true
@@ -93,7 +93,7 @@ jobs:
       TEST_OWNER_DATABASE_URL: postgresql+asyncpg://au_sports_owner:ci-owner-not-a-secret@localhost:5432/au_sports
       TEST_APP_DATABASE_URL: postgresql+asyncpg://au_sports_app:ci-app-not-a-secret@localhost:5432/au_sports
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
         with:
           enable-cache: true
@@ -153,7 +153,7 @@ jobs:
           test "$counts" = "19|9"
           test "$(find "$ID_CARD_STORAGE_DIR" -type f -name '*.webp' | wc -l)" -eq 28
       - run: uv run pytest -q --cov=app --cov-report=term-missing --cov-report=xml
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
           name: backend-coverage
@@ -165,7 +165,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # #11: the superuser and owner-role passwords must reach only the db and migrate services.
       - name: Check which compose services receive database credentials
         run: |
@@ -189,9 +189,9 @@ jobs:
       # backend/Dockerfile arrives with the Docker Compose stack (#4); until a branch has it there
       # is nothing to build. hashFiles() is not available in a job-level `if:`, so the steps
       # after checkout carry the guard instead.
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
         if: hashFiles('backend/Dockerfile') != ''
-      - uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+      - uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         if: hashFiles('backend/Dockerfile') != ''
         with:
           context: backend

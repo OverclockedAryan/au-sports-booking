@@ -10,7 +10,7 @@ import { api, ensureMockCsrfCookie } from '@/mocks/utils';
 import { createTestQueryClient, makeMe, makeSession, renderWithProviders } from '@/test/utils';
 import SettingsPage, { HOURS_HELP, RENEWAL_HELP } from './SettingsPage';
 
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => {
