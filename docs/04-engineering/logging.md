@@ -26,7 +26,7 @@ await session.commit()
 ```
 
 - `details` is `{"before": ..., "after": ..., **extra, "request_id": ...}`. `request_id` comes from the request context (`X-Request-ID`) and is left out outside a request; `extra` may not use `before`, `after` or `request_id`.
-- `before` / `after` hold only the fields that changed (`changed_fields(before, after)` returns that pair). The exception is an operating-schedule change in `system_settings`: pass the complete before/after operating hours and `effective_at` (in `extra`).
+- `before` / `after` hold only the fields that changed (`changed_fields(before, after)` returns that pair). The exception is an operating-schedule change in `system_settings`: pass the complete before/after operating hours and `effective_at` (in `extra`). `PATCH /admin/settings` (`app/services/admin_settings.py`) does this whenever `opening_time` or `closing_time` changes: both times go in `before` and `after` as `"HH:MM"`, even if only one changed, and `effective_at` is the save time; a request that changes nothing writes no row ([api-design.md](../03-architecture/api-design.md)).
 - Values are converted to JSON: dates and times as ISO 8601, datetimes in IST, UUIDs as strings, enums as their value.
 - Redaction: never pass tokens, cookies, file contents or ID card file paths. Keys that name a secret or an ID photo path make `record_audit()` raise `ValueError` before anything is written. Record the state instead: `{"photos": "present"}` / `{"photos": "deleted"}`.
 - Bulk operations call `record_audit_batch(session, actor=..., action=..., target_type=..., entries=[AuditEntry(target_id, before, after), ...])`: one row per affected target, all with the same `details.batch_id` (a UUID).
