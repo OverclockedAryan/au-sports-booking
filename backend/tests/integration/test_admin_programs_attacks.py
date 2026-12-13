@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.config import AppConfig
 from app.models import AuditLog, Program
 from app.models.enums import Role
+from app.services import programs as programs_service
 from tests.conftest import ClientAs
 from tests.factories import make_program, make_settings, make_staff, make_student
 
@@ -475,3 +476,35 @@ async def test_a_turned_off_programme_keeps_its_name_taken(
     assert back_on.status_code == 200, back_on.text
     assert await _rows(db_session) == [(hidden.id, "BArch", True), (other.id, "BDes", True)]
     assert await _audit_count(db_session) == 1
+
+
+async def test_if_the_name_check_were_skipped_the_unique_constraint_still_answers_409(
+    db_session: AsyncSession, client_as: ClientAs, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``uq_programs_name`` is the backstop: an exact duplicate is a 409, never a 500."""
+
+    async def no_check(*_args: object, **_kwargs: object) -> None:
+        return None
+
+    monkeypatch.setattr(programs_service, "_assert_name_free", no_check)
+    admin = await make_staff(db_session)
+    await make_program(db_session, name="BTech")
+    other_id = (await make_program(db_session, name="IMBA")).id
+    await db_session.commit()  # a savepoint: the rollbacks below keep this setup
+    client = client_as(admin)
+
+    add = await client.post(PATH, json={"name": "BTech"})
+    # Requests share the test's session; after the expected IntegrityError it must be rolled
+    # back (conftest). Each real request gets its own session.
+    await db_session.rollback()
+    rename = await client.patch(_url(other_id), json={"name": "BTech"})
+    await db_session.rollback()
+
+    for resp in (add, rename):
+        assert resp.status_code == 409, resp.text
+        assert resp.json() == {
+            "error_code": "DUPLICATE_RESOURCE",
+            "message": "That name is already used.",
+        }
+    assert sorted(name for _, name, _ in await _rows(db_session)) == ["BTech", "IMBA"]
+    assert await _audit_count(db_session) == 0
