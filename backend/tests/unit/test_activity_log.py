@@ -9,7 +9,13 @@ from app.core.time import IST
 from app.repositories.audit_logs import AuditLogFilters
 from app.repositories.audit_targets import CourtName
 from app.services import activity_log
-from app.services.activity_log import REDACTED, court_label, redact_details
+from app.services.activity_log import (
+    MAX_DETAILS_DEPTH,
+    REDACTED,
+    TRUNCATED,
+    court_label,
+    redact_details,
+)
 
 PHOTO_PATH = "3f/3f9c0a1b2c3d4e5f60718293a4b5c6d7.webp"
 JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxIn0.c2lnbmF0dXJl"
@@ -82,6 +88,41 @@ def test_photo_paths_and_jwts_used_as_keys_are_masked_with_their_values() -> Non
         f"Bearer {REDACTED}": REDACTED,
         "kept": {"plain": "value"},
     }
+
+
+def _nest(levels: int, leaf: object) -> object:
+    value = leaf
+    for n in range(levels):
+        value = {"n": value} if n % 2 else [value]
+    return value
+
+
+def test_details_nested_deeper_than_the_limit_are_truncated() -> None:
+    # details itself is level 0, so details["a"] is level 1 and _nest(k, leaf) puts leaf at k + 1.
+    deepest_kept = MAX_DETAILS_DEPTH - 1
+
+    kept = redact_details({"a": _nest(deepest_kept - 1, {"password": "p", "leaf": 1})})
+    cut = redact_details({"a": _nest(deepest_kept, {"leaf": 1})})
+    scalar = redact_details({"a": _nest(deepest_kept, "leaf")})
+
+    assert kept == {"a": _nest(deepest_kept - 1, {"password": REDACTED, "leaf": 1})}
+    assert cut == {"a": _nest(deepest_kept, TRUNCATED)}
+    # Only containers are cut: a scalar one level deeper is kept.
+    assert scalar == {"a": _nest(deepest_kept, "leaf")}
+
+
+def test_very_deep_details_do_not_recurse_without_end() -> None:
+    value: object = "x"
+    for _ in range(5_000):
+        value = {"n": [value]}
+
+    redacted = redact_details({"a": value})
+
+    level: object = redacted["a"]
+    for _ in range(MAX_DETAILS_DEPTH - 1):
+        assert isinstance(level, dict | list)
+        level = level["n"] if isinstance(level, dict) else level[0]
+    assert level == TRUNCATED
 
 
 @pytest.mark.parametrize("value", [None, [], "text", 3])

@@ -545,6 +545,22 @@ async def test_a_stored_label_that_is_not_text_is_ignored(
     assert {item["target_label"] for item in items} == {"Squash"}
 
 
+@pytest.mark.parametrize("depth", [50, 200, 900])
+async def test_deeply_nested_details_list_without_a_500(
+    db_session: AsyncSession, client_as: ClientAs, admin: User, depth: int
+) -> None:
+    nested: Any = {"password": "p", "leaf": PHOTO_PATH}
+    for _ in range(depth):
+        nested = {"n": [nested]}
+    await _log(db_session, actor=admin, details={"after": nested})
+
+    response = await _get(client_as(admin))
+
+    assert response.status_code == 200
+    assert PHOTO_PATH not in response.text
+    assert '"p"' not in response.text
+
+
 async def test_huge_details_list_without_a_500(
     db_session: AsyncSession, client_as: ClientAs, admin: User
 ) -> None:

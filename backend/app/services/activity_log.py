@@ -49,8 +49,10 @@ from app.storage.id_cards import ID_CARD_PATH_PATTERN, is_valid_relative_path
 
 __all__ = [
     "DATE_RANGE_INVALID",
+    "MAX_DETAILS_DEPTH",
     "REDACTED",
     "SEARCH_TOO_SHORT",
+    "TRUNCATED",
     "court_label",
     "list_activity",
     "redact_details",
@@ -64,6 +66,11 @@ SEARCH_BAD_CHARACTER: Final = "Search can't contain that character."
 TARGET_ID_BAD_CHARACTER: Final = "target_id can't contain that character."
 DATE_RANGE_INVALID: Final = "from_date must be on or before to_date."
 REDACTED: Final = "[REDACTED]"
+TRUNCATED: Final = "[TRUNCATED]"
+# Objects and lists nested deeper than this in details are cut to TRUNCATED. Helper-written
+# details are a few levels deep; a hand-written row nested hundreds of levels deep would break
+# the JSON response (a 500 on every page that shows it, for good: audit rows never change).
+MAX_DETAILS_DEPTH: Final = 32
 UNKNOWN_ACTOR: Final = "A former staff member"
 
 # Same shape as the logging redaction filter (app/core/logging.py).
@@ -96,7 +103,9 @@ def _mask_text(text: str) -> str:
     return _JWT_RE.sub(REDACTED, _PHOTO_PATH_RE.sub(REDACTED, text))
 
 
-def _redact(value: Any) -> Any:
+def _redact(value: Any, depth: int = 0) -> Any:
+    if isinstance(value, dict | list) and depth >= MAX_DETAILS_DEPTH:
+        return TRUNCATED
     if isinstance(value, dict):
         redacted: dict[str, Any] = {}
         for key, item in value.items():
@@ -104,10 +113,10 @@ def _redact(value: Any) -> Any:
             masked = _mask_text(name)
             # A key that names a secret, or that is itself a path or a token, hides its value.
             sensitive = masked != name or _is_sensitive_key(name)
-            redacted[masked] = REDACTED if sensitive else _redact(item)
+            redacted[masked] = REDACTED if sensitive else _redact(item, depth + 1)
         return redacted
     if isinstance(value, list):
-        return [_redact(item) for item in value]
+        return [_redact(item, depth + 1) for item in value]
     if isinstance(value, str):
         return _mask_text(value)
     return value
@@ -116,7 +125,8 @@ def _redact(value: Any) -> Any:
 def redact_details(details: object) -> dict[str, Any]:
     """``details`` with secret-named keys, ID photo paths and JWT-like strings masked.
 
-    A key that is or contains a path or a JWT is masked too, and so is its value.
+    A key that is or contains a path or a JWT is masked too, and so is its value. Objects and
+    lists nested deeper than ``MAX_DETAILS_DEPTH`` become ``TRUNCATED``.
 
     ``add_audit_log()`` already refuses such keys, so this only guards rows written some other
     way (an old migration, a manual fix). Anything that is not a JSON object becomes ``{}``.
