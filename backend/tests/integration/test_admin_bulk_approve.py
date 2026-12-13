@@ -12,7 +12,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.time import IST, today_ist
@@ -549,11 +549,28 @@ async def test_approved_students_can_sign_in_to_booking(
 
 
 async def test_the_batch_lock_returns_only_students_in_id_order(db_session: AsyncSession) -> None:
+    """The students are inserted in descending ``id`` order, so a plain scan would return them
+    reversed; and the statement itself must lock ``ORDER BY users.id`` (not by chance)."""
     staff = await make_staff(db_session)
-    students = [await make_student(db_session, status=S.PENDING) for _ in range(4)]
-    asked = [students[2].id, staff.id, uuid.uuid4(), students[0].id, students[3].id]
+    for n in (4, 3, 2, 1):
+        await make_student(db_session, status=S.PENDING, id=uuid.UUID(int=n))
+    asked = [uuid.UUID(int=3), staff.id, uuid.uuid4(), uuid.UUID(int=4), uuid.UUID(int=1)]
+    statements: list[str] = []
 
-    locked = await users_repo.lock_students_for_no_key_update(db_session, asked)
+    def _capture(
+        conn: Any, cursor: Any, statement: str, params: Any, context: Any, many: bool
+    ) -> None:
+        statements.append(statement)
 
-    assert [row.id for row in locked] == sorted([students[0].id, students[2].id, students[3].id])
+    connection = (await db_session.connection()).sync_connection
+    assert connection is not None
+    event.listen(connection, "before_cursor_execute", _capture)
+    try:
+        locked = await users_repo.lock_students_for_no_key_update(db_session, asked)
+    finally:
+        event.remove(connection, "before_cursor_execute", _capture)
+
+    assert [row.id for row in locked] == [uuid.UUID(int=n) for n in (1, 3, 4)]
+    [lock_sql] = [sql for sql in statements if "FOR NO KEY UPDATE" in sql]
+    assert "ORDER BY users.id" in lock_sql
     assert await users_repo.lock_students_for_no_key_update(db_session, []) == []
