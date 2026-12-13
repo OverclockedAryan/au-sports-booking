@@ -33,11 +33,13 @@ import { CorrectDetailsForm } from './CorrectDetailsForm';
 import { IdPhoto, IdZoomSheet } from './IdPhoto';
 import { useDeleteIdPhotos, useUpdateUserStatus, useUpdateVerification } from './queries';
 import {
+  cleanReason,
   studentName,
   firstName,
   programmeYear,
   REASON_MAX_LENGTH,
   REASON_MIN_LENGTH,
+  visibleLength,
 } from './verificationModel';
 
 const STATUS_TAG: Record<
@@ -302,7 +304,8 @@ function RevokeSheet({ student, onClose }: { student: AdminStudent; onClose: () 
   const first = firstName(name);
 
   async function submit() {
-    if (reason.trim().length < REASON_MIN_LENGTH) {
+    const message = cleanReason(reason);
+    if (visibleLength(message) < REASON_MIN_LENGTH) {
       setError(
         `Write the reason ${first} will see (${REASON_MIN_LENGTH} to ${REASON_MAX_LENGTH} characters).`,
       );
@@ -311,7 +314,7 @@ function RevokeSheet({ student, onClose }: { student: AdminStudent; onClose: () 
     try {
       await update.mutateAsync({
         userId: student.id,
-        input: { status: 'REVOKED', reason_code: 'OTHER', reason: reason.trim() },
+        input: { status: 'REVOKED', reason_code: 'OTHER', reason: message },
       });
       toast.show({
         message: `${name}'s access was revoked. Their bookings were cancelled and we've emailed them why.`,

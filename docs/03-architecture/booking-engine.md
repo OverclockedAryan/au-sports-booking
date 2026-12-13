@@ -89,7 +89,7 @@ Empty slots are **never pre-stored in PostgreSQL**—they are computed determini
   | Onboarding upload | student `FOR NO KEY UPDATE` | — | — | — |
   | Google sign-in (find-or-create, `POST /auth/google`) | the user's row `FOR NO KEY UPDATE` (after `INSERT … ON CONFLICT (email) DO NOTHING`) | — | — | — |
   | Expiry sweep | each expiring student `FOR NO KEY UPDATE` (ascending `id`) | — | — | affected rows `FOR UPDATE` |
-  | Staff role change / removal | Super admin rows `FOR NO KEY UPDATE` (ascending `id`) | — | — | — |
+  | Staff role change / removal | Super admin rows `FOR NO KEY UPDATE` (ascending `id`), then the target's row | — | — | removal: the removed member's rows `FOR UPDATE` (bookings they kept) |
   | Self-cancel, staff `CANCEL` / `NO_SHOW` | — | — | — | the booking row `FOR UPDATE` |
 
   The implicit `FOR KEY SHARE` locks that foreign-key checks take later in a transaction (e.g., on the acting staff member's `users` row) do not conflict with `FOR NO KEY UPDATE` or `FOR SHARE`, which is why `users` rows are never locked `FOR UPDATE`.

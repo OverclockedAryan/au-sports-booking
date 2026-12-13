@@ -295,7 +295,8 @@ async def reject_locked_student(
     """Reject ``student``, who must already be locked ``FOR NO KEY UPDATE`` (and re-read).
 
     Only a ``PENDING`` student can be rejected here (``409 INVALID_STATUS_TRANSITION`` otherwise;
-    revoking an approved or expired student is #42). The stored message is ``reason`` (already
+    revoking an approved or expired student is #42), and only once they have sent their details and
+    both photos (``400 INVALID_ONBOARDING``, as approve). The stored message is ``reason`` (already
     trimmed by the request schema) or, when staff gave none, the default for ``reason_code``;
     ``OTHER`` always needs ``reason``. All checks come before any write. Sets the status and the
     rejection columns (photos are kept) and adds the ``ID_REJECTED`` audit row and the
@@ -309,6 +310,9 @@ async def reject_locked_student(
     assert_transition(current, VerificationStatus.REVOKED)
     if current != VerificationStatus.PENDING:
         raise ApiError(409, ErrorCode.INVALID_STATUS_TRANSITION, INVALID_STATUS_TRANSITION_MESSAGE)
+    if not student.onboarding_complete:
+        # Not in the queue yet: there are no photos to reject (decision of 13 Dec 2026).
+        raise ApiError(400, ErrorCode.INVALID_ONBOARDING, ONBOARDING_INCOMPLETE_MESSAGE)
     student.verification_status = VerificationStatus.REVOKED
     student.rejection_code = code
     student.rejection_message = message
