@@ -5,7 +5,7 @@ from datetime import date
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AuditLog, EmailOutbox, User
@@ -277,13 +277,17 @@ async def test_the_boundary_periods_clamp_to_the_end_of_the_month(
 async def test_a_period_changed_between_viewing_and_approving_uses_the_new_period(
     db_session: AsyncSession, client_as: ClientAs, frozen_time: FreezeTime
 ) -> None:
-    """The settings row is read on every request, never cached (permissions.md §4)."""
+    """The settings row is read on every request, never cached (permissions.md §4).
+
+    The session already holds the row from the first request; the change is plain SQL the ORM
+    does not see (another process), so a stale identity-map value would give 2027-06-12.
+    """
     frozen_time("2026-12-12T10:00:00+05:30")
     admin = await make_staff(db_session)
     student = await make_student(db_session, status=S.PENDING)
     seen = (await client_as(admin).get(f"/api/v1/admin/users/{student.id}")).json()
 
-    await make_settings(db_session, verification_validity_months=12)
+    await db_session.execute(text("UPDATE system_settings SET verification_validity_months = 12"))
     resp = await client_as(admin).patch(_url(student.id), json={"status": "APPROVED"})
 
     assert seen["proposed_verified_until"] == "2027-06-12"
