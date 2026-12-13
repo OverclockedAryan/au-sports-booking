@@ -4,7 +4,7 @@ The endpoint itself is tested against PostgreSQL in tests/integration/test_admin
 """
 
 import uuid
-from datetime import date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 
@@ -185,3 +185,83 @@ def test_the_access_ending_window_never_overflows() -> None:
     assert access_ending_last_day(DAY, 30) == date(2027, 1, 10)
     assert access_ending_last_day(DAY, 0) == DAY
     assert access_ending_last_day(DAY, 10**9) == date.max
+
+
+# --- Edges ----------------------------------------------------------------------------------
+
+
+def test_booked_count_is_half_open_and_spots_left_never_negative() -> None:
+    """A game ending when a slot starts takes no spot in it; an overbooked slot (capacity
+    lowered after booking) has 0 spots left, never a negative number."""
+    day = court(1, 2, booked=(at(15), at(16), at(16), at(16)))
+    by_start = {segment.start: segment for segment in day.segments}
+
+    assert day.booked_count(by_start[at(16)]) == 3
+    assert day.spots_left(by_start[at(16)]) == 0
+    assert day.booked_count(by_start[at(17)]) == 0
+    assert day.booked_count(by_start[at(15)]) == 1
+
+
+def test_build_court_days_keeps_court_order_and_ignores_rows_of_other_courts() -> None:
+    hourly = Sport(id=1, name="Badminton", slot_duration_override=None)
+    long = Sport(id=2, name="Squash", slot_duration_override=90)
+    courts = [
+        (long, Venue(id=7, sport_id=2, name="Squash 1", capacity=2)),
+        (hourly, Venue(id=3, sport_id=1, name="Court 1", capacity=4)),
+    ]
+    stray_block = (99, BlockSpan(at(9), at(10), "Elsewhere", at(7)))
+    stray_booking = DayBooking(
+        uuid.uuid4(), uuid.uuid4(), 99, 1, at(9), at(10), BookingStatus.CONFIRMED
+    )
+
+    days = build_court_days(DAY, SETTINGS, courts, [stray_block], [stray_booking])
+
+    assert [(d.venue_id, d.sport_name) for d in days] == [(7, "Squash"), (3, "Badminton")]
+    assert all(d.bookings == () for d in days)
+    assert all(s.kind == "bookable" for d in days for s in d.segments)
+    # 90-minute slots from 08:00: 8 of them, the last 18:30-20:00.
+    assert [s.start for s in days[0].segments][-1] == at(18, 30)
+    assert len(days[1].segments) == 12
+
+
+def test_a_start_that_only_blocked_slots_have_is_skipped() -> None:
+    """Both courts are blocked 16:00-17:00, so at 15:50 the next games start at 17:00."""
+    blocked = ((at(16), at(17)),)
+    courts = [court(1, 4, blocks=blocked), court(2, 1, blocks=blocked)]
+
+    soon = starting_soon(courts, at(15, 50))
+
+    assert soon is not None
+    assert soon.start == at(17)
+    assert [slot.venue_id for slot in soon.slots] == [1, 2]
+
+
+def test_no_start_after_the_last_slot_and_no_spots_without_courts() -> None:
+    assert starting_soon([court(1, 4)], at(19)) is None
+    assert starting_soon([court(1, 4)], at(18, 59, 59)) is not None
+    assert spot_totals([], at(10), SETTINGS) == (0, 0)
+
+
+def test_rows_differing_only_in_their_end_are_separate_items() -> None:
+    first = row("Court 1")
+    longer = row("Court 2")._replace(end_time=at(19, day=13))
+
+    assert group_upcoming_blocks([first, longer]) == [[first], [longer]]
+    assert group_upcoming_blocks([]) == []
+
+
+def test_an_item_shows_utc_rows_in_ist() -> None:
+    """Rows come back from PostgreSQL in UTC; the item is in IST like every other time."""
+    utc = row("Court 1")._replace(
+        start_time=at(16, day=13).astimezone(UTC), end_time=at(18, day=13).astimezone(UTC)
+    )
+
+    item = upcoming_block_item([utc])
+
+    assert item.start.isoformat() == "2026-12-13T16:00:00+05:30"
+    assert item.end.isoformat() == "2026-12-13T18:00:00+05:30"
+
+
+def test_the_access_ending_window_at_the_last_date() -> None:
+    assert access_ending_last_day(date.max, 0) == date.max
+    assert access_ending_last_day(date.max, 30) == date.max
