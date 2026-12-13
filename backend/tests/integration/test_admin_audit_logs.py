@@ -350,6 +350,7 @@ async def test_q_matches_actor_and_current_target_names(
             about_block,
             about_series,
             about_settings,
+            about_deleted_block,
             stored,
         )
     }
