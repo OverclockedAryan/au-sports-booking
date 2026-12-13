@@ -52,6 +52,8 @@ class Venue(Base):
     name: Mapped[str] = mapped_column(String(100))
     # Players per slot: 1 = whole court, > 1 = shared spots. A new capacity applies to new
     # bookings only; lowering it never cancels bookings (the slot just shows Full).
+    # A court created without a capacity is a whole court (default and server default 1): in V1
+    # every court is, and nobody enters a capacity (decision #61, #152; ADR-008 schema kept, #153).
     # is_active = false hides the court and cancels its future CONFIRMED bookings
     # (booking-engine.md §3, #66).
     capacity: Mapped[int] = mapped_column(SmallInteger, default=1, server_default=text("1"))

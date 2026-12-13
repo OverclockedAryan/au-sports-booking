@@ -123,12 +123,20 @@ jobs:
       - name: Run the migrate service's command as the owner role (twice, to show it is idempotent)
         env:
           MIGRATION_DATABASE_URL: postgresql+asyncpg://au_sports_owner:ci-owner-not-a-secret@localhost:5432/au_sports
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGPASSWORD: postgres
         run: |
           for run in 1 2; do
             echo "migrate run $run"
             uv run alembic upgrade head
             uv run python -m app.seed
           done
+          # #152: the production seed writes the settings row only, no sports or courts.
+          counts="$(psql --no-psqlrc -tA -v ON_ERROR_STOP=1 -U postgres -d au_sports -c \
+            "SELECT (SELECT count(*) FROM system_settings), (SELECT count(*) FROM sports), (SELECT count(*) FROM venues)")"
+          echo "settings|sports|courts: $counts"
+          test "$counts" = "1|0|0"
       - name: Re-run 01-roles.sh on the migrated database (it must keep migration 0011's REVOKE)
         env:
           PGHOST: localhost
@@ -147,6 +155,7 @@ jobs:
         run: |
           uv run python -m app.seed --dev
           uv run python -m app.seed --dev
+          # The 9 courts are the dev seed's samples; the production seed adds none (#152).
           counts="$(psql --no-psqlrc -tA -v ON_ERROR_STOP=1 -U postgres -d au_sports -c \
             "SELECT (SELECT count(*) FROM users WHERE email LIKE 'devseed.%'), (SELECT count(*) FROM venues)")"
           echo "dev users|courts: $counts"

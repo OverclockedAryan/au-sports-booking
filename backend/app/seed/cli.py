@@ -60,14 +60,15 @@ def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="python -m app.seed",
         description=(
-            "Create the settings row and placeholder sports and courts if missing. Safe to re-run."
+            "Create the settings row if missing (no sports, courts, programmes or users). "
+            "Safe to re-run."
         ),
     )
     parser.add_argument(
         "--dev",
         action="store_true",
         help=(
-            "also add sample programmes, staff, students, bookings and blocks "
+            "also add sample sports and courts, programmes, staff, students, bookings and blocks "
             "(local development only; needs APP_ENV explicitly set to development or test)"
         ),
     )
@@ -83,12 +84,7 @@ def _log_base(result: BaseSeedResult) -> None:
     if not result.changed:
         logger.info("base seed: nothing to do")
         return
-    logger.info(
-        "base seed: created %d settings row, %d sports, %d courts",
-        int(result.settings_created),
-        result.sports_created,
-        result.courts_created,
-    )
+    logger.info("base seed: created the settings row")
 
 
 def _log_dev(result: DevSeedResult) -> None:
@@ -96,8 +92,10 @@ def _log_dev(result: DevSeedResult) -> None:
         logger.info("dev seed: nothing to do")
         return
     logger.info(
-        "dev seed: created %d programmes, %d staff, %d students, %d ID photos, %d blocks, "
-        "%d bookings, %d audit rows",
+        "dev seed: created %d sports, %d courts, %d programmes, %d staff, %d students, "
+        "%d ID photos, %d blocks, %d bookings, %d audit rows",
+        result.sports_created,
+        result.courts_created,
         result.programs_created,
         result.staff_created,
         result.students_created,
