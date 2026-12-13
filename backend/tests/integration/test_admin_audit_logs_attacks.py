@@ -643,6 +643,46 @@ async def test_odd_target_ids_never_500(
     assert filtered["total"] == 1
 
 
+async def test_only_the_canonical_text_of_an_id_names_its_target(
+    db_session: AsyncSession, client_as: ClientAs, admin: User
+) -> None:
+    # record_audit() writes str(id); the target_id filter and q compare that text exactly. A
+    # hand-written "07" or upper-case UUID is another target_id: it must neither borrow the name
+    # nor, on the same page, take the name away from the canonical row.
+    sport = await make_sport(db_session, name="Squash")
+    riya = await make_student(db_session, full_name="Riya Shah")
+    padded, upper = f"0{sport.id}", str(riya.id).upper()
+    rows = [
+        ("sport", padded),
+        ("user", upper),
+        ("sport", str(sport.id)),
+        ("user", str(riya.id)),
+    ]
+    for minute, (target_type, target_id) in enumerate(rows):
+        await _log(
+            db_session,
+            actor=admin,
+            target_type=target_type,
+            target_id=target_id,
+            at=BASE - timedelta(minutes=minute),
+        )
+    client = client_as(admin)
+
+    page = _ok(await _get(client))["items"]
+    alone_padded = _ok(await _get(client, {"target_id": padded}))["items"]
+    alone_upper = _ok(await _get(client, {"target_id": upper}))["items"]
+
+    assert [item["target_label"] for item in page] == [
+        f"sport {padded}",
+        f"user {upper}",
+        "Squash",
+        "Riya Shah",
+    ]
+    assert [item["target_label"] for item in alone_padded] == [f"sport {padded}"]
+    assert [item["target_label"] for item in alone_upper] == [f"user {upper}"]
+    assert _ok(await _get(client, {"q": "squash"}))["total"] == 1
+
+
 async def test_an_actor_whose_name_is_blank_reads_as_their_email(
     db_session: AsyncSession, client_as: ClientAs, admin: User
 ) -> None:

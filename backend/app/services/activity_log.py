@@ -153,18 +153,24 @@ def _person(name: UserName) -> str | None:
     return full_name or (name.email or "").strip() or None
 
 
+# Only the canonical text of an id (what record_audit() writes: str(uuid) / str(int)) names a
+# target. The target_id filter and q compare that text exactly, and two spellings of one id on a
+# page ("7" and "07") would otherwise fight over one label.
+
+
 def _as_uuid(value: str) -> uuid.UUID | None:
     try:
-        return uuid.UUID(value)
+        parsed = uuid.UUID(value)
     except ValueError:
         return None
+    return parsed if str(parsed) == value else None
 
 
 def _as_int(value: str) -> int | None:
     if not (value.isascii() and value.isdigit()):
         return None
     number = int(value)
-    return number if 0 < number <= _MAX_INT_ID else None
+    return number if 0 < number <= _MAX_INT_ID and str(number) == value else None
 
 
 def _stored_label(details: dict[str, Any]) -> str | None:
