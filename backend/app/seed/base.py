@@ -26,8 +26,7 @@ PLACEHOLDER_SPORTS: Final[tuple[tuple[str, tuple[tuple[str, int], ...]], ...]] =
     ("Hockey", (("Hockey Ground", 1),)),
 )
 
-# Only the id: every other column takes its server default (SETTINGS_DEFAULTS), including
-# verification_validity_months = 6 (everyone renews every 6 months, ADR-012).
+# Only the id: every other column takes its server default (SETTINGS_DEFAULTS).
 INSERT_SETTINGS_ROW: Final = text(
     "INSERT INTO system_settings (id) VALUES (:id) ON CONFLICT (id) DO NOTHING RETURNING id"
 )

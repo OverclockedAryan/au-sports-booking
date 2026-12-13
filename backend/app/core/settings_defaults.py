@@ -1,13 +1,11 @@
 """Documented default of every ``system_settings`` value (database.md, business-rules.md).
 
-Migrations 0007 and 0013 write these as server defaults, so
-``INSERT INTO system_settings (id) VALUES (1)`` yields exactly this mapping; the seed (#20) and the
-tests rely on that. Keys are the setting columns; ``id``, ``updated_by`` and ``updated_at`` are
-row bookkeeping, not settings.
+Migration 0007 writes these as server defaults, so ``INSERT INTO system_settings (id) VALUES (1)``
+yields exactly this mapping; the seed (#20) and the tests rely on that. Keys are the setting
+columns; ``id``, ``updated_by`` and ``updated_at`` are row bookkeeping, not settings.
 
-``None`` means "no default": the column is nullable and starts ``NULL``. The only one left is
-``max_courts_per_day`` (``NULL`` = unlimited). Never replace an undecided value with a guess
-(docs/06-open-items.md).
+``None`` means "no default": only ``max_courts_per_day`` has none, and there ``NULL`` means
+unlimited. Never replace it with a guess.
 
 ``SETTINGS_DEFAULTS`` is read-only and shared by the whole process. To build or reset a row, use
 ``settings_defaults()``, which returns a fresh dict with its own copy of every mutable value
@@ -37,7 +35,7 @@ SETTINGS_DEFAULTS: Mapping[str, object] = MappingProxyType(
         "advance_booking_days": 0,  # same day only
         "no_show_after_mins": 10,
         "id_approver_roles": [Role.SUPER_ADMIN.value, Role.RECEPTION_ADMIN.value],
-        "verification_validity_months": 6,  # everyone renews every 6 months (ADR-012, #46)
+        "verification_validity_months": 6,  # everyone renews every 6 months (ADR-012)
         "expiry_reminder_days": 30,
     }
 )

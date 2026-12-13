@@ -55,7 +55,7 @@ EXPECTED_COURTS = {
     ("Football", "Football Ground"): 1,
     ("Hockey", "Hockey Ground"): 1,
 }
-# Names and active flags only: programmes carry no length (ADR-012).
+# Names and the active flag only: programmes have no length (ADR-012, #148).
 EXPECTED_PROGRAMS = {
     "BTech": True,
     "BSc": True,
@@ -175,7 +175,7 @@ async def test_base_seed_on_an_empty_database(db_session: AsyncSession) -> None:
     assert {k: v for k, v in settings[0].items() if k not in BOOKKEEPING} == SETTINGS_DEFAULTS
     assert settings[0]["no_show_after_mins"] == 10
     assert settings[0]["id_approver_roles"] == ["super_admin", "reception_admin"]
-    # Everyone renews every 6 months (ADR-012, #148).
+    # Everyone renews every 6 months (ADR-012): the seed's row has the period, never NULL.
     assert settings[0]["verification_validity_months"] == 6
 
     courts = await _courts(db_session)
@@ -558,7 +558,7 @@ async def test_every_seeded_row_passes_every_check(
         )
     ).all()
 
-    # programs has no CHECK since its length column went (ADR-012, migration 0013).
+    # programs has no CHECK since ADR-012 dropped the programme length (#148).
     assert {row.table_name for row in checks} >= {
         "system_settings",
         "sports",

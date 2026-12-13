@@ -25,7 +25,6 @@ from app.models.user import User
 from app.repositories import users as users_repo
 from app.services import onboarding as onboarding_service
 from app.services.id_card_images import MAX_FILE_BYTES
-from app.services.verification import add_months
 from app.storage.id_cards import is_valid_relative_path, write_id_card
 from tests import imaging
 from tests.conftest import ClientAs, MakeUser, make_test_config
@@ -247,32 +246,6 @@ async def test_an_effectively_expired_student_can_re_verify(
     row = await reload(db_session, student)
     assert row.verification_status == VerificationStatus.PENDING
     assert row.verified_until == today_ist() - timedelta(days=1)  # kept as history
-
-
-async def test_an_expired_student_renews_and_a_reception_admin_approves_six_more_months(
-    db_session: AsyncSession, make_user: MakeUser, client_as: ClientAs, program: Program
-) -> None:
-    """ADR-012 renewal: EXPIRED -> re-upload -> PENDING -> re-approved for another 6 months."""
-    student = await make_user(
-        verification_status=VerificationStatus.EXPIRED,
-        verified_until=today_ist() - timedelta(days=3),
-    )
-    reception = await make_user(role=Role.RECEPTION_ADMIN)
-
-    renewed = await upload(client_as(student), program)
-    approved = await client_as(reception).patch(
-        f"/api/v1/admin/users/{student.id}/status",
-        json={"status": "APPROVED", "expected_status": "PENDING"},
-    )
-
-    assert renewed.status_code == 200, renewed.text
-    assert renewed.json()["verification_status"] == "PENDING"
-    assert approved.status_code == 200, approved.text
-    assert approved.json()["verified_until"] == add_months(today_ist(), 6).isoformat()
-    me = await client_as(student).get(ME_PATH)
-    assert me.json()["verification_status"] == "APPROVED"
-    row = await reload(db_session, student)
-    assert row.approved_by == reception.id
 
 
 async def test_re_upload_after_rejection_replaces_files_and_clears_the_rejection(

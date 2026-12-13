@@ -55,10 +55,7 @@ type ProgramName = Annotated[StrictStr, AfterValidator(clean_program_name)]
 
 
 class ProgramOut(BaseModel):
-    """One programme in the onboarding dropdown: only what the frontend needs.
-
-    A name only: programmes no longer carry a length (ADR-012).
-    """
+    """One programme in the onboarding dropdown: a name to pick (no length, ADR-012)."""
 
     model_config = ConfigDict(from_attributes=True)
 

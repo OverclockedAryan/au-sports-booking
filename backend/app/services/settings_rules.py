@@ -1,9 +1,10 @@
 """Validation of ``system_settings`` values shared by every writer of the row (#45).
 
-The Booking rules API (``PATCH /admin/settings``, #69) validates each changed value here before it
-saves the row, and anything else that writes a setting does the same. The ``system_settings``
-CHECK constraints are the backstop; a value that reaches one is a bug (``500``), so the rules here
-must be at least as strict as the CHECKs. Plain functions: no database access, no commit.
+No route calls this yet: ``PATCH /admin/settings`` (#69) will validate each changed value here
+before it saves the row, and anything else that writes a setting must do the same. The
+``system_settings`` CHECK constraints are the backstop; a value that reaches one is a bug
+(``500``), so the rules here must be at least as strict as the CHECKs. Plain functions: no
+database access, no commit.
 """
 
 from typing import Final
@@ -29,11 +30,11 @@ INVALID_ID_APPROVER_ROLES_MESSAGE: Final = (
 def validate_id_approver_roles(value: object) -> list[str]:
     """Return ``value`` as the list to store in ``system_settings.id_approver_roles``.
 
-    Valid: a list of distinct strings, each ``super_admin`` or ``reception_admin``, that includes
-    ``super_admin`` (so ID checks can never be left without an approver). Anything else, including
-    an empty list, a repeated role, another role, a different spelling or a non-list, raises
-    ``400 INVALID_SETTINGS``. The same rule backs the database as
-    ``ck_system_settings_id_approver_roles_valid``.
+    Valid: a list or tuple of distinct strings, each ``super_admin`` or ``reception_admin``, that
+    includes ``super_admin`` (so ID checks can never be left without an approver). Anything else
+    is rejected with ``400 INVALID_SETTINGS``: an empty list, a repeated role, another role, a
+    different spelling, and any value that is not a list or tuple. The same rule backs the
+    database as ``ck_system_settings_id_approver_roles_valid``.
 
     The result is in ``ID_APPROVER_ROLE_CHOICES`` order (``super_admin`` first), whatever order the
     caller sent, so the same choice is always stored (and audited) the same way.

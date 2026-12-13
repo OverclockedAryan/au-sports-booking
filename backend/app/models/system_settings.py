@@ -1,9 +1,9 @@
 """The single ``system_settings`` row: every booking rule a Super admin can change live.
 
 Every default is a server default, so ``INSERT INTO system_settings (id) VALUES (1)`` yields the
-documented defaults (``SETTINGS_DEFAULTS`` in ``app/core/settings_defaults.py``). The only nullable
-setting is ``max_courts_per_day`` (``NULL`` = unlimited). Read the row on every request through
-``app.api.deps.get_settings``; never cache it.
+documented defaults (``SETTINGS_DEFAULTS`` in ``app/core/settings_defaults.py``). The only column
+with no default is ``max_courts_per_day``, where ``NULL`` means unlimited. Read the row on every
+request through ``app.api.deps.get_settings``; never cache it.
 """
 
 import uuid
@@ -35,7 +35,7 @@ class SystemSettings(Base):
         CheckConstraint("id = 1", name="singleton"),
         CheckConstraint("quota_scope IN ('per_sport', 'per_court')", name="quota_scope"),
         # ID checks always keep a Super admin approver; view_only and student can never be added;
-        # each role is listed once (migration 0012). The same rule as
+        # each role is listed once (migration 0013). The same rule as
         # app.services.settings_rules.validate_id_approver_roles (400 INVALID_SETTINGS).
         CheckConstraint(
             "array_ndims(id_approver_roles) = 1 "
@@ -61,12 +61,16 @@ class SystemSettings(Base):
             "default_daily_quota >= 1 AND (max_courts_per_day IS NULL OR max_courts_per_day >= 1)",
             name="quota_positive",
         ),
-        CheckConstraint("verification_validity_months > 0", name="validity_positive"),
+        # Everyone renews every 1..60 months (ADR-012; 6 by default, migration 0012).
+        CheckConstraint(
+            "verification_validity_months BETWEEN 1 AND 60", name="validity_months_range"
+        ),
     )
 
-    # Server defaults are written exactly as in migration 0007. PostgreSQL reports the TIME and
-    # TEXT[] ones normalised ('08:00:00'::time without time zone); Alembic's PostgreSQL comparison
-    # then asks the server whether the two are equal, so `alembic check` stays clean.
+    # Server defaults are written exactly as in migrations 0007, 0012 and 0013. PostgreSQL reports
+    # the TIME and TEXT[] defaults normalised ('08:00:00'::time without time zone); Alembic's
+    # PostgreSQL comparison asks the server whether the two are equal, so `alembic check` stays
+    # clean.
 
     # Always SETTINGS_ID; a plain INTEGER key with no sequence.
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
@@ -102,8 +106,8 @@ class SystemSettings(Base):
         ARRAY(Text),
         server_default=text("'{super_admin,reception_admin}'"),
     )
-    # How long an ID approval lasts: verified_until = approval date + this many calendar months.
-    # Everyone renews every 6 months (ADR-012, #46); never derived from the programme.
+    # Approval date + this many calendar months = verified_until (ADR-012: everyone renews every
+    # 6 months; never derived from programme length or an academic year end).
     verification_validity_months: Mapped[int] = mapped_column(server_default=text("6"))
     expiry_reminder_days: Mapped[int] = mapped_column(server_default=text("30"))
     # The last Super admin who saved.

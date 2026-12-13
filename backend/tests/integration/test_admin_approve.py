@@ -1,11 +1,11 @@
 """PATCH /api/v1/admin/users/{id}/status: approve an ID against PostgreSQL (#39).
 
-The settings row holds the documented defaults (``verification_validity_months`` = 6: everyone
-renews every 6 months, ADR-012). Each test checks the response, the stored row, and the one audit
-row and one email row.
+Each test starts from the documented settings (``verification_validity_months`` = 6, ADR-012)
+and checks the response, the stored row, and the one audit row and one email row.
 """
 
 import uuid
+from collections.abc import Callable
 from datetime import UTC, date, timedelta
 from typing import Any
 
@@ -16,8 +16,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.time import today_ist
 from app.models import AuditLog, EmailOutbox, User
 from app.models.enums import RejectionCode, Role, VerificationStatus
-from app.services.verification import assert_can_book
-from tests.conftest import ClientAs, FreezeTime
+from app.services.verification import add_months, assert_can_book
+from tests.conftest import ClientAs
 from tests.factories import make_settings, make_staff, make_student
 
 pytestmark = pytest.mark.db
@@ -54,7 +54,7 @@ async def _unchanged(db: AsyncSession, student: User, status: VerificationStatus
 
 @pytest.fixture(autouse=True)
 async def _settings(db_session: AsyncSession) -> None:
-    await make_settings(db_session)
+    await make_settings(db_session, verification_validity_months=6)
 
 
 async def test_a_pending_student_is_approved_with_the_computed_date(
@@ -127,60 +127,83 @@ async def test_a_manual_date_overrides_the_computed_one_and_may_be_later(
     assert audits[0].details["source"] == "manual"
 
 
-@pytest.mark.parametrize(
-    ("now", "expected"),
-    [
-        ("2026-12-12T10:00:00+05:30", "2027-06-12"),
-        ("2026-08-31T10:00:00+05:30", "2027-02-28"),  # end-of-month clamp, never in March
-        ("2027-08-31T23:59:00+05:30", "2028-02-29"),  # a leap February; still 31 Aug in IST
-    ],
-)
-async def test_the_computed_date_is_six_months_after_the_approval_day(
-    db_session: AsyncSession,
-    client_as: ClientAs,
-    frozen_time: FreezeTime,
-    now: str,
-    expected: str,
+async def test_the_default_settings_approve_without_a_date(
+    db_session: AsyncSession, client_as: ClientAs
 ) -> None:
-    """ADR-012: approval date (IST) + 6 calendar months, whatever the programme or year."""
-    frozen_time(now)
+    """A fresh install (``INSERT ... (id)``) has a 6-month rule: no date is ever required."""
+    await make_settings(db_session)  # the documented defaults
     admin = await make_staff(db_session)
-    student = await make_student(db_session, status=S.PENDING, admission_year=2020)
+    student = await make_student(db_session, status=S.PENDING)
 
-    resp = await client_as(admin).patch(_url(student), json=_body())
+    listing = await client_as(admin).get(f"/api/v1/admin/users/{student.id}")
+    resp = await client_as(admin).patch(_url(student), json=_body(verified_until=None))
 
+    expected = add_months(today_ist(), 6).isoformat()
+    assert listing.json()["proposed_verified_until"] == expected
+    assert listing.json()["proposed_verified_until_source"] == "validity_months"
     assert resp.status_code == 200, resp.text
     assert resp.json()["verified_until"] == expected
-    await db_session.refresh(student)
-    assert student.verified_until == date.fromisoformat(expected)
+    assert (await _audit_rows(db_session, student))[0].details["source"] == "validity_months"
 
 
-async def test_a_changed_validity_period_applies_to_the_next_approval(
-    db_session: AsyncSession, client_as: ClientAs, frozen_time: FreezeTime
+@pytest.mark.parametrize("months", [1, 60])
+async def test_the_computed_date_follows_the_configured_period(
+    db_session: AsyncSession, client_as: ClientAs, months: int
 ) -> None:
-    frozen_time("2026-12-12T10:00:00+05:30")
-    await make_settings(db_session, verification_validity_months=3)
+    await make_settings(db_session, verification_validity_months=months)
     admin = await make_staff(db_session)
     student = await make_student(db_session, status=S.PENDING)
 
-    detail = await client_as(admin).get(f"/api/v1/admin/users/{student.id}")
     resp = await client_as(admin).patch(_url(student), json=_body())
 
-    assert detail.json()["proposed_verified_until"] == "2027-03-12"
     assert resp.status_code == 200, resp.text
-    assert resp.json()["verified_until"] == "2027-03-12"
+    assert resp.json()["verified_until"] == add_months(today_ist(), months).isoformat()
+    assert resp.json()["proposed_verified_until"] == resp.json()["verified_until"]
 
 
-@pytest.mark.parametrize("offset_days", [-1, 3700])
-async def test_a_manual_date_outside_today_to_ten_years_is_refused(
-    db_session: AsyncSession, client_as: ClientAs, offset_days: int
+async def test_a_manual_date_shorter_than_the_period_approves(
+    db_session: AsyncSession, client_as: ClientAs
 ) -> None:
     admin = await make_staff(db_session)
     student = await make_student(db_session, status=S.PENDING)
-    bad = today_ist() + timedelta(days=offset_days)
+    until = today_ist() + timedelta(days=30)
 
-    resp = await client_as(admin).patch(_url(student), json=_body(verified_until=bad.isoformat()))
+    resp = await client_as(admin).patch(_url(student), json=_body(verified_until=until.isoformat()))
 
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verified_until"] == until.isoformat()
+    assert (await _audit_rows(db_session, student))[0].details["source"] == "manual"
+
+
+def _ten_years() -> date:
+    return add_months(today_ist(), 120)
+
+
+@pytest.mark.parametrize(
+    ("requested", "ok"),
+    [
+        (lambda: today_ist(), True),
+        (lambda: today_ist() - timedelta(days=1), False),
+        (lambda: _ten_years(), True),
+        (lambda: _ten_years() + timedelta(days=1), False),
+        (lambda: date(9999, 12, 31), False),
+        (lambda: date(1, 1, 1), False),
+    ],
+    ids=["today", "yesterday", "ten-years", "ten-years-plus-a-day", "year-9999", "year-1"],
+)
+async def test_a_manual_date_must_be_from_today_to_ten_years_ahead(
+    db_session: AsyncSession, client_as: ClientAs, requested: Callable[[], date], ok: bool
+) -> None:
+    admin = await make_staff(db_session)
+    student = await make_student(db_session, status=S.PENDING)
+    value = requested().isoformat()
+
+    resp = await client_as(admin).patch(_url(student), json=_body(verified_until=value))
+
+    if ok:
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["verified_until"] == value
+        return
     assert resp.status_code == 400
     assert resp.json()["error_code"] == "VERIFICATION_EXPIRY_REQUIRED"
     assert resp.json()["message"] == "Pick an expiry date from today to 10 years ahead."

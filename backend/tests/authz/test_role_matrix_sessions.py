@@ -302,7 +302,7 @@ async def test_a_multidimensional_id_approver_roles_array_fails_closed(
     make_user: MakeUser,
     client_as: ClientAs,
 ) -> None:
-    """A 2-D array passed the 0007 CHECK (``= ANY`` and ``<@``); since migration 0012 the CHECK
+    """A 2-D array passed the 0007 CHECK (``= ANY`` and ``<@``); since migration 0013 the CHECK
     refuses it. Should one still be stored (the CHECK is dropped inside the test's transaction):
     no crash, and a Reception admin is refused instead of being let in by a misread list."""
     rows = [row for row in _registered(test_app) if row.needs == "review_ids"]

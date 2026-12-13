@@ -40,7 +40,6 @@ const FIELD_LABELS: Record<string, string> = {
   capacity: 'Players per time slot',
   is_active: 'Open',
   maintenance_note: 'Staff note',
-  duration_years: 'Length',
   role: 'Role',
   start_time: 'Starts',
   end_time: 'Ends',
@@ -63,8 +62,6 @@ const FIELD_LABELS: Record<string, string> = {
   no_show_after_mins: 'No-show can be marked after',
   id_approver_roles: 'Who approves new students',
   verification_validity_months: 'Approved access lasts',
-  academic_year_end_month: 'Academic year ends (month)',
-  academic_year_end_day: 'Academic year ends (day)',
   expiry_reminder_days: 'Reminder before access ends',
   weekdays: 'Days',
 };
@@ -102,7 +99,6 @@ export function valueWords(key: string, value: unknown): string {
     if (key.endsWith('_mins')) return `${value} min`;
     if (key.endsWith('_days')) return `${value} ${value === 1 ? 'day' : 'days'}`;
     if (key.endsWith('_months')) return `${value} ${value === 1 ? 'month' : 'months'}`;
-    if (key === 'duration_years') return `${value} ${value === 1 ? 'year' : 'years'}`;
     return String(value);
   }
   if (typeof value === 'string' && isStaffRole(value as never)) {

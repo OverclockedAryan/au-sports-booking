@@ -34,7 +34,11 @@ import {
   toIstDateString,
   toIstTimeString,
 } from '@/lib/time';
-import { REJECT_REASONS } from '@/features/verifications/verificationModel';
+import {
+  cleanReason,
+  REJECT_REASONS,
+  visibleLength,
+} from '@/features/verifications/verificationModel';
 import { mockNow, mockToday } from '../clock';
 import { db, idCardSvg, logAudit, type DbBooking, type DbUser } from '../db';
 import {
@@ -223,6 +227,30 @@ function approveStudent(student: DbUser, until: string, actor: DbUser): void {
 
 const notAStudent = () => apiError(404, 'NOT_FOUND', 'Student not found.');
 const invalid = (message: string) => apiError(422, 'VALIDATION_ERROR', message);
+
+/** A real calendar day written `YYYY-MM-DD` (not 2027-02-30 or 2027-13-01), as Pydantic's `date`. */
+function isRealDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !DATE_RE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+/**
+ * A typed `verified_until` must be a real date (else `422 VALIDATION_ERROR`, as the API's body
+ * parsing does) from today to 10 years ahead, else `400 VERIFICATION_EXPIRY_REQUIRED` (#148: the
+ * code now only means "picked date out of range").
+ */
+function expiryOutOfRange(until: unknown): Response | null {
+  if (!isRealDate(until)) return invalid('Use a YYYY-MM-DD date.');
+  const today = mockToday();
+  const latest = `${Number(today.slice(0, 4)) + 10}${today.slice(4)}`;
+  if (until >= today && until <= latest) return null;
+  return apiError(
+    400,
+    'VERIFICATION_EXPIRY_REQUIRED',
+    'Pick an expiry date from today to 10 years ahead.',
+  );
+}
 
 /* ───────────────────────────── Handlers ───────────────────────────── */
 
@@ -505,7 +533,10 @@ export const staffOpsHandlers = [
     });
   }),
 
-  /** [ID approvers] Approve several students at once. */
+  /**
+   * [ID approvers] Approve several students at once (#41): 1-100 students, each once, each with
+   * the required `expected_id_card_uploaded_at` (else 422). Partial success is a normal 200.
+   */
   http.post(api('/admin/users/bulk-approve'), async ({ request }) => {
     const csrf = checkCsrf(request);
     if (csrf) return csrf;
@@ -515,19 +546,46 @@ export const staffOpsHandlers = [
     if (!Array.isArray(body.students) || body.students.length === 0) {
       return invalid('Pick at least one student.');
     }
-    const override = body.verified_until ?? null;
-    if (override !== null && (!DATE_RE.test(override) || override < mockToday())) {
-      return invalid('The end date must be today or later.');
+    if (body.students.length > 100) return invalid('Approve at most 100 students at once.');
+    // As the API's request model: every entry is an object with a string user_id.
+    if (
+      body.students.some(
+        (s: unknown) =>
+          typeof s !== 'object' ||
+          s === null ||
+          typeof (s as { user_id?: unknown }).user_id !== 'string',
+      )
+    ) {
+      return invalid('Pick at least one student.');
     }
-    const result: BulkApproveResult = { approved: [], needs_verified_until: [], skipped: [] };
-    // Each student is checked on their own: one student's new photos never block the others.
+    if (new Set(body.students.map((s) => s.user_id)).size !== body.students.length) {
+      return invalid('List each student only once.');
+    }
+    if (
+      body.students.some(
+        (s) =>
+          typeof s.expected_id_card_uploaded_at !== 'string' ||
+          Number.isNaN(Date.parse(s.expected_id_card_uploaded_at)),
+      )
+    ) {
+      return invalid('Send the upload time of the photos you looked at for each student.');
+    }
+    const override = body.verified_until ?? null;
+    const outOfRange = override === null ? null : expiryOutOfRange(override);
+    if (outOfRange) return outOfRange;
+    // ADR-012: everyone gets approval date + verification_validity_months unless overridden.
+    const until = override ?? proposedVerifiedUntil().date;
+    const source = override === null ? 'validity_months' : 'manual';
+    const result: BulkApproveResult = { approved: [], skipped: [], approved_count: 0 };
+    // Each student is checked on their own, in request order: one never blocks the others.
     for (const { user_id: id, expected_id_card_uploaded_at: seen } of body.students) {
       const student = findStudent(id);
       if (!student) {
         result.skipped.push({ id, reason: 'NOT_FOUND' });
         continue;
       }
-      if (effectiveStatus(student) === 'APPROVED') {
+      // Already approved, rejected or expired: REVOKED / EXPIRED are approved one at a time.
+      if (effectiveStatus(student) !== 'PENDING') {
         result.skipped.push({ id, reason: 'NOT_PENDING' });
         continue;
       }
@@ -539,14 +597,15 @@ export const staffOpsHandlers = [
         result.skipped.push({ id, reason: 'INCOMPLETE' });
         continue;
       }
-      const until = override ?? proposedVerifiedUntil().date;
-      if (!until) {
-        result.needs_verified_until.push(student.id);
-        continue;
-      }
       approveStudent(student, until, user);
-      result.approved.push(student.id);
+      result.approved.push({
+        id: student.id,
+        full_name: student.full_name,
+        verified_until: until,
+        source,
+      });
     }
+    result.approved_count = result.approved.length;
     return HttpResponse.json(result);
   }),
 
@@ -595,27 +654,12 @@ export const staffOpsHandlers = [
       if (!student.onboarding_complete) {
         return apiError(400, 'INVALID_ONBOARDING', "This student hasn't sent ID photos yet.");
       }
-      // backend resolve_verified_until: a picked date must be today .. today + 10 years; with no
-      // date and no rule (verification_validity_months unset) there is nothing to store.
+      // backend resolve_verified_until (#148): a picked date must be today .. today + 10 years;
+      // without one, the approval stores today + verification_validity_months.
       const picked = body.verified_until ?? null;
-      if (picked !== null && !DATE_RE.test(picked)) return invalid('Use a YYYY-MM-DD date.');
-      const today = mockToday();
-      const tenYears = `${Number(today.slice(0, 4)) + 10}${today.slice(4)}`;
-      if (picked !== null && (picked < today || picked > tenYears)) {
-        return apiError(
-          400,
-          'VERIFICATION_EXPIRY_REQUIRED',
-          'Pick an expiry date from today onwards.',
-        );
-      }
+      const outOfRange = picked === null ? null : expiryOutOfRange(picked);
+      if (outOfRange) return outOfRange;
       const until = picked ?? proposedVerifiedUntil().date;
-      if (!until) {
-        return apiError(
-          400,
-          'VERIFICATION_EXPIRY_REQUIRED',
-          'No expiry rule is set yet — enter an expiry date.',
-        );
-      }
       approveStudent(student, until, user);
       return HttpResponse.json(toAdminStudent(student));
     }
@@ -625,15 +669,22 @@ export const staffOpsHandlers = [
       // left out, the code's default message is stored, except for OTHER. Rejecting a waiting student is #163; stopping an approved one's access is #42
       // (not built: mock only).
       const code: RejectionCode = body.reason_code ?? 'OTHER';
-      const cleaned =
-        typeof body.reason === 'string' ? body.reason.replace(/\p{Cc}/gu, '').trim() : null;
+      const cleaned = typeof body.reason === 'string' ? cleanReason(body.reason) : null;
       if (cleaned === null && code === 'OTHER') {
         return invalid('Write the message the student will see.');
       }
-      if (cleaned !== null && (cleaned.length < 5 || cleaned.length > 300)) {
+      if (cleaned !== null && (visibleLength(cleaned) < 5 || [...cleaned].length > 300)) {
         return invalid('Write a message of 5 to 300 characters.');
       }
       if (current === 'REVOKED') return stale();
+      // Decision of 13 Dec 2026: like approve, reject needs a student who has sent everything.
+      if (current === 'PENDING' && !student.onboarding_complete) {
+        return apiError(
+          400,
+          'INVALID_ONBOARDING',
+          "This student hasn't sent their details and photos yet.",
+        );
+      }
       const reason = cleaned ?? REJECT_REASONS.find((r) => r.code === code)!.message!;
       const wasPending = current === 'PENDING';
       const before = { verification_status: current };

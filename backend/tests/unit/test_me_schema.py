@@ -39,7 +39,6 @@ ME_KEYS = [
     "permissions",
     "settings",
 ]
-# Names only: programmes carry no length since ADR-012 (#148).
 PROGRAM_KEYS = ["id", "name"]
 REJECTION_KEYS = ["reason_code", "message", "rejected_at"]
 SETTINGS_KEYS = [
@@ -56,6 +55,7 @@ SETTINGS_KEYS = [
     "no_show_after_mins",
     "default_daily_quota",
     "walk_in_cutoff_mins",
+    "verification_validity_months",
 ]
 DEFAULT_SETTINGS_JSON = {
     "opening_time": "08:00",
@@ -71,6 +71,7 @@ DEFAULT_SETTINGS_JSON = {
     "no_show_after_mins": 10,
     "default_daily_quota": 1,
     "walk_in_cutoff_mins": 15,
+    "verification_validity_months": 6,
 }
 
 MODELS = [
@@ -254,3 +255,20 @@ def test_build_me_settings_carries_custom_max_block_series_days() -> None:
     )
 
     assert build_me_settings(settings).max_block_series_days == 90
+
+
+@pytest.mark.parametrize("months", [1, 6, 12, 60])
+def test_build_me_settings_carries_the_configured_renewal_period(months: int) -> None:
+    """Student copy ("renew every N months") follows Booking rules (#148, PR #185 decision 1)."""
+    settings = SystemSettings(
+        id=SETTINGS_ID, **{**settings_defaults(), "verification_validity_months": months}
+    )
+
+    assert build_me_settings(settings).verification_validity_months == months
+
+
+def test_the_renewal_period_is_a_non_null_integer() -> None:
+    schema = MeSettings.model_json_schema(mode="serialization")
+    assert schema["properties"]["verification_validity_months"]["type"] == "integer"
+    with pytest.raises(ValidationError):
+        MeSettings.model_validate({**DEFAULT_SETTINGS_JSON, "verification_validity_months": None})

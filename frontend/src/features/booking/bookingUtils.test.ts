@@ -197,9 +197,23 @@ describe('deep link parsing (#54 params)', () => {
     expect(parse('sport=1&venue=4&start=2026-13-45T25:00:00%2B05:30')).toBeNull();
   });
 
-  it('writes the share text the issue asks for', () => {
-    expect(inviteText('Court 2', iso('17:00'))).toBe(
-      'I booked Court 2 at 5:00 PM. Book your own spot:',
+  it('names the sport, the court, the day and the time in the share text', () => {
+    expect(inviteText('Badminton', 'Court 2', iso('17:00'))).toBe(
+      'I booked Badminton · Court 2 for Fri 11 Dec at 5:00 PM. Book your own spot:',
+    );
+  });
+
+  it('writes the date out, so a friend reading it on another day is not misled', () => {
+    // Booked ahead (advance_booking_days > 0): the text must not read as "today".
+    expect(inviteText('Tennis', 'Tennis Court', '2026-12-14T08:00:00+05:30')).toBe(
+      'I booked Tennis · Tennis Court for Mon 14 Dec at 8:00 AM. Book your own spot:',
+    );
+  });
+
+  it('uses the IST day and time even when the start comes in UTC', () => {
+    // 19:00 UTC on 10 Dec is 12:30 AM on 11 Dec in Ahmedabad.
+    expect(inviteText('Badminton', 'Court 1', '2026-12-10T19:00:00Z')).toBe(
+      'I booked Badminton · Court 1 for Fri 11 Dec at 12:30 AM. Book your own spot:',
     );
   });
 });
