@@ -9,7 +9,7 @@ import { server } from '../node';
 import { ensureMockCsrfCookie } from '../utils';
 
 /** Booking mock rules (persona "Student – approved", clock 2:20 PM). */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => {

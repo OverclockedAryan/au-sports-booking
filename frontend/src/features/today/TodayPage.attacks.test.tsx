@@ -8,7 +8,7 @@ import { clearCsrfCookie, renderApp } from '@/test/app';
 import { UNDO_SLOT_FULL_MESSAGE } from './useRosterActions';
 
 /* Today (AD02) error paths through the whole app, at 2:20 PM IST (Court 1's 2 PM game is on). */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   server.events.removeAllListeners();

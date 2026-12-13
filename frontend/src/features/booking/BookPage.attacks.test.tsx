@@ -22,7 +22,7 @@ import { formatLongDay } from './bookingUtils';
  */
 vi.setConfig({ testTimeout: 20_000 });
 configure({ asyncUtilTimeout: 4_000 });
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   server.events.removeAllListeners();

@@ -8,7 +8,7 @@ import { setPersonaId, setSimulateRace, type PersonaId } from './personas';
 import { ensureMockCsrfCookie } from './utils';
 
 /** Smoke tests for the foundation's mock backend (shared by every page agent). */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => {

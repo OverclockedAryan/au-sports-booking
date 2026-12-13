@@ -13,7 +13,7 @@ import { createTestQueryClient, makeSession, renderRoutes } from '@/test/utils';
 import StaffHomePage from './StaffHomePage';
 
 /* Mock backend at 2:20 PM: 7 IDs waiting, 3 PM games next, "Practice" block at 6 PM. */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => resetDb());
