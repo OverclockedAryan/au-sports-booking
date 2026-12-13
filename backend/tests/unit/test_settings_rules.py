@@ -5,6 +5,7 @@ id_approver_roles validator itself is covered in tests/authz/test_id_approver_ro
 API behaviour is in tests/integration/test_admin_settings_api.py.
 """
 
+import re
 from collections.abc import Mapping
 from datetime import date, time
 
@@ -128,8 +129,17 @@ def test_every_rule_is_at_least_as_strict_as_the_database_checks() -> None:
     assert INT_RULES["default_daily_quota"].low >= 1
     assert "max_courts_per_day >= 1" in checks
     assert INT_RULES["max_courts_per_day"].low >= 1
+    low, high = _validity_check_bounds(checks)
+    assert INT_RULES["verification_validity_months"].low >= low
+    assert high is None or INT_RULES["verification_validity_months"].high <= high
+
+
+def _validity_check_bounds(checks: str) -> tuple[int, int | None]:
+    """The bounds of the ``verification_validity_months`` CHECK: ``> 0`` (#148) or a range."""
+    if found := re.search(r"verification_validity_months BETWEEN (\d+) AND (\d+)", checks):
+        return int(found[1]), int(found[2])
     assert "verification_validity_months > 0" in checks
-    assert INT_RULES["verification_validity_months"].low > 0
+    return 1, None
 
 
 # --- settings_errors: one rule per setting -------------------------------------------------
