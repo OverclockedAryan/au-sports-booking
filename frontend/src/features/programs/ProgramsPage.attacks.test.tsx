@@ -8,7 +8,7 @@ import { api } from '@/mocks/utils';
 import { renderApp } from '@/test/app';
 
 /* Programmes (names only, ADR-012) under attack, through the whole app and the mock backend. */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   server.events.removeAllListeners();
