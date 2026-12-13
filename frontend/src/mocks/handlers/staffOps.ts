@@ -543,6 +543,17 @@ export const staffOpsHandlers = [
       return invalid('Pick at least one student.');
     }
     if (body.students.length > 100) return invalid('Approve at most 100 students at once.');
+    // As the API's request model: every entry is an object with a string user_id.
+    if (
+      body.students.some(
+        (s: unknown) =>
+          typeof s !== 'object' ||
+          s === null ||
+          typeof (s as { user_id?: unknown }).user_id !== 'string',
+      )
+    ) {
+      return invalid('Pick at least one student.');
+    }
     if (new Set(body.students.map((s) => s.user_id)).size !== body.students.length) {
       return invalid('List each student only once.');
     }

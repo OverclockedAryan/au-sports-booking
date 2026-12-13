@@ -703,3 +703,89 @@ describe('ID checks — one-off end dates (#148: today to 10 years ahead)', () =
     expect(result).not.toHaveProperty('needs_verified_until');
   });
 });
+
+describe('ID checks — bulk approve request checks (#41)', () => {
+  const photoTime = (id: string) => db.users.find((u) => u.id === id)!.id_card_uploaded_at!;
+  const send = (students: unknown[]) =>
+    bulkApproveUsers({ students: students as BulkApproveInput['students'], verified_until: null });
+
+  it('every requested id lands in exactly one of approved / skipped, in request order', async () => {
+    as('reception_admin');
+    db.users.find((u) => u.id === 'u-meera')!.id_card_uploaded_at = new Date().toISOString();
+    const ids = ['u-diya', 'u-meera', 'u-nobody', 'u-riya', 'u-student-rejected'];
+    const result = await send(
+      ids.map((id) => ({
+        user_id: id,
+        expected_id_card_uploaded_at:
+          id === 'u-meera'
+            ? '2026-01-01T09:00:00+05:30'
+            : (db.users.find((u) => u.id === id)?.id_card_uploaded_at ?? '2026-01-01T09:00:00Z'),
+      })),
+    );
+    expect(result.approved.map((a) => a.id)).toEqual(['u-diya', 'u-riya']);
+    expect(result.skipped).toEqual([
+      { id: 'u-meera', reason: 'PHOTOS_CHANGED' },
+      { id: 'u-nobody', reason: 'NOT_FOUND' },
+      { id: 'u-student-rejected', reason: 'NOT_PENDING' },
+    ]);
+    expect(result.approved_count).toBe(result.approved.length);
+    expect(
+      [...result.approved.map((a) => a.id), ...result.skipped.map((s) => s.id)].sort(),
+    ).toEqual([...ids].sort());
+  });
+
+  it('the same instant written with another offset is not "new photos"', async () => {
+    as('reception_admin');
+    const utc = new Date(Date.parse(photoTime('u-riya'))).toISOString();
+    const result = await send([{ user_id: 'u-riya', expected_id_card_uploaded_at: utc }]);
+    expect(result.approved.map((a) => a.id)).toEqual(['u-riya']);
+  });
+
+  it('refuses more than 100 students with 422 and takes exactly 100', async () => {
+    as('reception_admin');
+    const many = (n: number) =>
+      Array.from({ length: n }, (_, i) => ({
+        user_id: `u-ghost-${i}`,
+        expected_id_card_uploaded_at: '2026-01-01T09:00:00+05:30',
+      }));
+    await expect(errorOf(send(many(101)))).resolves.toEqual({
+      status: 422,
+      code: 'VALIDATION_ERROR',
+    });
+    const result = await send(many(100));
+    expect(result.approved_count).toBe(0);
+    expect(result.skipped).toHaveLength(100);
+  });
+
+  it.each([
+    ['garbage', 'yesterday-ish'],
+    ['a number', 1765440000000],
+    ['an empty string', ''],
+  ])('refuses a photo time that is %s with 422', async (_l, time) => {
+    as('reception_admin');
+    await expect(
+      errorOf(send([{ user_id: 'u-riya', expected_id_card_uploaded_at: time }])),
+    ).resolves.toEqual({ status: 422, code: 'VALIDATION_ERROR' });
+    expect(db.users.find((u) => u.id === 'u-riya')!.verification_status).toBe('PENDING');
+  });
+
+  it.each([
+    ['missing', { expected_id_card_uploaded_at: '2026-01-01T09:00:00+05:30' }],
+    ['null', { user_id: null, expected_id_card_uploaded_at: '2026-01-01T09:00:00+05:30' }],
+    ['a number', { user_id: 7, expected_id_card_uploaded_at: '2026-01-01T09:00:00+05:30' }],
+    ['not an object', 'u-riya'],
+    ['null itself', null],
+  ])(
+    'refuses a student entry whose user_id is %s with 422 (never a 200 without an id)',
+    async (_l, entry) => {
+      as('reception_admin');
+      await expect(
+        errorOf(
+          send([{ user_id: 'u-riya', expected_id_card_uploaded_at: photoTime('u-riya') }, entry]),
+        ),
+      ).resolves.toEqual({ status: 422, code: 'VALIDATION_ERROR' });
+      // Nothing in the batch is approved when the request itself is malformed.
+      expect(db.users.find((u) => u.id === 'u-riya')!.verification_status).toBe('PENDING');
+    },
+  );
+});
