@@ -274,6 +274,12 @@ class ParsedPatch:
     errors: dict[str, str]
 
 
+def _printable_key(key: str) -> str:
+    """``key`` as it can be sent back in ``field_errors``: JSON allows a lone surrogate
+    (``"\\ud800"``), which UTF-8 cannot encode, so each one becomes U+FFFD."""
+    return "".join("\ufffd" if "\ud800" <= char <= "\udfff" else char for char in key)
+
+
 def parse_settings_patch(body: Mapping[str, object]) -> ParsedPatch:
     """Split a ``PATCH /admin/settings`` body into stored Python values and type errors.
 
@@ -289,7 +295,7 @@ def parse_settings_patch(body: Mapping[str, object]) -> ParsedPatch:
         if key in READ_ONLY_SETTINGS_FIELDS:
             errors[key] = READ_ONLY_FIELD_MESSAGE
         elif key not in SETTING_MESSAGES:
-            errors[key] = UNKNOWN_FIELD_MESSAGE
+            errors[_printable_key(key)] = UNKNOWN_FIELD_MESSAGE
         else:
             try:
                 values[key] = _parse_value(key, raw)

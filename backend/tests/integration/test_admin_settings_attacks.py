@@ -314,6 +314,8 @@ async def test_thousands_of_unknown_keys_get_one_short_message(
 @pytest.mark.parametrize(
     "content",
     [
+        b'{"\\ud800": 1}',
+        b'{"opening_time": "09:00", "x\\udbff\\udbff": 1}',
         b'{"opening_time": "\\ud800"}',
         b'{"id_approver_roles": ["super_admin", "\\udfff"]}',
     ],
@@ -327,6 +329,19 @@ async def test_a_lone_surrogate_is_refused_never_a_server_error(
 
     assert resp.status_code in (400, 422), resp.text
     assert resp.json()["error_code"] in ("INVALID_SETTINGS", "VALIDATION_ERROR")
+    await _assert_untouched(admin, db_session)
+
+
+async def test_an_unknown_key_with_a_lone_surrogate_is_named_with_a_replacement_character(
+    admin: httpx.AsyncClient, db_session: AsyncSession
+) -> None:
+    resp = await admin.patch(
+        SETTINGS,
+        content=b'{"bad\\ud800key": 1, "opening_time": "09:00"}',
+        headers={"Content-Type": "application/json"},
+    )
+
+    assert _field_errors(resp) == {"bad\ufffdkey": UNKNOWN_FIELD_MESSAGE}
     await _assert_untouched(admin, db_session)
 
 

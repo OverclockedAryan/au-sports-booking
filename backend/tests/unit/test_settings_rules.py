@@ -335,6 +335,18 @@ def test_parse_collects_read_only_unknown_and_typing_problems_without_raising() 
     assert parsed.values == {"opening_time": time(9, 0)}
 
 
+def test_an_unknown_key_that_is_not_valid_unicode_is_named_so_it_can_be_sent_back() -> None:
+    # JSON allows "\ud800" (a lone surrogate); echoed as is, the 400 body cannot be encoded.
+    parsed = parse_settings_patch({"bad\ud800key": 1, "\udfff": 2, "caf\u00e9": 3})
+
+    assert parsed.errors == {
+        "bad\ufffdkey": UNKNOWN_FIELD_MESSAGE,
+        "\ufffd": UNKNOWN_FIELD_MESSAGE,
+        "caf\u00e9": UNKNOWN_FIELD_MESSAGE,
+    }
+    "".join(parsed.errors).encode("utf-8")  # never raises UnicodeEncodeError
+
+
 # --- validate_patch: every problem in one 400 -------------------------------------------------
 
 
