@@ -8,6 +8,8 @@ from typing import Annotated, Final
 
 from pydantic import AfterValidator, BaseModel, ConfigDict, StrictBool, StrictStr, field_validator
 
+from app.schemas.admin_users import BLANK_CHARACTERS
+
 __all__ = [
     "PROGRAM_NAME_MAX_LENGTH",
     "AdminProgram",
@@ -27,21 +29,44 @@ NAME_TOO_LONG_MESSAGE: Final = (
 )
 NAME_PLAIN_TEXT_MESSAGE: Final = "Write the programme name as plain text."
 
-# Control characters (a NUL cannot even be stored) and lone surrogates (a JSON "\ud800" escape,
-# which cannot be encoded as UTF-8) are refused rather than silently removed.
-_REFUSED_CATEGORIES: Final = frozenset({"Cc", "Cs"})
+# Direction controls (embeddings, overrides, isolates) can make a name display backwards in the
+# sign-up list and the Activity log; a programme name never needs them, so they are refused.
+_DIRECTION_CONTROLS: Final = frozenset("\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069")
+
+
+def _is_invisible(ch: str) -> bool:
+    """A character that draws nothing: a format character (category ``Cf``: zero-width spaces and
+    joiners, BOM, soft hyphen, direction marks) or a blank letter (Hangul filler, braille blank).
+    """
+    return unicodedata.category(ch) == "Cf" or ch in BLANK_CHARACTERS
+
+
+def _trim(text: str) -> str:
+    """``text`` without spaces or invisible characters at either end (joiners inside are kept)."""
+    start, end = 0, len(text)
+    while start < end and (text[start].isspace() or _is_invisible(text[start])):
+        start += 1
+    while end > start and (text[end - 1].isspace() or _is_invisible(text[end - 1])):
+        end -= 1
+    return text[start:end]
 
 
 def clean_program_name(value: str) -> str:
-    """Trim ``value``; refuse an empty name, one over 80 characters or one with control characters.
+    """Compose, trim and check ``value``: 1-80 characters of plain text.
 
-    Leading and trailing whitespace (spaces, tabs, line breaks) is trimmed first; a control
-    character left inside the name is refused, not removed. Raises ``ValueError`` (a
-    ``422 VALIDATION_ERROR`` in a request body) with a sentence the Programmes page can show.
-    Case is kept as typed; uniqueness ignores case (the service checks).
+    Lone surrogates (a JSON ``"\\ud800"`` escape, which cannot be stored as UTF-8) and direction
+    controls are refused anywhere. The name is then composed (Unicode NFC, so ``"e"`` + combining
+    acute is stored as ``"\u00e9"``) and spaces and invisible characters (zero-width characters,
+    BOM, soft hyphen, blank letters) are trimmed from both ends; joiners inside are kept, as
+    Gujarati, Hindi and emoji need them. A control character left inside (a NUL cannot even be
+    stored) is refused, not removed. Raises ``ValueError`` (a ``422 VALIDATION_ERROR`` in a
+    request body) with a sentence the Programmes page can show. Case is kept as typed;
+    uniqueness ignores it (the service checks).
     """
-    name = value.strip()
-    if any(unicodedata.category(ch) in _REFUSED_CATEGORIES for ch in name):
+    if any(unicodedata.category(ch) == "Cs" or ch in _DIRECTION_CONTROLS for ch in value):
+        raise ValueError(NAME_PLAIN_TEXT_MESSAGE)
+    name = _trim(unicodedata.normalize("NFC", value))
+    if any(unicodedata.category(ch) == "Cc" for ch in name):
         raise ValueError(NAME_PLAIN_TEXT_MESSAGE)
     if not name:
         raise ValueError(NAME_REQUIRED_MESSAGE)
@@ -51,7 +76,7 @@ def clean_program_name(value: str) -> str:
 
 
 type ProgramName = Annotated[StrictStr, AfterValidator(clean_program_name)]
-"""A programme name as typed by a Super admin: trimmed, 1-80 characters, plain text."""
+"""A programme name as typed by a Super admin: composed, trimmed, 1-80 characters, plain text."""
 
 
 class ProgramOut(BaseModel):

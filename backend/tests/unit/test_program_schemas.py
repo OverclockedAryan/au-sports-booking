@@ -52,6 +52,46 @@ def test_clean_program_name_refuses_empty_long_or_control_text(raw: str, message
         clean_program_name(raw)
 
 
+@pytest.mark.parametrize(
+    ("raw", "clean"),
+    [
+        # Zero-width spaces and joiners, word joiner, BOM, soft hyphen and blank letters (Hangul
+        # filler) at either end draw nothing, so they are trimmed like spaces.
+        ("\u200bBTech\ufeff", "BTech"),
+        ("\u2060 BTech \u200d", "BTech"),
+        ("\u00adIMBA\u3164", "IMBA"),
+        ("\u200e BDes \u200f", "BDes"),  # left-to-right / right-to-left marks
+        # Joiners inside the name are kept: Gujarati, Hindi and emoji need them.
+        ("\u0a95\u0acd\u200d\u0ab7 Studies", "\u0a95\u0acd\u200d\u0ab7 Studies"),
+        ("Design \U0001f469\u200d\U0001f4bb", "Design \U0001f469\u200d\U0001f4bb"),
+        # Stored composed (NFC): "e" + combining acute is the same name as "\u00e9".
+        ("Cafe\u0301 Studies", "Caf\u00e9 Studies"),
+        # The 80-character limit counts the composed name.
+        ("e\u0301" * PROGRAM_NAME_MAX_LENGTH, "\u00e9" * PROGRAM_NAME_MAX_LENGTH),
+    ],
+)
+def test_clean_program_name_trims_invisible_edges_and_composes(raw: str, clean: str) -> None:
+    assert clean_program_name(raw) == clean
+
+
+@pytest.mark.parametrize(
+    ("raw", "message"),
+    [
+        ("\u200b", "Give the programme a name."),
+        ("\u200b\u200c\u3164\ufeff", "Give the programme a name."),
+        (" \u2800 ", "Give the programme a name."),  # braille blank
+        # Direction controls can make the name display backwards (spoofing in the sign-up list
+        # and the Activity log); a programme name never needs them.
+        ("\u202eBTech", "Write the programme name as plain text."),
+        ("B\u202aTech", "Write the programme name as plain text."),
+        ("B\u2066Tech\u2069", "Write the programme name as plain text."),
+    ],
+)
+def test_clean_program_name_refuses_invisible_or_reordered_names(raw: str, message: str) -> None:
+    with pytest.raises(ValueError, match=message):
+        clean_program_name(raw)
+
+
 def test_the_limit_is_80_and_fits_the_column() -> None:
     assert PROGRAM_NAME_MAX_LENGTH == 80
     assert PROGRAM_NAME_MAX_LENGTH <= 100  # programs.name is VARCHAR(100)

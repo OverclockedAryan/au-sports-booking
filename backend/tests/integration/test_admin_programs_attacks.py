@@ -314,3 +314,59 @@ async def test_the_method_not_offered_is_405_and_there_is_no_delete(
     ):
         assert (resp.status_code, resp.json()["error_code"]) == (405, "METHOD_NOT_ALLOWED")
     assert await _rows(db_session) == [(program.id, "BA", True)]
+
+
+# --- Invisible and look-alike names ------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", ["\u200b", "\u200b\u3164\ufeff", "\u202eBTech", "B\u2067Tech"])
+async def test_an_invisible_or_reordered_name_is_a_validation_error(
+    db_session: AsyncSession, client_as: ClientAs, name: str
+) -> None:
+    admin = await make_staff(db_session)
+    program = await make_program(db_session, name="BA")
+    client = client_as(admin)
+
+    add = await client.post(PATH, json={"name": name})
+    change = await client.patch(_url(program), json={"name": name})
+
+    for resp in (add, change):
+        assert (resp.status_code, resp.json()["error_code"]) == (422, "VALIDATION_ERROR")
+    assert await _rows(db_session) == [(program.id, "BA", True)]
+    assert await _audit_count(db_session) == 0
+
+
+async def test_invisible_padding_is_trimmed_so_it_cannot_dodge_the_duplicate_check(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    admin = await make_staff(db_session)
+    btech = await make_program(db_session, name="BTech")
+    imba = await make_program(db_session, name="IMBA")
+    client = client_as(admin)
+
+    add = await client.post(PATH, json={"name": "BTech\u200b"})
+    rename = await client.patch(_url(imba), json={"name": "\ufeffbtech"})
+    own = await client.patch(_url(btech), json={"name": "\u2060BTech\u200d"})
+
+    for resp in (add, rename):
+        assert (resp.status_code, resp.json()["error_code"]) == (409, "DUPLICATE_RESOURCE")
+    # The same name with invisible padding is no change at all.
+    assert own.status_code == 200, own.text
+    assert own.json()["name"] == "BTech"
+    assert await _rows(db_session) == [(btech.id, "BTech", True), (imba.id, "IMBA", True)]
+    assert await _audit_count(db_session) == 0
+
+
+async def test_a_decomposed_accent_is_stored_composed_and_clashes_with_the_composed_name(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    admin = await make_staff(db_session)
+    client = client_as(admin)
+
+    created = await client.post(PATH, json={"name": "Cafe\u0301 Studies"})
+    again = await client.post(PATH, json={"name": "Caf\u00e9 studies"})
+
+    assert created.status_code == 201, created.text
+    assert created.json()["name"] == "Caf\u00e9 Studies"
+    assert (again.status_code, again.json()["error_code"]) == (409, "DUPLICATE_RESOURCE")
+    assert [name for _, name, _ in await _rows(db_session)] == ["Caf\u00e9 Studies"]
