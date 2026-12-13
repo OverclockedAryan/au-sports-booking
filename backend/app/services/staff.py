@@ -273,6 +273,8 @@ async def remove_staff(
         and not await users_repo.has_user_references(session, target.id)
     )
     if should_delete:
+        # The row is gone after this, so the Activity log cannot look the email up later.
+        invite_email = target.email
         await session.delete(target)
         await session.flush()
         await record_audit(
@@ -283,6 +285,7 @@ async def remove_staff(
             target_id=user_id,
             before={"role": old_role},
             extra={"deleted": True},
+            target_label=invite_email,
         )
     else:
         target.role = Role.STUDENT
