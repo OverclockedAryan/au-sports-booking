@@ -122,6 +122,8 @@ jobs:
           ../deploy/postgres/init/01-roles.sh
       - name: Run the migrate service's command as the owner role (twice, to show it is idempotent)
         env:
+          # As in production (#152): the seed there must add no sports or courts.
+          APP_ENV: production
           MIGRATION_DATABASE_URL: postgresql+asyncpg://au_sports_owner:ci-owner-not-a-secret@localhost:5432/au_sports
           PGHOST: localhost
           PGPORT: "5432"
