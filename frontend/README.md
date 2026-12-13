@@ -42,17 +42,17 @@ proxy to the real backend (`API_PROXY_TARGET`, default `http://localhost:8000`; 
 nginx is `http://localhost:8080`). Example, student pages real and Block courts mocked:
 `VITE_MOCK_AREAS=staffSetup pnpm dev` (put it in `.env.development.local`).
 
-| Area           | Endpoints                                                                                                    | Switched off by |
-| -------------- | ------------------------------------------------------------------------------------------------------------ | --------------- |
-| `auth`         | `/auth/*`, `GET /me`                                                                                         | #83             |
-| `onboarding`   | `/programs`, `/me/onboarding`                                                                                | #85 (done)      |
-| `booking`      | `/sports`, `/slots`, `POST /bookings`                                                                        | #86 (done)      |
-| `myBookings`   | `POST /bookings/{id}/cancel`, `/me/bookings`, `/me/quota/*`                                                  | #52, #53        |
-| `staffToday`   | `/admin/home`, `/admin/bookings/today`, `/admin/bookings/roster`, `/admin/bookings/*/override`               | #87             |
-| `idChecks`     | `/admin/users`, `/admin/users/{id}`, `/admin/users/{id}/status`, `/admin/users/{id}/id-card/{side}`          | #88 (done)      |
-| `idCheckTools` | `POST /admin/users/bulk-approve`, `PATCH /admin/users/{id}/verification`, `DELETE /admin/users/{id}/id-card` | #41, #42, #44   |
-| `staffSetup`   | `/admin/blocks*`, `/admin/sports*`, `/admin/venues*`, `/admin/programs*`, `/admin/staff*`, `/admin/settings` | #89             |
-| `staffReports` | `/admin/bookings/history`, `/admin/analytics`, `/admin/audit-logs`, `/admin/email-outbox*`                   | #90             |
+| Area           | Endpoints                                                                                                                             | Switched off by |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `auth`         | `/auth/*`, `GET /me`                                                                                                                  | #83             |
+| `onboarding`   | `/programs`, `/me/onboarding`                                                                                                         | #85 (done)      |
+| `booking`      | `/sports`, `/slots`, `POST /bookings`                                                                                                 | #86 (done)      |
+| `myBookings`   | `POST /bookings/{id}/cancel`, `/me/bookings`, `/me/quota/*`                                                                           | #52, #53        |
+| `staffToday`   | `/admin/home`, `/admin/bookings/today`, `/admin/bookings/roster`, `/admin/bookings/*/override`                                        | #87             |
+| `idChecks`     | `/admin/users`, `/admin/users/{id}`, `/admin/users/{id}/status`, `/admin/users/{id}/id-card/{side}`, `POST /admin/users/bulk-approve` | #88, #41 (done) |
+| `idCheckTools` | `PATCH /admin/users/{id}/verification`, `DELETE /admin/users/{id}/id-card`                                                            | #42, #44        |
+| `staffSetup`   | `/admin/blocks*`, `/admin/sports*`, `/admin/venues*`, `/admin/programs*`, `/admin/staff*`, `/admin/settings`                          | #89             |
+| `staffReports` | `/admin/bookings/history`, `/admin/analytics`, `/admin/audit-logs`, `/admin/email-outbox*`                                            | #90             |
 
 "Stop access" for an approved student (#42) uses the built `PATCH /admin/users/{id}/status`, so with
 `idChecks` on the real API it gets the API's `409 INVALID_STATUS_TRANSITION` until #42 lands; use
