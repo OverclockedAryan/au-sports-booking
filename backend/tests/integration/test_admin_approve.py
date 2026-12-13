@@ -132,7 +132,9 @@ async def test_a_manual_date_overrides_the_computed_one_and_may_be_later(
     [
         ("2026-12-12T10:00:00+05:30", "2027-06-12"),
         ("2026-08-31T10:00:00+05:30", "2027-02-28"),  # end-of-month clamp, never in March
-        ("2027-08-31T23:59:00+05:30", "2028-02-29"),  # a leap February; still 31 Aug in IST
+        ("2027-08-31T12:00:00+05:30", "2028-02-29"),  # a leap February
+        # 1 March in IST but still 28 Feb in UTC: the approval day is the IST date.
+        ("2027-03-01T01:00:00+05:30", "2027-09-01"),
     ],
 )
 async def test_the_computed_date_is_six_months_after_the_approval_day(
