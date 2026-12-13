@@ -374,6 +374,19 @@ def test_a_schedule_change_names_only_the_time_that_changed() -> None:
     )
 
 
+def test_settings_are_named_in_the_order_of_the_booking_rules_page() -> None:
+    # JSONB keeps keys shortest first, so a stored row reads back closing_time before
+    # opening_time; the sentence follows the page (SETTING_WORDS), unknown keys last.
+    details = {
+        "before": {"new_thing": 0, "closing_time": "20:00", "opening_time": "08:00"},
+        "after": {"new_thing": 1, "closing_time": "21:00", "opening_time": "07:00"},
+    }
+
+    assert _summary(AuditAction.SETTINGS_UPDATED, details) == (
+        "Sonia Mehta changed booking rules: opening time, closing time and new thing"
+    )
+
+
 def test_settings_keys_with_the_same_value_before_and_after_are_not_named() -> None:
     same = {"before": {"opening_time": "08:00"}, "after": {"opening_time": "08:00"}}
     only_before = {"before": {"expiry_reminder_days": 30}, "after": {}}

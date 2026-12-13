@@ -613,6 +613,12 @@ async def test_one_audit_row_per_effective_change(
     [
         ({"closing_time": "21:00"}, "closing time"),
         ({"opening_time": "08:30"}, "opening time"),
+        # In the order of the Booking rules page (and logging.md), not of the JSONB keys.
+        ({"opening_time": "07:00", "closing_time": "22:00"}, "opening time and closing time"),
+        (
+            {"no_show_after_mins": 20, "opening_time": "07:00", "default_daily_quota": 2},
+            "opening time, bookings per student per day and no-show wait",
+        ),
         ({"closing_time": "21:00", "slot_duration_mins": 45}, "closing time and booking length"),
     ],
 )
