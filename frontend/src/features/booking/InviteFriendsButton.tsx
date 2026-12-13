@@ -39,7 +39,7 @@ export function InviteFriendsButton({
     setBusy(true);
     const result = await shareOrCopy({
       title: `${sportName} · ${courtName}`,
-      text: inviteText(courtName, start),
+      text: inviteText(sportName, courtName, start),
       url,
     });
     setBusy(false);

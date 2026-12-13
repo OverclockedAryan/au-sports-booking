@@ -5,7 +5,7 @@ from datetime import date
 from typing import Any
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models import AuditLog, EmailOutbox, User
@@ -49,6 +49,23 @@ async def _settings(db_session: AsyncSession) -> None:
         {"status": "APPROVED", "verified_until": True},
         {"status": "APPROVED", "verified_until": ["2027-01-01"]},
         {"status": "APPROVED", "verified_until": {"date": "2027-01-01"}},
+        # Malformed or impossible dates never reach the date rule (#148): 422, not 400 or 500.
+        {"status": "APPROVED", "verified_until": "10000-01-01"},
+        {"status": "APPROVED", "verified_until": "+02027-01-01"},
+        {"status": "APPROVED", "verified_until": "2027-13-01"},
+        {"status": "APPROVED", "verified_until": "2027-02-29"},
+        {"status": "APPROVED", "verified_until": "0000-01-01"},
+        {"status": "APPROVED", "verified_until": "-2027-01-01"},
+        {"status": "APPROVED", "verified_until": "2027-01-01\u0000"},
+        # Fullwidth digits.
+        {
+            "status": "APPROVED",
+            "verified_until": "\uff12\uff10\uff12\uff17-\uff10\uff11-\uff10\uff11",
+        },
+        {"status": "APPROVED", "verified_until": "9" * 400},
+        {"status": "APPROVED", "verified_until": 99999999999999999999},
+        {"status": "APPROVED", "verified_until": -1},
+        {"status": "APPROVED", "verified_until": 1.5},
         {"status": "APPROVED", "approved_by": str(uuid.uuid4())},
         {"status": "APPROVED", "verification_status": "APPROVED"},
         ["APPROVED"],
@@ -157,6 +174,11 @@ async def test_the_manual_date_window_uses_the_ist_date(
         ("2026-08-31T12:00:00+05:30", date(2027, 2, 28)),  # end-of-month clamp
         ("2027-08-31T12:00:00+05:30", date(2028, 2, 29)),  # leap year
         ("2026-12-12T00:05:00+05:30", date(2027, 6, 12)),  # just after IST midnight
+        # 00:10 IST on 1 Dec is 30 Nov in UTC; a UTC date would give 30 May.
+        ("2026-12-01T00:10:00+05:30", date(2027, 6, 1)),
+        ("2026-11-30T23:59:59+05:30", date(2027, 5, 30)),
+        ("2028-02-29T09:00:00+05:30", date(2028, 8, 29)),  # leap day
+        ("2026-03-31T09:00:00+05:30", date(2026, 9, 30)),  # 31 -> 30-day month
     ],
 )
 async def test_the_computed_date_is_six_months_from_the_ist_date(
@@ -221,3 +243,53 @@ async def test_approving_twice_in_a_row_is_one_approval(
     assert replay.status_code == 409
     assert replay.json()["error_code"] == "INVALID_STATUS_TRANSITION"
     assert await _side_effects(db_session, student) == (1, 1)
+
+
+@pytest.mark.parametrize(
+    ("months", "instant", "expected"),
+    [
+        (1, "2026-01-31T10:00:00+05:30", date(2026, 2, 28)),
+        (1, "2028-01-31T10:00:00+05:30", date(2028, 2, 29)),
+        (60, "2028-02-29T10:00:00+05:30", date(2033, 2, 28)),
+        (60, "2026-12-31T23:59:00+05:30", date(2031, 12, 31)),
+    ],
+)
+async def test_the_boundary_periods_clamp_to_the_end_of_the_month(
+    db_session: AsyncSession,
+    client_as: ClientAs,
+    frozen_time: FreezeTime,
+    months: int,
+    instant: str,
+    expected: date,
+) -> None:
+    frozen_time(instant)
+    await make_settings(db_session, verification_validity_months=months)
+    admin = await make_staff(db_session)
+    student = await make_student(db_session, status=S.PENDING)
+
+    resp = await client_as(admin).patch(_url(student.id), json={"status": "APPROVED"})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verified_until"] == expected.isoformat()
+    assert resp.json()["proposed_verified_until"] == expected.isoformat()
+
+
+async def test_a_period_changed_between_viewing_and_approving_uses_the_new_period(
+    db_session: AsyncSession, client_as: ClientAs, frozen_time: FreezeTime
+) -> None:
+    """The settings row is read on every request, never cached (permissions.md §4).
+
+    The session already holds the row from the first request; the change is plain SQL the ORM
+    does not see (another process), so a stale identity-map value would give 2027-06-12.
+    """
+    frozen_time("2026-12-12T10:00:00+05:30")
+    admin = await make_staff(db_session)
+    student = await make_student(db_session, status=S.PENDING)
+    seen = (await client_as(admin).get(f"/api/v1/admin/users/{student.id}")).json()
+
+    await db_session.execute(text("UPDATE system_settings SET verification_validity_months = 12"))
+    resp = await client_as(admin).patch(_url(student.id), json={"status": "APPROVED"})
+
+    assert seen["proposed_verified_until"] == "2027-06-12"
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verified_until"] == "2027-12-12"

@@ -3,7 +3,7 @@ import { shareOrCopy } from './invite';
 
 const data = {
   title: 'Badminton · Court 2',
-  text: 'I booked Court 2 at 5:00 PM.',
+  text: 'I booked Badminton · Court 2 for Fri 11 Dec at 5:00 PM.',
   url: 'http://x/book',
 };
 

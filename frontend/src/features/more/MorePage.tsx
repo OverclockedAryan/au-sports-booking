@@ -11,7 +11,7 @@ import { isStaffRole } from '@/lib/api/types';
 const DESCRIPTIONS: Partial<Record<StaffNavId, string>> = {
   history: 'Past bookings, no-shows, download',
   venues: 'Players per court, open or closed',
-  programs: 'Course lengths for ID expiry',
+  programs: 'What students pick at sign-up',
   staff: 'Who can use this panel',
   settings: 'Hours, limits, cancel time',
   audit: 'Who changed what, and when',

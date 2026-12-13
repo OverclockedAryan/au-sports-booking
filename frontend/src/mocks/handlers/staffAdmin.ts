@@ -429,8 +429,6 @@ const SETTING_LABELS: Partial<Record<keyof Settings, string>> = {
   no_show_after_mins: 'No-show can be marked after',
   id_approver_roles: 'Who approves new students',
   verification_validity_months: 'Approved access lasts',
-  academic_year_end_month: 'Academic year ends (month)',
-  academic_year_end_day: 'Academic year ends (day)',
   expiry_reminder_days: 'Reminder before access ends',
 };
 
@@ -460,18 +458,8 @@ function settingsError(next: Settings): string | null {
   if (!intIn(next.advance_booking_days, 0, 14)) return 'Students can book 0 to 14 days ahead.';
   if (!intIn(next.no_show_after_mins, 0, next.slot_duration_mins - 1))
     return 'A no-show must be markable before the booking ends.';
-  if (
-    next.verification_validity_months !== null &&
-    !intIn(next.verification_validity_months, 1, 60)
-  )
-    return 'Approved access must last 1 to 60 months (or be left not set).';
-  if ((next.academic_year_end_month === null) !== (next.academic_year_end_day === null))
-    return 'Set both the day and the month the academic year ends, or neither.';
-  if (next.academic_year_end_month !== null && next.academic_year_end_day !== null) {
-    const days = new Date(Date.UTC(2025, next.academic_year_end_month, 0)).getUTCDate();
-    if (!intIn(next.academic_year_end_month, 1, 12) || !intIn(next.academic_year_end_day, 1, days))
-      return 'That academic year end date does not exist.';
-  }
+  if (!intIn(next.verification_validity_months, 1, 60))
+    return 'Approved access must last 1 to 60 months.';
   if (!intIn(next.expiry_reminder_days, 1, 120)) return 'Reminders can go 1 to 120 days ahead.';
   if (
     !Array.isArray(next.id_approver_roles) ||
@@ -808,19 +796,21 @@ export const staffAdminHandlers = [
     const user = requireStaff('manage_setup');
     if (user instanceof Response) return user;
     const input = await readJson<Partial<Program>>(request);
+    // As the API's request model: a string name and, if sent, a true/false is_active (else 422).
+    if (input.name !== undefined && typeof input.name !== 'string') {
+      return validation('Give the programme a name.');
+    }
+    if (input.is_active !== undefined && typeof input.is_active !== 'boolean') {
+      return validation('Shown at sign-up must be true or false.');
+    }
     const name = input.name?.trim() ?? '';
     if (!name) return validation('Give the programme a name.');
     if (db.programs.some((p) => sameName(p.name, name))) {
       return apiError(409, 'DUPLICATE_RESOURCE', `There is already a programme called "${name}".`);
     }
-    const years = Number(input.duration_years);
-    if (!Number.isInteger(years) || years < 1 || years > 10) {
-      return validation('A programme lasts 1 to 10 years.');
-    }
     const program: Program = {
       id: Math.max(0, ...db.programs.map((p) => p.id)) + 1,
       name,
-      duration_years: years,
       is_active: input.is_active ?? true,
     };
     db.programs.push(program);
@@ -829,9 +819,9 @@ export const staffAdminHandlers = [
       'PROGRAM_CREATED',
       'program',
       program.id,
-      `${nameOf(user)} added the programme ${name} (${plural(years, 'year')}).`,
+      `${nameOf(user)} added the programme ${name}.`,
       {
-        after: { name, duration_years: years },
+        after: { name },
       },
     );
     return HttpResponse.json(program, { status: 201 });
@@ -845,6 +835,12 @@ export const staffAdminHandlers = [
     const program = findProgram(Number(params.id));
     if (!program) return apiError(404, 'NOT_FOUND', "We couldn't find that programme.");
     const input = await readJson<Partial<Program>>(request);
+    if (input.name !== undefined && typeof input.name !== 'string') {
+      return validation('Give the programme a name.');
+    }
+    if (input.is_active !== undefined && typeof input.is_active !== 'boolean') {
+      return validation('Shown at sign-up must be true or false.');
+    }
     const next: Program = { ...program };
     if (input.name !== undefined) {
       const name = input.name.trim();
@@ -858,20 +854,10 @@ export const staffAdminHandlers = [
       }
       next.name = name;
     }
-    if (input.duration_years !== undefined) {
-      if (
-        !Number.isInteger(input.duration_years) ||
-        input.duration_years < 1 ||
-        input.duration_years > 10
-      ) {
-        return validation('A programme lasts 1 to 10 years.');
-      }
-      next.duration_years = input.duration_years;
-    }
     if (input.is_active !== undefined) next.is_active = input.is_active;
     const before: Record<string, unknown> = {};
     const after: Record<string, unknown> = {};
-    for (const key of ['name', 'duration_years', 'is_active'] as const) {
+    for (const key of ['name', 'is_active'] as const) {
       if (program[key] !== next[key]) {
         before[key] = program[key];
         after[key] = next[key];

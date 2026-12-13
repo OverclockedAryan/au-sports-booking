@@ -24,7 +24,10 @@ describe('auditCopy', () => {
     expect(valueWords('advance_booking_days', 1)).toBe('1 day');
     expect(valueWords('expiry_reminder_days', 7)).toBe('7 days');
     expect(valueWords('verification_validity_months', 6)).toBe('6 months');
-    expect(valueWords('duration_years', 1)).toBe('1 year');
+    // Programme length is gone (ADR-012): an old audit row that still carries a field this list
+    // does not know reads as the tidied key and the plain number, never a crash.
+    expect(fieldLabel('legacy_length_years')).toBe('Legacy length years');
+    expect(valueWords('legacy_length_years', 4)).toBe('4');
     expect(valueWords('role', 'reception_admin')).toBe('Reception admin');
     expect(valueWords('id_approver_roles', ['super_admin', 'reception_admin'])).toBe(
       'Super admin and Reception admin',
@@ -42,5 +45,19 @@ describe('auditCopy', () => {
       }),
     ).toEqual(['Players per time slot: 2 spots → 4 spots', 'Staff note was Net', 'Open: Open']);
     expect(changeLines({})).toEqual([]);
+  });
+
+  it('describes programme and renewal changes without any programme length (ADR-012)', () => {
+    expect(actionLabel('PROGRAM_CREATED')).toBe('Programme added');
+    expect(changeLines({ after: { name: 'BDes' } })).toEqual(['Name: BDes']);
+    expect(changeLines({ before: { name: 'BCom' }, after: { name: 'Commerce' } })).toEqual([
+      'Name: BCom → Commerce',
+    ]);
+    expect(
+      changeLines({
+        before: { verification_validity_months: 6 },
+        after: { verification_validity_months: 1 },
+      }),
+    ).toEqual(['Approved access lasts: 6 months → 1 month']);
   });
 });
