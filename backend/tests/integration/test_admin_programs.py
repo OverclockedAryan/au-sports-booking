@@ -447,6 +447,45 @@ async def test_create_rename_switch_off_and_on_write_one_audit_row_each(
     assert await _stored(db_session, program_id) == ("B.Des", True)
 
 
+async def test_the_activity_log_reads_each_programme_change_as_a_sentence(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    """The audit rows carry the ``details`` the #71 templates read (logging.md summary table)."""
+    admin = await make_staff(db_session, full_name="Sonia Mehta")
+    client = client_as(admin)
+
+    created = await client.post(PATH, json={"name": "BDes"})
+    program_id = created.json()["id"]
+    await client.patch(_url(program_id), json={"name": "B.Des"})
+    await client.patch(_url(program_id), json={"is_active": False})
+    await client.patch(_url(program_id), json={"name": "Design", "is_active": True})
+    hidden = await client.post(PATH, json={"name": "Old BCom", "is_active": False})
+
+    resp = await client.get("/api/v1/admin/audit-logs", params={"target_type": "program"})
+
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["items"]
+    # Rows are summarised with the programme's current name (the log reads the live row).
+    assert sorted((i["target_id"], i["target_label"], i["summary"]) for i in items) == sorted(
+        [
+            (str(program_id), "Design", "Sonia Mehta added the programme Design"),
+            (str(program_id), "Design", "Sonia Mehta renamed BDes to B.Des"),
+            (str(program_id), "Design", "Sonia Mehta turned off the programme Design"),
+            (
+                str(program_id),
+                "Design",
+                "Sonia Mehta renamed B.Des to Design and turned on the programme Design",
+            ),
+            (
+                str(hidden.json()["id"]),
+                "Old BCom",
+                "Sonia Mehta added the programme Old BCom (hidden from sign-up)",
+            ),
+        ]
+    )
+    assert {i["actor_name"] for i in items} == {"Sonia Mehta"}
+
+
 async def test_programme_writes_never_change_the_validity_period_or_any_student(
     db_session: AsyncSession, client_as: ClientAs
 ) -> None:

@@ -401,7 +401,9 @@ def _venue_updated(ctx: SummaryContext) -> str:
 
 
 def _program_created(ctx: SummaryContext) -> str:
-    return f"{ctx.actor} added the programme {ctx.target.subject}"
+    # A programme added switched off is not offered at sign-up (the Programmes page's words).
+    hidden = " (hidden from sign-up)" if ctx.after.get("is_active") is False else ""
+    return f"{ctx.actor} added the programme {ctx.target.subject}{hidden}"
 
 
 def _program_updated(ctx: SummaryContext) -> str:
