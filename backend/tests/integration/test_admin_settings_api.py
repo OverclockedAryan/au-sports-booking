@@ -800,6 +800,8 @@ async def test_me_settings_follow_the_change_on_the_next_request(
         "no_show_after_mins": 5,
         "default_daily_quota": 2,
         "walk_in_cutoff_mins": 20,
+        # GET /me carries the renewal period since #148 (MeSettings, ADR-012).
+        "verification_validity_months": 12,
     }
 
     await patch_ok(admin, change)
