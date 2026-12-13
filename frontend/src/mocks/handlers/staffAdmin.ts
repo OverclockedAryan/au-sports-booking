@@ -526,7 +526,7 @@ export const staffAdminHandlers = [
         );
       }
     }
-    if (changedKeys.length === 0) return HttpResponse.json({ ...db.settings, warnings });
+    if (changedKeys.length === 0) return HttpResponse.json({ settings: db.settings, warnings });
 
     const before: Record<string, unknown> = Object.fromEntries(
       changedKeys.map((k) => [k, db.settings[k]]),
@@ -555,7 +555,7 @@ export const staffAdminHandlers = [
         .join(', ')}.`,
       { before, after, ...(scheduleChanged ? { effective_at: mockNow().toISOString() } : {}) },
     );
-    return HttpResponse.json({ ...db.settings, warnings });
+    return HttpResponse.json({ settings: db.settings, warnings });
   }),
 
   /* ── Courts & spots (owner: venues page · AD07, AM11) ─────────────────────────────────── */

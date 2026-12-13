@@ -274,6 +274,13 @@ describe('courts & spots', () => {
     ).resolves.toEqual({ status: 409, code: 'SPORT_INACTIVE' });
   });
 
+  it('answers PATCH /admin/settings with the saved settings and warnings, like the API', async () => {
+    const result = await updateAdminSettings({ advance_booking_days: 1 });
+    expect(Object.keys(result).sort()).toEqual(['settings', 'warnings']);
+    expect(result.settings.advance_booking_days).toBe(1);
+    expect(result.warnings).toEqual([]);
+  });
+
   it('records the full operating hours and effective_at when hours change', async () => {
     await updateAdminSettings({ closing_time: '21:00' });
     const entry = db.audit[0];

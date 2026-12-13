@@ -100,10 +100,9 @@ export default function SettingsPage() {
   const save = useMutation({
     mutationFn: (patch: SettingsPatch) => updateAdminSettings(patch),
     onSuccess: async (result) => {
-      const { warnings: serverWarnings = [], ...saved } = result;
-      queryClient.setQueryData<Settings>(queryKeys.admin.settings, saved);
+      queryClient.setQueryData<Settings>(queryKeys.admin.settings, result.settings);
       setEdits({});
-      setWarnings(serverWarnings);
+      setWarnings(result.warnings);
       toast.show({
         tone: 'success',
         icon: CircleCheck,
