@@ -452,3 +452,59 @@ def test_time_and_date_words() -> None:
     assert time_words(datetime(2026, 12, 11, 18, 30, tzinfo=UTC)) == "12:00 AM"
     assert time_words(datetime(2026, 12, 11, 6, 30, tzinfo=UTC)) == "12:00 PM"
     assert time_words(datetime(2026, 12, 11, 2, 40, tzinfo=UTC)) == "8:10 AM"
+
+
+@pytest.mark.parametrize(
+    ("action", "details", "sentence"),
+    [
+        # A verified_until that is not an ISO date is shown as stored.
+        (
+            AuditAction.ID_APPROVED,
+            {"after": {"verified_until": "end of term"}},
+            "Sonia Mehta approved Riya Shah's ID (can book until end of term)",
+        ),
+        # Only the new name or role known (an old row without "before").
+        (
+            AuditAction.SPORT_UPDATED,
+            {"after": {"name": "Squash"}},
+            "Sonia Mehta renamed it to Squash",
+        ),
+        (
+            AuditAction.STAFF_ROLE_CHANGED,
+            {"after": {"role": "view_only"}},
+            "Sonia Mehta changed Ravi Kumar's role to View only",
+        ),
+        (AuditAction.STAFF_ROLE_CHANGED, {}, "Sonia Mehta changed Ravi Kumar's role"),
+        (
+            AuditAction.VENUE_UPDATED,
+            {"after": {"capacity": 1}},
+            "Sonia Mehta set Badminton Court 1 to whole court",
+        ),
+        (
+            AuditAction.VENUE_UPDATED,
+            {"after": {"capacity": 6}},
+            "Sonia Mehta set Badminton Court 1 to 6 players per slot",
+        ),
+        (
+            AuditAction.PROGRAM_UPDATED,
+            {"before": {"is_active": True}, "after": {"is_active": False}},
+            "Sonia Mehta turned off the programme BTech",
+        ),
+        (
+            AuditAction.PROGRAM_UPDATED,
+            {"after": {"is_active": True, "name": "B.Tech"}},
+            "Sonia Mehta renamed it to B.Tech and turned on the programme BTech",
+        ),
+        (AuditAction.PROGRAM_UPDATED, {}, "Sonia Mehta changed the programme BTech"),
+        # An unknown role value is humanised rather than dropped.
+        (
+            AuditAction.STAFF_ADDED,
+            {"after": {"role": "court_marshal"}},
+            "Sonia Mehta added Ravi Kumar to staff as court marshal",
+        ),
+    ],
+)
+def test_partial_and_old_shapes_still_read_plainly(
+    action: AuditAction, details: dict[str, Any], sentence: str
+) -> None:
+    assert _summary(action, details) == sentence

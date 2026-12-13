@@ -7,7 +7,7 @@ import pytest
 from app.core.errors import ApiError
 from app.core.time import IST
 from app.repositories.audit_logs import AuditLogFilters
-from app.repositories.audit_targets import CourtName
+from app.repositories.audit_targets import CourtName, UserName
 from app.services import activity_log
 from app.services.activity_log import (
     MAX_DETAILS_DEPTH,
@@ -202,3 +202,19 @@ def test_minimum_date_means_no_lower_bound_rather_than_a_year_0_timestamp() -> N
     assert _filters(from_date=date(1, 1, 2)).created_from == datetime.combine(
         date(1, 1, 2), time.min, tzinfo=IST
     )
+
+
+@pytest.mark.parametrize(
+    ("full_name", "email", "person"),
+    [
+        ("Riya Shah", "riya@ahduni.edu.in", "Riya Shah"),
+        ("  ", "riya@ahduni.edu.in", "riya@ahduni.edu.in"),
+        (None, " riya@ahduni.edu.in ", "riya@ahduni.edu.in"),
+        (None, "  ", None),
+        (None, None, None),
+    ],
+)
+def test_a_person_reads_as_name_else_email(
+    full_name: str | None, email: str | None, person: str | None
+) -> None:
+    assert activity_log._person(UserName(full_name=full_name, email=email)) == person
