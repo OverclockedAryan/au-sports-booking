@@ -256,7 +256,8 @@ async def _labels_of_deleted_targets(
         and _stored_label(row.log.details if isinstance(row.log.details, dict) else {}) is None
     }
     for key, label in (await audit_repo.latest_stored_labels(session, missing)).items():
-        resolved[key] = TargetInfo(label=label)
+        # Masked like the row's own details: the label was read straight from another row.
+        resolved[key] = TargetInfo(label=_mask_text(label))
 
 
 def _actor_words(row: AuditLogRow) -> str:

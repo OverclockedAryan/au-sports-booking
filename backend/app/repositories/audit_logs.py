@@ -274,7 +274,9 @@ async def list_audit_logs(
 async def latest_stored_labels(
     session: AsyncSession, targets: Collection[tuple[str, str]]
 ) -> dict[tuple[str, str], str]:
-    """The newest non-blank ``details.target_label`` written for each ``(target_type, target_id)``.
+    """The newest non-blank text ``details.target_label`` written for each target.
+
+    Keys are ``(target_type, target_id)``; labels are returned as stored (the caller masks them).
 
     Used for targets whose row is gone: the audit row of the deleting action stored the label,
     and the earlier rows about the same target can show it too.
@@ -286,6 +288,8 @@ async def latest_stored_labels(
         select(AuditLog.target_type, AuditLog.target_id, label)
         .where(
             tuple_(AuditLog.target_type, AuditLog.target_id).in_(list(targets)),
+            # A JSON string only, as for the row's own label (->> would turn 123 into '123').
+            func.jsonb_typeof(AuditLog.details["target_label"]) == "string",
             func.length(func.btrim(label)) > 0,
         )
         .order_by(

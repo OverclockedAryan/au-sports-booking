@@ -493,6 +493,39 @@ async def test_an_id_photo_path_or_jwt_used_as_a_key_is_masked(
     assert _ok(response)["items"][0]["details"]["after"]["files"] == {REDACTED: REDACTED}
 
 
+async def test_a_label_stored_on_another_row_is_masked_and_must_be_text(
+    db_session: AsyncSession, client_as: ClientAs, admin: User
+) -> None:
+    gone_a, gone_b, gone_c = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    for minute, (target, label) in enumerate(
+        [(gone_a, f"photo {PHOTO_PATH}"), (gone_b, f"token {JWT}"), (gone_c, 12345)]
+    ):
+        await _log(
+            db_session,
+            actor=admin,
+            action=AuditAction.STAFF_ADDED,
+            target_type="user",
+            target_id=target,
+            at=BASE - timedelta(hours=1, minutes=minute),
+        )
+        await _log(
+            db_session,
+            actor=admin,
+            action=AuditAction.STAFF_REMOVED,
+            target_type="user",
+            target_id=target,
+            details={"target_label": label, "deleted": True},
+            at=BASE - timedelta(minutes=minute),
+        )
+
+    response = await _get(client_as(admin), {"action_type": "STAFF_ADDED"})
+
+    assert PHOTO_PATH not in response.text
+    assert JWT not in response.text
+    labels = [item["target_label"] for item in _ok(response)["items"]]
+    assert labels == [f"photo {REDACTED}", f"token {REDACTED}", f"user {gone_c}"]
+
+
 async def test_a_stored_label_that_is_not_text_is_ignored(
     db_session: AsyncSession, client_as: ClientAs, admin: User
 ) -> None:
