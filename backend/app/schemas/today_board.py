@@ -2,28 +2,49 @@
 
 Staff-only: players are named here, as on the roster (business-rules.md Rule 8 "Privacy"). The
 slots carry the roster's slot fields (``app.schemas.roster.RosterSlot``) except the court fields
-and ``server_time``, which the board gives once per court and once per response; ``players`` are
-the roster's ``RosterPlayer``. Every field is declared and filled in one by one by
-``app.services.today_board``, never copied from an ORM row. All datetimes are IST (``+05:30``).
+and ``server_time``, which the board gives once per court and once per response. ``players`` are
+``TodayPlayer``: the part of the roster's ``RosterPlayer`` that the board cells, the name search
+and the no-show / undo actions need, so the board stays small enough to poll every ~10 s. Email,
+programme, admission year, ``created_at`` and ``no_show_by_name`` come from
+``GET /admin/bookings/roster``, which the roster panel calls. Every field is declared and filled
+in one by one by ``app.services.today_board``, never copied from an ORM row. All datetimes are
+IST (``+05:30``).
 """
 
+import uuid
 from datetime import date, datetime
 
 from pydantic import BaseModel, ConfigDict
 
-from app.schemas.roster import RosterPlayer
+from app.schemas.roster import RosterStatus
 
-__all__ = ["TodayBoard", "TodaySlot", "TodayVenue"]
+__all__ = ["TodayBoard", "TodayPlayer", "TodaySlot", "TodayVenue"]
 
 
 class _ResponseModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class TodayPlayer(_ResponseModel):
+    """One ``CONFIRMED`` or ``NO_SHOW`` booking in a board slot: a subset of ``RosterPlayer``.
+
+    Same values and order as the roster's players for the same court and slot.
+    """
+
+    booking_id: uuid.UUID
+    user_id: uuid.UUID
+    full_name: str | None
+    initials: str
+    spot_no: int
+    status: RosterStatus
+    no_show_at: datetime | None
+
+
 class TodaySlot(_ResponseModel):
     """One slot (bookable or blocked segment) of one court, as ``GET /admin/bookings/roster``.
 
-    The values equal the roster's for the same court and ``start``.
+    The values equal the roster's for the same court and ``start``; ``players`` are trimmed to
+    ``TodayPlayer``.
     """
 
     start: datetime
@@ -36,7 +57,7 @@ class TodaySlot(_ResponseModel):
     no_show_allowed_from: datetime
     is_now: bool
     is_past: bool
-    players: list[RosterPlayer]
+    players: list[TodayPlayer]
 
 
 class TodayVenue(_ResponseModel):
