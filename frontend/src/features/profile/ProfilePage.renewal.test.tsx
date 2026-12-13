@@ -10,7 +10,7 @@ import { renderApp } from '@/test/app';
  * ADR-012 through the whole app and the mock backend: the student copy follows the Booking rules
  * value that GET /me sends in `settings.verification_validity_months`.
  */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => resetDb());

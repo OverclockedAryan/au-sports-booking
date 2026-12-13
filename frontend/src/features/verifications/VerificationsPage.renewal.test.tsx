@@ -14,7 +14,7 @@ import { renderApp } from '@/test/app';
  * gives, how it is described, calendar and clock edges, a misbehaving server, shortcuts while busy
  * and bulk approve when the server skips some or all students.
  */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   server.events.removeAllListeners();

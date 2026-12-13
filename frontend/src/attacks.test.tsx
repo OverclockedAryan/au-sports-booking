@@ -11,7 +11,7 @@ import { clearCsrfCookie, renderApp } from '@/test/app';
  * missing CSRF cookie, rate limits, network loss, keyboard-only use, stale data, odd names and
  * permissions that change mid-session. Mock clock: Fri 11 Dec 2026, 2:20 PM IST.
  */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   server.events.removeAllListeners();

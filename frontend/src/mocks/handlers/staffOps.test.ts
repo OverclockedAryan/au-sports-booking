@@ -26,7 +26,7 @@ import { ensureMockCsrfCookie } from '../utils';
  * Today / roster / override and ID-check endpoints, incl. the role matrix (403 FORBIDDEN_ROLE).
  * Mock clock: 2:20 PM IST, so the 2 PM slot started 20 minutes ago (no-show allowed after 10).
  */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => {
