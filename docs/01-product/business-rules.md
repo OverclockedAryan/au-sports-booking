@@ -1,6 +1,6 @@
 # Core Business Rules Specification
 
-> **Dynamic Configuration:** Every numeric threshold, time window, and toggle below is stored in `system_settings` (and optional per-sport overrides on `sports`) and can be updated live by Super admins on **Booking rules** (`/admin/settings`) without code changes or server restarts. Each court's `capacity` lives on the court itself (`venues`) and is changed on **Courts & spots**, not in system settings. The values listed are the **seeded V1 defaults**. Settings marked **"no default"** are deliberately left unset (`NULL`, shown to staff as "Not set yet") until the sports department decides them — see [Open Items](../06-open-items.md).
+> **Dynamic Configuration:** Every numeric threshold, time window, and toggle below is stored in `system_settings` (and optional per-sport overrides on `sports`) and can be updated live by Super admins on **Booking rules** (`/admin/settings`) without code changes or server restarts. Each court's `capacity` lives on the court itself (`venues`), not in system settings; in V1 every court is a whole court (`1`) and Courts & spots hides the capacity control (#61, #152). The values listed are the **seeded V1 defaults**. Settings marked **"no default"** are deliberately left unset (`NULL`, shown to staff as "Not set yet") until the sports department decides them — see [Open Items](../06-open-items.md).
 
 ## Rule 1: Operating Hours & Booking Window
 - **Timezone:** `Asia/Kolkata` (IST).
@@ -50,7 +50,7 @@ For now emails are sent from a team-controlled mailbox (not an AU mailbox) throu
 No emails are sent for booking confirmations, self-cancellations, no-show markings, or on the expiry day itself.
 
 ## Rule 8: Court Capacity & Shared Spots
-- **Capacity per court (V1 decision — #61, 2026-12-12: every venue uses capacity `1`, i.e. whole court; no capacity is entered. One student books a whole court, table or ground. The shared-spots rules below stay in the schema for now and are not used; see [ADR-008](../05-decisions/ADR-008-shared-capacity-courts.md), #153):** Every court/table (`venues` row; the UI calls them "courts") has a `capacity`: the number of players per time slot, an integer `>= 1`, set by Super admins on **Courts & spots**.
+- **Capacity per court (V1 decision — #61, 2026-12-12: every venue uses capacity `1`, i.e. whole court; no capacity is entered. One student books a whole court, table or ground. The shared-spots rules below stay in the schema for now and are not used; see [ADR-008](../05-decisions/ADR-008-shared-capacity-courts.md), #153):** Every court/table (`venues` row; the UI calls them "courts") has a `capacity`: the number of players per time slot, an integer `>= 1` (default `1`; Courts & spots hides the control for now, #152).
   - `capacity = 1` → **Whole court:** one booking takes the court. The grid shows Available / Booked.
   - `capacity > 1` → **Shared spots:** up to `capacity` students can each book one spot in the same slot. The grid shows how many spots are left.
   - No placeholder capacities: Suryaraj enters the real sports and courts himself with **add new sport** / **add new court** (editable later), each as a whole court (#61).
