@@ -5,7 +5,7 @@
 because the views need ``VIEW_BOOKINGS`` and the actions ``MANAGE_BOOKINGS``.
 """
 
-from datetime import date, datetime
+from datetime import datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
@@ -18,6 +18,7 @@ from app.auth.dependencies import NO_STORE
 from app.auth.permissions import Permission, require_permission
 from app.models.system_settings import SystemSettings
 from app.schemas.booking import INT4_MAX, INT4_MIN
+from app.schemas.dates import IsoDate
 from app.schemas.roster import RosterSlot
 from app.schemas.today_board import TodayBoard
 from app.services.roster import get_roster
@@ -43,7 +44,7 @@ async def read_today_board(
     now: Annotated[datetime, Depends(get_now)],
     response: Response,
     date: Annotated[
-        date | None, Query(description="IST date (YYYY-MM-DD); defaults to today.")
+        IsoDate | None, Query(description="IST date (YYYY-MM-DD only); defaults to today.")
     ] = None,
     sport_id: Annotated[
         int | None, Query(ge=INT4_MIN, le=INT4_MAX, description="Only this sport's courts.")

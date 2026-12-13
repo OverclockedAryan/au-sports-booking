@@ -832,6 +832,57 @@ async def test_malformed_parameters_are_422(
     assert resp.json()["error_code"] == "VALIDATION_ERROR"
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "0",  # Pydantic's lax parsing read this as 1970-01-01
+        "1797244200",  # a Unix time
+        "1797120000",  # a Unix time at midnight UTC (2026-12-13), which lax parsing accepted
+        "86400",
+        "-1",
+        "20261213",
+        "2026-12-13T00:00",
+        "2026-12-13T00:00:00",
+        "2026-12-13T00:00:00Z",
+        "2026-12-13T00:00:00+05:30",
+        "2026-12-13 00:00",
+        "2026-W50-1",
+        "2026-347",
+        " 2026-12-13",
+        "2026-12-13 ",
+        "2026-12-13\n",
+        "+2026-12-13",
+        "2026-1-3",
+        "2026/12/13",
+        "13-12-2026",
+        "1.5",
+        "0x7ea",
+        "\uff12\uff10\uff12\uff16-\uff11\uff12-\uff11\uff13",  # full-width digits
+        "\u0662\u0660\u0662\u0666-\u0661\u0662-\u0661\u0663",  # Arabic-Indic digits
+        "2026-12-13\x00",
+        "0000-01-01",
+        "2026-13-01",
+        "2026-12-32",
+        "2026-12-13" * 1000,
+    ],
+)
+async def test_only_a_plain_yyyy_mm_dd_date_is_accepted(
+    client_as: ClientAs, staff: User, value: str
+) -> None:
+    """``date`` is ``YYYY-MM-DD`` with ASCII digits, nothing else (review: ``?date=0``)."""
+    resp = await client_as(staff).get(TODAY, params={"date": value})
+
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["error_code"] == "VALIDATION_ERROR"
+
+
+async def test_a_plain_date_and_a_leap_day_are_accepted(client_as: ClientAs, staff: User) -> None:
+    client = client_as(staff)
+
+    assert (await board(client, date="2026-12-13"))["date"] == "2026-12-13"
+    assert (await board(client, date="2028-02-29"))["date"] == "2028-02-29"
+
+
 async def test_the_first_and_last_dates_of_the_calendar_are_answered(
     db_session: AsyncSession, client_as: ClientAs, staff: User
 ) -> None:
