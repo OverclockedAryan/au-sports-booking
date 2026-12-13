@@ -716,3 +716,23 @@ describe('ID checks — other statuses', () => {
     expect(await screen.findByText("No IDs waiting — you're all caught up")).toBeInTheDocument();
   });
 });
+
+describe('ID checks — the reject message', () => {
+  it('does not count invisible characters towards the 5-character minimum', async () => {
+    setViewport(1440);
+    const user = renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reject…' }));
+    const sheet = screen.getByRole('alertdialog', { name: 'Why are you rejecting it?' });
+    await user.click(within(sheet).getByRole('radio', { name: 'Other — write a short message' }));
+    fireEvent.change(within(sheet).getByLabelText(/Message for Riya/), {
+      target: { value: '\u200b\u200c\u200d\u2060\u202e\u200b' },
+    });
+    await user.click(within(sheet).getByRole('button', { name: 'Reject and tell Riya' }));
+
+    expect(
+      within(sheet).getByText('Write a short message for Riya (5 to 300 characters).'),
+    ).toBeInTheDocument();
+    expect(findUser('u-riya')!.verification_status).toBe('PENDING');
+  });
+});

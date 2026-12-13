@@ -34,7 +34,11 @@ import {
   toIstDateString,
   toIstTimeString,
 } from '@/lib/time';
-import { REJECT_REASONS } from '@/features/verifications/verificationModel';
+import {
+  cleanReason,
+  REJECT_REASONS,
+  visibleLength,
+} from '@/features/verifications/verificationModel';
 import { mockNow, mockToday } from '../clock';
 import { db, idCardSvg, logAudit, type DbBooking, type DbUser } from '../db';
 import {
@@ -665,15 +669,22 @@ export const staffOpsHandlers = [
       // left out, the code's default message is stored, except for OTHER. Rejecting a waiting student is #163; stopping an approved one's access is #42
       // (not built: mock only).
       const code: RejectionCode = body.reason_code ?? 'OTHER';
-      const cleaned =
-        typeof body.reason === 'string' ? body.reason.replace(/\p{Cc}/gu, '').trim() : null;
+      const cleaned = typeof body.reason === 'string' ? cleanReason(body.reason) : null;
       if (cleaned === null && code === 'OTHER') {
         return invalid('Write the message the student will see.');
       }
-      if (cleaned !== null && (cleaned.length < 5 || cleaned.length > 300)) {
+      if (cleaned !== null && (visibleLength(cleaned) < 5 || [...cleaned].length > 300)) {
         return invalid('Write a message of 5 to 300 characters.');
       }
       if (current === 'REVOKED') return stale();
+      // Decision of 13 Dec 2026: like approve, reject needs a student who has sent everything.
+      if (current === 'PENDING' && !student.onboarding_complete) {
+        return apiError(
+          400,
+          'INVALID_ONBOARDING',
+          "This student hasn't sent their details and photos yet.",
+        );
+      }
       const reason = cleaned ?? REJECT_REASONS.find((r) => r.code === code)!.message!;
       const wasPending = current === 'PENDING';
       const before = { verification_status: current };

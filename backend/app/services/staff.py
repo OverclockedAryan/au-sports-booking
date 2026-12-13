@@ -9,7 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.permissions import FORBIDDEN_MESSAGE, FORBIDDEN_ROLE_MESSAGE
 from app.core.errors import ApiError, ErrorCode
-from app.core.time import to_ist
+from app.core.time import now_utc, to_ist
 from app.db.errors import map_integrity_error
 from app.models.enums import AuditAction, AuditTarget, Role, VerificationStatus
 from app.models.user import User, normalize_email
@@ -17,12 +17,15 @@ from app.repositories import users as users_repo
 from app.schemas.staff import StaffList, StaffMember, StaffRole
 from app.services.audit import record_audit
 from app.services.auth import AU_EMAIL_DOMAIN, is_au_account
+from app.services.bookings import cancel_student_bookings
+from app.services.notifications import CancellationCause, enqueue_booking_cancelled
 
 __all__ = [
     "ALREADY_STAFF_MESSAGE",
     "DOMAIN_RESTRICTED_STAFF_MESSAGE",
     "LAST_SUPER_ADMIN_MESSAGE",
     "NOT_FOUND_MESSAGE",
+    "STAFF_REMOVED_BOOKING_REASON",
     "add_staff",
     "build_staff_member",
     "change_staff_role",
@@ -34,6 +37,9 @@ __all__ = [
 DOMAIN_RESTRICTED_STAFF_MESSAGE: Final = "Only @ahduni.edu.in accounts can be added as staff."
 ALREADY_STAFF_MESSAGE: Final = "This person is already on the staff list."
 NOT_FOUND_MESSAGE: Final = "We couldn't find that staff member."
+# The cancellation_reason (and email reason) of bookings a removed staff member kept from their
+# student days (decision of 13 Dec 2026), worded like a revocation's.
+STAFF_REMOVED_BOOKING_REASON: Final = "Your staff access was removed by the sports office."
 LAST_SUPER_ADMIN_MESSAGE: Final = (
     "You can't remove the last Super admin. Make someone else a Super admin first."
 )
@@ -243,7 +249,12 @@ async def change_staff_role(
 async def remove_staff(
     session: AsyncSession, *, actor: User, user_id: uuid.UUID, super_admin_emails: Collection[str]
 ) -> None:
-    """Remove staff access: delete an unused unreferenced invite, else demote to pending student."""
+    """Remove staff access: delete an unused unreferenced invite, else demote to pending student.
+
+    Demoting is a loss of verification, so the bookings the member kept from their student days
+    that have not ended are cancelled in the same transaction, listed in the audit row and in one
+    ``BOOKING_CANCELLED_BY_ADMIN`` email (cause ``STAFF_REMOVED``), as a revocation does.
+    """
     super_admins = await users_repo.lock_super_admins_for_no_key_update(session)
     current_actor = await _assert_still_super_admin(session, actor.id)
     target = await users_repo.get_staff_by_id_for_no_key_update(session, user_id)
@@ -282,6 +293,9 @@ async def remove_staff(
         target.verified_until = None
         target.expiry_reminder_sent_at = None
         await session.flush()
+        cancelled = await cancel_student_bookings(
+            session, target, after=now_utc(), reason=STAFF_REMOVED_BOOKING_REASON
+        )
         await record_audit(
             session,
             actor=current_actor,
@@ -290,5 +304,13 @@ async def remove_staff(
             target_id=user_id,
             before={"role": old_role},
             after={"role": Role.STUDENT},
+            extra={"cancelled_booking_ids": [str(b.id) for b in cancelled]} if cancelled else None,
+        )
+        await enqueue_booking_cancelled(
+            session,
+            target,
+            cancelled,
+            STAFF_REMOVED_BOOKING_REASON,
+            CancellationCause.STAFF_REMOVED,
         )
     await _commit_mapped(session)

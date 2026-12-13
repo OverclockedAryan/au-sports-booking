@@ -1,12 +1,15 @@
+import adminUsersSchemaPy from '../../../../backend/app/schemas/admin_users.py?raw';
 import verificationPy from '../../../../backend/app/services/verification.py?raw';
 import { describe, expect, it } from 'vitest';
 import { addMonths } from '@/mocks/rules';
 import {
+  cleanReason,
   paramsFor,
   REJECT_REASONS,
   renewalLabel,
   searchTerm,
   studentName,
+  visibleLength,
 } from './verificationModel';
 
 /**
@@ -75,6 +78,39 @@ describe('searchTerm', () => {
     expect(searchTerm(' a ')).toBe('');
     expect(searchTerm(' %_ ')).toBe('%_'); // the server escapes LIKE wildcards; sent as typed
     expect(searchTerm('x'.repeat(150))).toHaveLength(150);
+  });
+});
+
+describe('reject message: cleanReason and visibleLength (same rules as the API)', () => {
+  it('does not count invisible characters', () => {
+    expect(visibleLength('\u200b\u200c\u200d\u2060\u202e')).toBe(0);
+    expect(visibleLength('\ufeff\u00ad\u180e\u2061\u2064')).toBe(0);
+    expect(visibleLength('\u3164\u3164\u115f\u1160\uffa0\u2800\u034f')).toBe(0);
+    expect(visibleLength('ab\u200b\u200b\u200bc')).toBe(3);
+  });
+
+  it('counts real text in any script, and an emoji once, as the server does', () => {
+    expect(visibleLength('ફોટો\u200cખ')).toBe(5);
+    expect(visibleLength('Retake 👍')).toBe(8);
+    expect(visibleLength('a b c')).toBe(5);
+  });
+
+  it('treats every blank letter the API lists as invisible (backend BLANK_CHARACTERS)', () => {
+    const listed = /BLANK_CHARACTERS = frozenset\("([^"]+)"\)/.exec(adminUsersSchemaPy)?.[1];
+    const blanks = (listed ?? '').match(/\\u[0-9a-f]{4}/g) ?? [];
+    expect(blanks.length).toBeGreaterThan(0);
+    for (const escape of blanks) {
+      expect(visibleLength(String.fromCharCode(parseInt(escape.slice(2), 16)))).toBe(0);
+    }
+  });
+
+  it('removes direction controls and trims invisible ends, but keeps joiners inside text', () => {
+    expect(cleanReason('Retake \u202ethe photo\u202c please')).toBe('Retake the photo please');
+    expect(cleanReason('\u2066Retake\u2069 \u202a\u202b\u202d it\u2067\u2068.')).toBe('Retake  it.');
+    expect(cleanReason('\u200b\ufeff Retake it. \u2060\u3164')).toBe('Retake it.');
+    expect(cleanReason('blurry.\r\n\tRetake\u0000')).toBe('blurry. Retake');
+    expect(cleanReason('क्\u200dष photo')).toBe('क्\u200dष photo');
+    expect(cleanReason('Not an ID 👨\u200d👩\u200d👧')).toBe('Not an ID 👨\u200d👩\u200d👧');
   });
 });
 

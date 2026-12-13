@@ -1,0 +1,78 @@
+# Dependabot version updates (#108): every Monday morning IST, minor and patch updates grouped into
+# one PR per ecosystem, at most 5 open PRs per ecosystem (major updates come one PR each).
+# Security updates are switched on in the repository settings and are not limited by this file
+# (docs/07-operations/security-scanning.md).
+version: 2
+
+updates:
+  - package-ecosystem: uv
+    directory: /backend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    groups:
+      backend-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore(backend)
+    labels: [backend]
+
+  # pnpm: Dependabot reads frontend/pnpm-lock.yaml.
+  - package-ecosystem: npm
+    directory: /frontend
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    groups:
+      frontend-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore(frontend)
+    labels: [frontend]
+
+  # Base images of the api (backend/Dockerfile) and nginx (deploy/nginx/Dockerfile) images.
+  - package-ecosystem: docker
+    directories:
+      - /backend
+      - /deploy/nginx
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    groups:
+      docker-minor-and-patch:
+        update-types: [minor, patch]
+    ignore:
+      # A new Python or Node.js release line is a deliberate upgrade (ADR-001; pyproject.toml and
+      # CI pin Python 3.13, the frontend needs Node 24), not a weekly bump.
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+      - dependency-name: node
+        update-types: [version-update:semver-major]
+    commit-message:
+      prefix: chore(platform)
+    labels: [devops]
+
+  # Actions are pinned to commit SHAs with a version comment; Dependabot updates both.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: Asia/Kolkata
+    open-pull-requests-limit: 5
+    groups:
+      actions-minor-and-patch:
+        update-types: [minor, patch]
+    commit-message:
+      prefix: chore(platform)
+    labels: [devops]
