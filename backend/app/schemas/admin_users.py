@@ -1,4 +1,4 @@
-"""ID checks responses: ``GET /admin/users`` and ``GET /admin/users/{id}`` (api-design.md).
+"""ID checks bodies and responses: ``/admin/users`` and bulk approve (api-design.md).
 
 Staff-only student PII. No ID card file paths, ever: photos are reached through the
 ``front_photo_url`` / ``back_photo_url`` links (#36). ``verification_status`` is the *effective*
@@ -19,16 +19,24 @@ from app.models.enums import RejectionCode, VerificationStatus
 from app.schemas.me import MeProgram, MeRejection
 
 __all__ = [
+    "BULK_APPROVE_MAX_STUDENTS",
     "REASON_MAX_LENGTH",
     "REASON_MIN_LENGTH",
     "AdminStudent",
     "AdminStudentList",
     "ApproveStudentRequest",
+    "BulkApproveRequest",
+    "BulkApproveResult",
+    "BulkApproveStudent",
+    "BulkApprovedStudent",
+    "BulkSkipReason",
+    "BulkSkippedStudent",
     "ProposedUntilSource",
     "RejectStudentRequest",
     "StaffRef",
     "StatusChangeRequest",
     "StudentRejection",
+    "VerifiedUntilSource",
 ]
 
 
@@ -61,6 +69,88 @@ class ApproveStudentRequest(_ResponseModel):
     verified_until: date | None = None
     expected_status: VerificationStatus | None = None
     expected_id_card_uploaded_at: AwareDatetime | None = None
+
+
+BULK_APPROVE_MAX_STUDENTS = 100
+"""The most students one ``POST /admin/users/bulk-approve`` may name (the most on one page)."""
+
+
+class BulkApproveStudent(_ResponseModel):
+    """One student picked on "Approve several at once" and the photos the approver looked at.
+
+    ``expected_id_card_uploaded_at`` is the ``id_card_uploaded_at`` shown with those photos
+    (decided 12 Dec 2026: an approval is always based on the photos actually seen), so it is
+    required and must carry a UTC offset.
+    """
+
+    user_id: uuid.UUID
+    expected_id_card_uploaded_at: AwareDatetime
+
+
+class BulkApproveRequest(_ResponseModel):
+    """Body of ``POST /admin/users/bulk-approve`` (api-design.md "ID Checks"; #41).
+
+    1-100 students, each listed once (``422 VALIDATION_ERROR`` otherwise). ``verified_until``, if
+    given, is used for everyone approved and follows the single-approval range (today to 10
+    years ahead); ``null`` gives each of them approval date + 6 months (ADR-012).
+    """
+
+    students: list[BulkApproveStudent] = Field(min_length=1, max_length=BULK_APPROVE_MAX_STUDENTS)
+    verified_until: date | None = None
+
+    @field_validator("students")
+    @classmethod
+    def _each_student_once(cls, value: list[BulkApproveStudent]) -> list[BulkApproveStudent]:
+        if len({student.user_id for student in value}) != len(value):
+            raise ValueError("List each student only once.")
+        return value
+
+
+class BulkSkipReason(StrEnum):
+    """Why a student in a bulk approval was left out. Only that student is skipped."""
+
+    # Unknown id, or not a student (staff ids are not told apart from unknown ones).
+    NOT_FOUND = "NOT_FOUND"
+    # No longer waiting: someone else approved or rejected them, or they were never PENDING.
+    NOT_PENDING = "NOT_PENDING"
+    # Photos changed (new or deleted) since the approver looked: ``id_card_uploaded_at`` differs.
+    PHOTOS_CHANGED = "PHOTOS_CHANGED"
+    # Details or ID photos missing (not in the waiting queue).
+    INCOMPLETE = "INCOMPLETE"
+
+
+class VerifiedUntilSource(StrEnum):
+    """Where an approved ``verified_until`` came from (also the audit row's ``details.source``)."""
+
+    VALIDITY_MONTHS = "validity_months"
+    MANUAL = "manual"
+
+
+class BulkApprovedStudent(_ResponseModel):
+    """A student the bulk approval approved, with the date they can book until."""
+
+    id: uuid.UUID
+    full_name: str | None
+    verified_until: date
+    source: VerifiedUntilSource
+
+
+class BulkSkippedStudent(_ResponseModel):
+    """A student the bulk approval left as they were, and why."""
+
+    id: uuid.UUID
+    reason: BulkSkipReason
+
+
+class BulkApproveResult(_ResponseModel):
+    """Response of ``POST /admin/users/bulk-approve``: partial success is normal.
+
+    Every requested id is in exactly one of ``approved`` and ``skipped``, in request order.
+    """
+
+    approved: list[BulkApprovedStudent]
+    skipped: list[BulkSkippedStudent]
+    approved_count: int
 
 
 REASON_MIN_LENGTH = 5

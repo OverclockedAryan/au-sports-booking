@@ -1,7 +1,7 @@
 """ID checks endpoints under ``/admin/users`` (api-design.md "ID Checks"; #38).
 
 Every route needs ``REVIEW_IDS`` (ID approvers: Super admin, plus Reception admin while listed in
-``id_approver_roles``). #39 adds approve, #40 reject; #41 adds bulk approve here.
+``id_approver_roles``). #39 adds approve, #40 reject, #41 bulk approve.
 """
 
 import uuid
@@ -21,6 +21,8 @@ from app.schemas.admin_users import (
     AdminStudent,
     AdminStudentList,
     ApproveStudentRequest,
+    BulkApproveRequest,
+    BulkApproveResult,
     StatusChangeRequest,
 )
 from app.services import admin_users as admin_users_service
@@ -118,4 +120,33 @@ async def change_student_status(
         reason_code=body.reason_code,
         reason=body.reason,
         expected_status=body.expected_status,
+    )
+
+
+@router.post(
+    "/bulk-approve",
+    response_model=BulkApproveResult,
+    summary="Approve several waiting students at once",
+    openapi_extra=audit_actions(AuditAction.ID_APPROVED),
+)
+async def bulk_approve(
+    body: BulkApproveRequest,
+    session: Annotated[AsyncSession, Depends(get_session)],
+    actor: Annotated[User, Depends(get_current_user)],
+    response: Response,
+) -> BulkApproveResult:
+    """Approve each listed ``PENDING`` student whose photos are the ones the approver saw.
+
+    ``200`` even when some are skipped: each id is in ``approved`` or in ``skipped`` with
+    ``NOT_FOUND`` (staff, unknown id), ``NOT_PENDING``, ``PHOTOS_CHANGED`` or ``INCOMPLETE``.
+    ``400 VERIFICATION_EXPIRY_REQUIRED`` (a typed ``verified_until`` before today or more than 10
+    years ahead; nothing changes), ``422 VALIDATION_ERROR`` (0 or more than 100 students, an id
+    listed twice, or an ``expected_id_card_uploaded_at`` without a UTC offset).
+    """
+    response.headers["Cache-Control"] = NO_STORE
+    return await admin_users_service.bulk_approve_students(
+        session,
+        actor=actor,
+        students=body.students,
+        verified_until=body.verified_until,
     )
