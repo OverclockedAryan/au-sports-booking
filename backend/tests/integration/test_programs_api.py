@@ -19,7 +19,7 @@ PATH = "/api/v1/programs"
 async def test_lists_active_programmes_by_name(
     db_session: AsyncSession, client_as: ClientAs
 ) -> None:
-    imba = await make_program(db_session, name="IMBA", duration_years=5)
+    imba = await make_program(db_session, name="IMBA")
     btech = await make_program(db_session, name="BTech")
     await make_program(db_session, name="BArch (closed)", is_active=False)
     student = await make_student(db_session, status=VerificationStatus.PENDING, with_id_card=False)
@@ -29,8 +29,8 @@ async def test_lists_active_programmes_by_name(
     assert resp.status_code == 200
     assert resp.headers["cache-control"] == "private, max-age=60"
     assert resp.json() == [
-        {"id": btech.id, "name": "BTech", "duration_years": 4},
-        {"id": imba.id, "name": "IMBA", "duration_years": 5},
+        {"id": btech.id, "name": "BTech"},
+        {"id": imba.id, "name": "IMBA"},
     ]
 
 
@@ -91,17 +91,18 @@ async def test_every_signed_in_role_and_status_gets_the_list(
 
     assert resp.status_code == 200
     assert resp.headers["cache-control"] == "private, max-age=60"
-    assert {"id": btech.id, "name": "BTech", "duration_years": 4} in resp.json()
+    assert {"id": btech.id, "name": "BTech"} in resp.json()
 
 
-async def test_each_item_has_only_id_name_and_duration(
+async def test_each_item_has_only_id_and_name(
     db_session: AsyncSession, client_as: ClientAs
 ) -> None:
     await make_program(db_session, name="BTech")
 
     resp = await client_as(await make_staff(db_session)).get(PATH)
 
-    assert all(set(item) == {"id", "name", "duration_years"} for item in resp.json())
+    # ADR-012 / #148: no programme length.
+    assert resp.json() and all(set(item) == {"id", "name"} for item in resp.json())
 
 
 async def test_query_parameters_cannot_reveal_inactive_programmes(
@@ -139,4 +140,4 @@ async def test_names_with_unicode_round_trip(db_session: AsyncSession, client_as
 
     resp = await client_as(await make_staff(db_session)).get(PATH)
 
-    assert {"id": program.id, "name": "M.Des — डिज़ाइन", "duration_years": 4} in resp.json()
+    assert {"id": program.id, "name": "M.Des — डिज़ाइन"} in resp.json()

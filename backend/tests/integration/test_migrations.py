@@ -92,7 +92,7 @@ async def test_every_migration_downgrades_and_upgrades_again(
 
 # --- Revision chain and data-carrying round trips ---------------------------------------------
 
-EXPECTED_REVISIONS = [f"{number:04d}" for number in range(1, 12)]
+EXPECTED_REVISIONS = [f"{number:04d}" for number in range(1, 14)]
 
 
 def test_one_linear_chain_with_one_head() -> None:
@@ -107,7 +107,7 @@ def test_one_linear_chain_with_one_head() -> None:
     for revision in chain:
         assert revision.down_revision == previous
         assert (
-            revision.path.rsplit("/", 1)[-1].replace("\\", "/").startswith(f"{revision.revision}_")
+            revision.path.replace("\\", "/").rsplit("/", 1)[-1].startswith(f"{revision.revision}_")
         )
         assert not revision.is_merge_point
         previous = revision.revision
@@ -179,3 +179,50 @@ async def test_0009_round_trip_keeps_audit_rows_and_the_append_only_trigger(
     # The system-action rows 0009 allows are accepted again after the round trip.
     await _insert_audit(engine, None, "SUPER_ADMIN_GRANTED_CLI")
     assert len(await _audit_rows(engine)) == 2
+
+
+# --- 0013: id_approver_roles CHECK (#45) -----------------------------------------------------
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("stored", "expected"),
+    [
+        ("{super_admin,super_admin}", ["super_admin"]),
+        ("{super_admin,reception_admin,reception_admin}", ["super_admin", "reception_admin"]),
+        ("{{super_admin},{reception_admin}}", ["super_admin", "reception_admin"]),
+        # Already valid under the new CHECK: left exactly as it was.
+        ("{reception_admin,super_admin}", ["reception_admin", "super_admin"]),
+        ("{super_admin}", ["super_admin"]),
+    ],
+)
+async def test_0013_rewrites_approver_lists_only_the_old_check_allowed(
+    committed_db: CommittedDb, stored: str, expected: list[str]
+) -> None:
+    """A repeated role or a nested array passed the 0007 CHECK; 0013 rewrites such a list to the
+    roles it meant before tightening the CHECK, so the upgrade cannot fail on it."""
+    engine = committed_db.engine
+    cfg = make_alembic_config(engine.url.render_as_string(hide_password=False))
+    revision = ScriptDirectory.from_config(cfg).get_revision("0013")
+    assert revision is not None
+    before = revision.down_revision
+    assert isinstance(before, str)
+
+    try:
+        await asyncio.to_thread(command.downgrade, cfg, before)
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO system_settings (id, id_approver_roles) "
+                    "VALUES (1, CAST(:roles AS text)::text[])"
+                ),
+                {"roles": stored},
+            )
+        await asyncio.to_thread(command.upgrade, cfg, "0013")
+        async with engine.connect() as conn:
+            roles = (
+                await conn.execute(text("SELECT id_approver_roles FROM system_settings"))
+            ).scalar_one()
+        assert roles == expected
+    finally:
+        await asyncio.to_thread(command.upgrade, cfg, "head")

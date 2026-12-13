@@ -56,7 +56,7 @@ async def _default_settings(db_session: AsyncSession) -> None:
 
 @pytest.fixture
 async def program(db_session: AsyncSession) -> Program:
-    program = Program(name="BTech", duration_years=4)
+    program = Program(name="BTech")
     db_session.add(program)
     await db_session.flush()
     return program

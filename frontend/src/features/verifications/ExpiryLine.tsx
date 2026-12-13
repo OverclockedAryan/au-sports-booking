@@ -1,9 +1,9 @@
 import { CalendarDays } from 'lucide-react';
 import { type RefObject } from 'react';
-import { Button, Input, Tag } from '@/components/ui';
+import { Button, Input } from '@/components/ui';
 import type { AdminStudent } from '@/lib/api/types';
 import { formatShortDate } from '@/lib/time';
-import { sourceLabel } from './verificationModel';
+import { renewalLabel } from './verificationModel';
 
 export interface ExpiryLineProps {
   student: AdminStudent;
@@ -13,13 +13,14 @@ export interface ExpiryLineProps {
   editing: boolean;
   onEdit: (editing: boolean) => void;
   error?: string | null;
+  /** Today (IST, server clock): the earliest date to offer and the start of the renewal period. */
   minDate?: string;
   inputRef?: RefObject<HTMLInputElement | null>;
 }
 
 /**
- * "If approved, access lasts until 30 Jun 2027 (from the re-check period)" + Change (AD03).
- * When no booking rule gives a date ("Not set yet"), the approver must pick one.
+ * "If approved, access lasts until 13 Jun 2027 (6 months from today)" + Change (AD03).
+ * Everyone renews after `verification_validity_months` (ADR-012); the approver may pick another day.
  */
 export function ExpiryLine({
   student,
@@ -33,8 +34,6 @@ export function ExpiryLine({
 }: ExpiryLineProps) {
   const suggested = student.proposed_verified_until;
   const chosen = value ?? suggested;
-  const mustPick = suggested === null;
-  const showInput = editing || mustPick;
 
   return (
     <div className="flex flex-col gap-2">
@@ -46,35 +45,23 @@ export function ExpiryLine({
           className="shrink-0 text-slate"
         />
         <span>If approved, access lasts until</span>
-        {chosen ? (
-          <>
-            <strong className="text-ink">{formatShortDate(chosen)}</strong>
-            <span className="text-slate">
-              ({value ? 'you picked this' : sourceLabel(student.proposed_verified_until_source)})
-            </span>
-          </>
-        ) : (
-          <Tag tone="amber" size="sm">
-            Not set yet
-          </Tag>
-        )}
-        {!mustPick && !editing && (
+        <strong className="text-ink">{formatShortDate(chosen)}</strong>
+        <span className="text-slate">
+          ({value ? 'you picked this' : renewalLabel(suggested, minDate)})
+        </span>
+        {!editing && (
           <Button variant="ghost" size="sm" className="ml-auto" onClick={() => onEdit(true)}>
             Change
           </Button>
         )}
       </div>
-      {showInput && (
+      {editing && (
         <Input
           ref={inputRef}
           type="date"
           label="Access lasts until"
-          hint={
-            mustPick
-              ? 'No end-date rule is set in Booking rules yet, so pick the last day this student can book.'
-              : 'Pick a different last day, for example for a repeat or gap year.'
-          }
-          value={value ?? suggested ?? ''}
+          hint="Everyone renews their ID check after this. Pick a different last day only if this student needs one."
+          value={chosen}
           min={minDate}
           error={error ?? undefined}
           onChange={(event) => onChange(event.target.value || null)}

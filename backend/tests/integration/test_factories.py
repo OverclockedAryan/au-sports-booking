@@ -50,7 +50,7 @@ async def test_program_sport_and_venue_defaults(db_session: AsyncSession) -> Non
     court = await make_venue(db_session)
 
     assert program.id is not None
-    assert (program.duration_years, program.is_active) == (4, True)
+    assert program.is_active is True
     assert (court.capacity, court.is_active) == (4, True)
     sport = await make_sport(db_session)
     assert sport.is_active is True

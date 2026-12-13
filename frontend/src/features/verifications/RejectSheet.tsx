@@ -3,10 +3,12 @@ import { useState } from 'react';
 import { Button, Radio, RadioGroup, Sheet, Textarea } from '@/components/ui';
 import type { RejectionCode } from '@/lib/api/types';
 import {
+  cleanReason,
   firstName,
   REASON_MAX_LENGTH,
   REASON_MIN_LENGTH,
   REJECT_REASONS,
+  visibleLength,
 } from './verificationModel';
 
 export interface RejectSheetProps {
@@ -27,10 +29,10 @@ export function RejectSheet({ studentName, submitting, onReject, onClose }: Reje
   const [error, setError] = useState<string | null>(null);
   const first = firstName(studentName);
   const reason = REJECT_REASONS.find((r) => r.code === reasonId)!;
-  const message = reason.message ?? other.trim();
+  const message = reason.message ?? cleanReason(other);
 
   function submit() {
-    if (message.length < REASON_MIN_LENGTH) {
+    if (visibleLength(message) < REASON_MIN_LENGTH) {
       setError(
         `Write a short message for ${first} (${REASON_MIN_LENGTH} to ${REASON_MAX_LENGTH} characters).`,
       );

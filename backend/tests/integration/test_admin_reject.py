@@ -623,14 +623,10 @@ async def test_the_length_limits_count_characters_after_cleaning(
     assert shortest.json()["rejection"]["message"] == "abcde"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Product question: should a reason made only of invisible format characters "
-    "(zero-width spaces, bidi controls) be refused? Today it counts as 5+ characters.",
-)
 async def test_a_reason_of_only_invisible_characters_is_refused(
     db_session: AsyncSession, client_as: ClientAs
 ) -> None:
+    # Decision of 13 Dec 2026: invisible characters don't count towards the 5-character minimum.
     admin = await make_staff(db_session)
     student = await make_student(db_session, status=S.PENDING)
 
@@ -639,17 +635,30 @@ async def test_a_reason_of_only_invisible_characters_is_refused(
     )
 
     assert resp.status_code == 422
+    assert resp.json()["error_code"] == "VALIDATION_ERROR"
+    await _unchanged(db_session, student, S.PENDING)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="Product question: can a PENDING student who has not sent photos (still on "
-    "/onboarding, not in the queue) be rejected? Approve refuses with 400 INVALID_ONBOARDING; "
-    "reject accepts and shows them 'Photos not accepted'.",
-)
+async def test_direction_controls_never_reach_the_student(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    admin = await make_staff(db_session)
+    student = await make_student(db_session, status=S.PENDING)
+
+    resp = await client_as(admin).patch(
+        _url(student), json=_body(reason="Please \u202eretake\u202c the photo.")
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["rejection"]["message"] == "Please retake the photo."
+    [email] = await _emails(db_session, student)
+    assert email.payload["reason"] == "Please retake the photo."
+
+
 async def test_a_student_who_has_not_sent_photos_cannot_be_rejected(
     db_session: AsyncSession, client_as: ClientAs
 ) -> None:
+    # Decision of 13 Dec 2026: like approve, reject needs a student who has sent everything.
     admin = await make_staff(db_session)
     student = await make_student(db_session, status=S.PENDING, with_id_card=False)
 
@@ -657,3 +666,31 @@ async def test_a_student_who_has_not_sent_photos_cannot_be_rejected(
 
     assert resp.status_code == 400
     assert resp.json()["error_code"] == "INVALID_ONBOARDING"
+    assert resp.json()["message"] == "This student hasn't sent their details and photos yet."
+    await _unchanged(db_session, student, S.PENDING)
+
+
+async def test_a_student_with_photos_but_no_programme_cannot_be_rejected(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    admin = await make_staff(db_session)
+    student = await make_student(db_session, status=S.PENDING, program=None)
+
+    resp = await client_as(admin).patch(_url(student), json=_body(reason_code="PHOTO_UNCLEAR"))
+
+    assert resp.status_code == 400
+    assert resp.json()["error_code"] == "INVALID_ONBOARDING"
+    await _unchanged(db_session, student, S.PENDING)
+
+
+async def test_a_stale_click_on_an_approved_student_still_says_409_first(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    # The status check runs before the onboarding check, as on approve.
+    admin = await make_staff(db_session)
+    student = await make_student(db_session, status=S.APPROVED, with_id_card=False)
+
+    resp = await client_as(admin).patch(_url(student), json=_body())
+
+    assert resp.status_code == 409
+    assert resp.json()["error_code"] == "INVALID_STATUS_TRANSITION"

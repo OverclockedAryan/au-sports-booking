@@ -29,7 +29,7 @@ function player(overrides: Partial<RosterPlayer> = {}): RosterPlayer {
     user_id: 'u1',
     full_name: 'Ananya Rao',
     email: 'ananya.rao@ahduni.edu.in',
-    program: { id: 1, name: 'BTech', duration_years: 4 },
+    program: { id: 1, name: 'BTech' },
     admission_year: 2024,
     status: 'CONFIRMED',
     no_show_at: null,

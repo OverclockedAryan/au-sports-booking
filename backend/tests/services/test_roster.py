@@ -5,7 +5,7 @@ Monday 2026-12-14 16:20 IST; default settings (08:00-20:00, 60-minute slots).
 """
 
 from collections.abc import Iterator
-from datetime import date, datetime
+from datetime import UTC, date, datetime, timedelta
 from typing import Any
 
 import pytest
@@ -205,6 +205,67 @@ async def test_statement_count_does_not_grow_with_courts_slots_or_bookings(
     assert len(rosters) > 100
     assert sum(len(slot.players) for slot in rosters.values()) == 6 * 10 * 4
     assert large == small == 4
+
+
+async def test_any_iterable_of_ids_and_any_aware_now_are_accepted(
+    db_session: AsyncSession,
+) -> None:
+    first = await make_venue(db_session, capacity=1)
+    second = await make_venue(db_session, capacity=1)
+    now_utc = NOW.astimezone(UTC)
+
+    rosters = await build_rosters(db_session, (v for v in (second.id, first.id)), DAY, now_utc)
+
+    assert [venue_id for venue_id, _ in rosters][::12] == [second.id, first.id]
+    slot = rosters[(first.id, at(16))]
+    assert slot.server_time == NOW
+    assert slot.server_time.utcoffset() == timedelta(hours=5, minutes=30)
+    assert (slot.is_now, slot.is_past) == (True, False)
+
+
+async def test_it_only_reads_never_locks_or_writes(
+    db_session: AsyncSession, statements: list[str]
+) -> None:
+    venue = await make_venue(db_session, capacity=4)
+    await make_block(db_session, venue, at(9), at(10))
+    await make_booking(db_session, await make_student(db_session), venue, at(16))
+    statements.clear()
+
+    await build_rosters(db_session, [venue.id], DAY, NOW)
+
+    sent = [s.lstrip().upper() for s in statements]
+    assert len(sent) == 4
+    assert all(s.startswith("SELECT") for s in sent)
+    assert not any("FOR UPDATE" in s or "FOR SHARE" in s or "FOR NO KEY" in s for s in sent)
+    assert not db_session.new and not db_session.dirty
+
+
+async def test_other_days_courts_and_blocks_stay_out(db_session: AsyncSession) -> None:
+    sport = await make_sport(db_session)
+    venue = await make_venue(db_session, sport, capacity=4)
+    neighbour = await make_venue(db_session, sport, capacity=4)
+    await make_block(db_session, venue, at(10, day=13), at(11, day=13), reason="Yesterday")
+    await make_block(db_session, neighbour, at(10), at(11), reason="Neighbour")
+    await make_booking(db_session, await make_student(db_session), venue, at(16, day=15))
+    await make_booking(db_session, await make_student(db_session), neighbour, at(16))
+
+    rosters = await build_rosters(db_session, [venue.id], DAY, NOW)
+
+    assert len(rosters) == 12
+    assert all(slot.block_reason is None and slot.players == [] for slot in rosters.values())
+    assert all((slot.booked_count, slot.spots_left) == (0, 4) for slot in rosters.values())
+
+
+async def test_a_long_past_date_uses_todays_slot_pattern(db_session: AsyncSession) -> None:
+    venue = await make_venue(db_session, capacity=2)
+    old = await make_booking(db_session, await make_student(db_session), venue, at(9, day=1))
+
+    rosters = await build_rosters(db_session, [venue.id], date(2026, 12, 1), NOW)
+
+    assert list(rosters) == [(venue.id, at(h, day=1)) for h in range(8, 20)]
+    slot = rosters[(venue.id, at(9, day=1))]
+    assert [p.booking_id for p in slot.players] == [old.id]
+    assert all(s.is_past and not s.is_now for s in rosters.values())
 
 
 async def test_preloaded_courts_give_the_same_rosters_without_the_courts_query(

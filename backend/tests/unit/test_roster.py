@@ -148,7 +148,28 @@ def test_unknown_keys_and_cancelled_statuses_are_refused() -> None:
         ("", "kunal.shah@ahduni.edu.in", "K"),
         ("   ", "kunal.shah@ahduni.edu.in", "K"),
         (None, "", "?"),
+        # The same rules as frontend/src/lib/initials.ts: first code point of the first and last
+        # whitespace-separated word, upper-cased.
+        ("😀 Patel", "x@ahduni.edu.in", "😀P"),
+        ("\U0001d49clice \U0001d4b5eta", "x@ahduni.edu.in", "\U0001d49c\U0001d4b5"),
+        ("محمد علي", "x@ahduni.edu.in", "مع"),
+        ("E\u0301lodie Ørsted", "x@ahduni.edu.in", "EØ"),
+        ("\u00a0\u3000\t\n\r\x0b\x0c", "kunal.shah@ahduni.edu.in", "K"),
+        ("anaïs\u3000de\u00a0la fontaine", "x@ahduni.edu.in", "AF"),
+        ("O'Brien-Smith", "x@ahduni.edu.in", "O"),
+        ("aarav", "x@ahduni.edu.in", "A"),
+        (None, "Kunal@ahduni.edu.in", "K"),
+        (None, "9kunal@ahduni.edu.in", "9"),
+        ("", "", "?"),
+        ("   ", "", "?"),
     ],
 )
 def test_initials(full_name: str | None, email: str, expected: str) -> None:
     assert initials_for(full_name, email) == expected
+
+
+def test_initials_never_exceed_two_words_letters_for_long_names() -> None:
+    name = " ".join(f"word{index}" for index in range(500))
+
+    assert initials_for(name, "x@ahduni.edu.in") == "WW"
+    assert initials_for("a " * 10_000 + "zed", "x@ahduni.edu.in") == "AZ"

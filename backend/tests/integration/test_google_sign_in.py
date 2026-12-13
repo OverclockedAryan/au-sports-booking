@@ -63,6 +63,7 @@ DEFAULT_SETTINGS = {
     "no_show_after_mins": 10,
     "default_daily_quota": 1,
     "walk_in_cutoff_mins": 15,
+    "verification_validity_months": 6,
 }
 STAFF_PERMISSIONS = {
     Role.SUPER_ADMIN: [
