@@ -12,5 +12,6 @@ frontend/**/dist/
 !deploy/
 !deploy/nginx/
 !deploy/nginx/Dockerfile
+!deploy/nginx/nginx.conf
 !deploy/nginx/conf.d/
 !deploy/nginx/conf.d/default.conf
