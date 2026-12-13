@@ -89,5 +89,5 @@
 | `<RolePickerCards>` | 3 radio cards (role name, "Best for …", "Can …", "Can't …"). **View only is pre-selected.** The button repeats the choice ("Add as View only"). Choosing Super admin asks once more, naming what they will be able to change. | `value` | AD6 |
 | `<StaffList>` | Staff members with role tag, change role, remove. The last Super admin can't be removed or demoted. | `staff`, `currentUserId` | AD5 |
 | `<HistoryTable>` + `<ExportButton>` | Filterable, paginated booking history with per-student summaries; "Download spreadsheet" (CSV / Excel). Monthly usage charts (Recharts) sit above the table. | `filters`, `page` | AD9 |
-| `<ProgramsManager>` | Add, rename, set duration (years) or deactivate programmes. | `programs` | Programmes page |
+| `<ProgramsManager>` | Add, rename or deactivate programmes (names only; no length, ADR-012). | `programs` | Programmes page |
 | `<AuditLogTable>` | Searchable activity log: who, what, when, before/after. | `filters`, `page` | Activity log page |

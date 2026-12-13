@@ -108,7 +108,7 @@ Browser
 | Quota scope | Per sport |
 | Walk-in cutoff | 15 minutes |
 | Self-cancellation | Enabled |
-| Verification expiry | Earliest of periodic re-verification / course end — values not yet set (admin enters date until configured) |
+| Verification expiry | 6 months after approval, for everyone (`verification_validity_months`, ADR-012); an ID approver may type another date |
 | Expiry reminder | 30 days before |
 | Recurring block span | Max 183 days |
 | Court capacity | Per court (placeholders: badminton 4, table tennis 2, tennis 1) |
