@@ -93,7 +93,34 @@ Each tag is backed by a permission constant from [permissions.md §4](./permissi
 
 ### Today & Bookings
 - **[All staff]** `GET /admin/bookings/today?date=YYYY-MM-DD&sport_id=` — Today board for `date` (defaults to `today_ist`), polled every ~10 s. For each court and slot: `start`, `end`, `capacity`, `booked_count`, `spots_left`, `block_reason`, `no_show_allowed_from` (`start + no_show_after_mins`), and `players[]` (same fields as the roster below). View only users get the same data; the UI shows no actions to them.
-- **[All staff]** `GET /admin/bookings/roster?venue_id={id}&start=<ISO>` — Roster for one court and slot (the roster panel on desktop, the "Who's playing" sheet on mobile). Same slot fields as above, plus `players[]`: `booking_id`, `user_id`, `full_name`, `email`, `program`, `admission_year`, `status` (`CONFIRMED` | `NO_SHOW`), `no_show_at`, `created_at`. Cancelled bookings are not listed (they appear in history). Unknown court returns `404 NOT_FOUND`.
+- **[All staff]** `GET /admin/bookings/roster?venue_id={id}&start=<ISO>` — Roster for one court and slot (the roster panel on desktop, the "Who's playing" sheet on mobile). Needs `VIEW_BOOKINGS` (Super admin, Reception admin and View only get identical data; a student gets `403 FORBIDDEN`, a signed-out caller `401 UNAUTHENTICATED`). `Cache-Control: no-store`. Implemented by `get_roster` / `build_rosters` in `app/services/roster.py`; the Today board reuses `build_rosters`, which reads every slot of many courts for one date in a fixed number of queries (settings, courts, blocks, bookings joined with players, programmes and the no-show marker).
+  - `venue_id` is an integer in PostgreSQL's `INTEGER` range and `start` an ISO 8601 timestamp **with** a UTC offset (`+05:30` or `Z`; URL-encode `+` as `%2B`; any offset names the same instant, and a Unix time such as `1797244200` is read as UTC, as for `POST /bookings`); a missing, malformed or naive value returns `422 VALIDATION_ERROR`. An unknown court returns `404 NOT_FOUND`. `start` must be the start of a segment (bookable or blocked) that the slot generator ([booking-engine.md §1](./booking-engine.md)) makes for that court on `start`'s IST date with the current settings, else `404 NOT_FOUND`. Any date may be asked for (older dates are better read from History, since the segments follow today's settings). Known gap ([#190](https://github.com/falakshah18/au-sports-booking/issues/190)): a booking kept after a mid-day change of opening hours or slot length that overlaps none of the new segments appears in no roster (and no Today board cell) until that issue is settled. Inactive courts and courts of inactive sports are answered too: bookings that had already ended, or were `NO_SHOW`, when the court was closed stay visible.
+  - Slot fields: `venue_id`, `venue_name`, `sport_id`, `sport_name`, `start`, `end`, `capacity`, `booked_count` (`CONFIRMED` only), `spots_left` (`max(capacity - booked_count, 0)`), `no_show_count` (`NO_SHOW` only), `block_reason` (the block's reason when the segment is blocked, else `null`), `no_show_allowed_from` (`start + no_show_after_mins`, read from `system_settings` on every request), `is_now` (`start <= now_ist < end`), `is_past` (`end <= now_ist`) and `server_time` (the server's IST clock). All times are IST.
+  - `players[]` = the `CONFIRMED` and `NO_SHOW` bookings on the court whose `[start_time, end_time)` overlaps the slot (the same overlap rule as `booked_count` in `GET /slots`), `CONFIRMED` first by `spot_no`, then `NO_SHOW` by `no_show_at`. Cancelled bookings are not listed (they appear in History). A blocked slot normally has no players, because saving the block cancelled them (§3 preemption); a row the block did not cancel (a `NO_SHOW`, or a booking that had already ended) is still listed. Each player: `booking_id`, `user_id`, `full_name`, `initials` (first letter of the first and of the last word of `full_name`, upper-case; one letter for a one-word name; the email's first letter when there is no name), `email`, `program` (`{ id, name }` or `null`), `admission_year`, `spot_no`, `status` (`CONFIRMED` | `NO_SHOW`), `no_show_at`, `no_show_by_name` (the full name of the staff member who marked the no-show, else `null`) and `created_at`. Never ID-card paths or photo URLs, and names and emails are never logged.
+  ```json
+  { "venue_id": 3, "venue_name": "Court 1", "sport_id": 1, "sport_name": "Badminton",
+    "start": "2026-12-11T16:00:00+05:30", "end": "2026-12-11T17:00:00+05:30",
+    "capacity": 4, "booked_count": 2, "spots_left": 2, "no_show_count": 1,
+    "block_reason": null, "no_show_allowed_from": "2026-12-11T16:10:00+05:30",
+    "is_now": true, "is_past": false, "server_time": "2026-12-11T16:20:00+05:30",
+    "players": [
+      { "booking_id": "8d0c6a1e-2b7f-4c3d-9e10-5f6a7b8c9d0e",
+        "user_id": "41f2b3c4-d5e6-4f70-8a91-b2c3d4e5f607", "full_name": "Aarav Patel", "initials": "AP",
+        "email": "aarav.p@ahduni.edu.in", "program": { "id": 2, "name": "B.Tech" },
+        "admission_year": 2024, "spot_no": 1, "status": "CONFIRMED",
+        "no_show_at": null, "no_show_by_name": null, "created_at": "2026-12-11T09:12:00+05:30" },
+      { "booking_id": "1a2b3c4d-5e6f-4a7b-8c9d-0e1f2a3b4c5d",
+        "user_id": "9c8b7a6f-5e4d-4c3b-8a29-1f0e9d8c7b6a", "full_name": "Meera Shah", "initials": "MS",
+        "email": "meera.s@ahduni.edu.in", "program": { "id": 5, "name": "BBA" },
+        "admission_year": 2025, "spot_no": 2, "status": "CONFIRMED",
+        "no_show_at": null, "no_show_by_name": null, "created_at": "2026-12-11T11:40:00+05:30" },
+      { "booking_id": "6f5e4d3c-2b1a-4f9e-8d7c-6b5a4f3e2d1c",
+        "user_id": "3d4e5f60-7182-4a3b-9c4d-5e6f708192a3", "full_name": "Kabir Joshi", "initials": "KJ",
+        "email": "kabir.j@ahduni.edu.in", "program": { "id": 2, "name": "B.Tech" },
+        "admission_year": 2023, "spot_no": 3, "status": "NO_SHOW",
+        "no_show_at": "2026-12-11T16:12:00+05:30", "no_show_by_name": "Ravi Kumar",
+        "created_at": "2026-12-11T08:05:00+05:30" } ] }
+  ```
 - **[SA, RA]** `POST /admin/bookings/{id}/override` — Body `{ "action": "CANCEL" | "NO_SHOW" | "UNDO_NO_SHOW", "reason": "..." }`. Full rules in [booking-engine.md §4](./booking-engine.md); every action is audit-logged. Each action locks and rechecks the booking row, so it cannot race a student's self-cancel or another staff action: only one transition can win, and the losing override returns `400 INVALID_OVERRIDE`.
   - `NO_SHOW` (`reason` optional) — only for a `CONFIRMED` booking dated today, and only from `start_time + no_show_after_mins` (else `400 NO_SHOW_TOO_EARLY`). Frees that player's spot for the rest of the slot (bookable by others only while the walk-in cutoff allows); does not restore the student's quota; no email.
   - `UNDO_NO_SHOW` — only for a `NO_SHOW` booking while the slot is still running (`now_ist < end_time`, else `400 INVALID_OVERRIDE`). Gives the player a spot again; returns `409 SLOT_FULL` if the freed spot has since been booked.
