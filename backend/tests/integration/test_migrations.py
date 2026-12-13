@@ -92,7 +92,7 @@ async def test_every_migration_downgrades_and_upgrades_again(
 
 # --- Revision chain and data-carrying round trips ---------------------------------------------
 
-EXPECTED_REVISIONS = [f"{number:04d}" for number in range(1, 13)]
+EXPECTED_REVISIONS = [f"{number:04d}" for number in range(1, 14)]
 
 
 def test_one_linear_chain_with_one_head() -> None:
@@ -181,7 +181,7 @@ async def test_0009_round_trip_keeps_audit_rows_and_the_append_only_trigger(
     assert len(await _audit_rows(engine)) == 2
 
 
-# --- 0012: id_approver_roles CHECK (#45) -----------------------------------------------------
+# --- 0013: id_approver_roles CHECK (#45) -----------------------------------------------------
 
 
 @pytest.mark.slow
@@ -196,14 +196,14 @@ async def test_0009_round_trip_keeps_audit_rows_and_the_append_only_trigger(
         ("{super_admin}", ["super_admin"]),
     ],
 )
-async def test_0012_rewrites_approver_lists_only_the_old_check_allowed(
+async def test_0013_rewrites_approver_lists_only_the_old_check_allowed(
     committed_db: CommittedDb, stored: str, expected: list[str]
 ) -> None:
-    """A repeated role or a nested array passed the 0007 CHECK; 0012 rewrites such a list to the
+    """A repeated role or a nested array passed the 0007 CHECK; 0013 rewrites such a list to the
     roles it meant before tightening the CHECK, so the upgrade cannot fail on it."""
     engine = committed_db.engine
     cfg = make_alembic_config(engine.url.render_as_string(hide_password=False))
-    revision = ScriptDirectory.from_config(cfg).get_revision("0012")
+    revision = ScriptDirectory.from_config(cfg).get_revision("0013")
     assert revision is not None
     before = revision.down_revision
     assert isinstance(before, str)
@@ -218,7 +218,7 @@ async def test_0012_rewrites_approver_lists_only_the_old_check_allowed(
                 ),
                 {"roles": stored},
             )
-        await asyncio.to_thread(command.upgrade, cfg, "0012")
+        await asyncio.to_thread(command.upgrade, cfg, "0013")
         async with engine.connect() as conn:
             roles = (
                 await conn.execute(text("SELECT id_approver_roles FROM system_settings"))

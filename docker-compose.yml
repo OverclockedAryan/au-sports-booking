@@ -136,7 +136,7 @@ services:
     restart: unless-stopped
     logging: *default-logging
     ports:
-      - "${NGINX_PORT:-8080}:80"
+      - "${NGINX_PORT:-8080}:8080"
     depends_on:
       api:
         condition: service_healthy

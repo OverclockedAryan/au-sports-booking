@@ -15,7 +15,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.core.time import now_utc, today_ist
 from app.models.enums import RejectionCode, Role, VerificationStatus
 from app.models.user import User
-from tests.conftest import ClientAs
+from app.services.verification import add_months
+from tests.conftest import ClientAs, FreezeTime
 from tests.factories import make_program, make_settings, make_staff, make_student
 
 pytestmark = pytest.mark.db
@@ -288,7 +289,7 @@ async def test_the_item_has_exactly_the_documented_fields_and_no_file_paths(
     db_session: AsyncSession, client_as: ClientAs, tag: str
 ) -> None:
     admin = await make_staff(db_session, full_name="Approver Ann")
-    program = await make_program(db_session, name=f"B.Tech {tag}", duration_years=4)
+    program = await make_program(db_session, name=f"B.Tech {tag}")
     student = await _student(
         db_session,
         tag,
@@ -330,7 +331,7 @@ async def test_the_item_has_exactly_the_documented_fields_and_no_file_paths(
         "proposed_verified_until",
         "proposed_verified_until_source",
     }
-    assert item["program"] == {"id": program.id, "name": program.name, "duration_years": 4}
+    assert item["program"] == {"id": program.id, "name": program.name}
     assert item["admission_year"] == 2024
     assert item["has_front_photo"] is True
     assert item["has_back_photo"] is True
@@ -339,8 +340,9 @@ async def test_the_item_has_exactly_the_documented_fields_and_no_file_paths(
     assert item["approved_by"] == {"id": str(admin.id), "full_name": "Approver Ann"}
     assert item["id_card_uploaded_at"].endswith("+05:30")
     assert item["rejection"] is None
-    assert item["proposed_verified_until"] is None
-    assert item["proposed_verified_until_source"] is None
+    # Always filled in (ADR-012 / #148): today + verification_validity_months (6 by default).
+    assert item["proposed_verified_until"] == add_months(today_ist(), 6).isoformat()
+    assert item["proposed_verified_until_source"] == "validity_months"
     assert student.id_card_front_path is not None
     assert student.id_card_front_path not in str(body)
     assert "id_card_front_path" not in str(body)
@@ -445,3 +447,48 @@ async def test_the_list_is_not_cacheable(db_session: AsyncSession, client_as: Cl
     resp = await client_as(admin).get(LIST_URL)
 
     assert resp.headers["cache-control"] == "no-store"
+
+
+@pytest.mark.parametrize(
+    ("instant", "months", "expected"),
+    [
+        # 31 Aug + 6 months is clamped to the end of February (#148 acceptance).
+        ("2026-08-31T12:00:00+05:30", 6, "2027-02-28"),
+        ("2027-08-31T12:00:00+05:30", 6, "2028-02-29"),
+        # 00:10 IST on 1 Dec is still 30 Nov in UTC: the IST date counts.
+        ("2026-12-01T00:10:00+05:30", 6, "2027-06-01"),
+        ("2026-12-12T12:00:00+05:30", 1, "2027-01-12"),
+        ("2026-12-12T12:00:00+05:30", 60, "2031-12-12"),
+    ],
+)
+async def test_every_item_proposes_today_plus_the_configured_period(
+    db_session: AsyncSession,
+    client_as: ClientAs,
+    frozen_time: FreezeTime,
+    tag: str,
+    instant: str,
+    months: int,
+    expected: str,
+) -> None:
+    frozen_time(instant)
+    await make_settings(db_session, verification_validity_months=months)
+    admin = await make_staff(db_session)
+    students = [
+        await _student(db_session, tag, name, status=status)
+        for name, status in (
+            ("Pending", S.PENDING),
+            ("Approved", S.APPROVED),
+            ("Revoked", S.REVOKED),
+            ("Expired", S.EXPIRED),
+        )
+    ]
+
+    body = await _list(client_as, admin, tag, status="ALL")
+    details = [
+        (await client_as(admin).get(f"{LIST_URL}/{student.id}")).json() for student in students
+    ]
+
+    assert len(body["items"]) == 4
+    for item in [*body["items"], *details]:
+        assert item["proposed_verified_until"] == expected
+        assert item["proposed_verified_until_source"] == "validity_months"

@@ -13,6 +13,7 @@ from typing import NamedTuple
 
 from sqlalchemy import ColumnElement, and_, distinct, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models.booking import Booking
 from app.models.enums import BookingStatus
@@ -174,6 +175,30 @@ async def list_quota_bookings_for_user_on_day(
         .order_by(Booking.start_time, Booking.id)
     )
     return [DayBooking(*row) for row in await session.execute(stmt)]
+
+
+async def lock_confirmed_for_user_ending_after(
+    session: AsyncSession, user_id: uuid.UUID, after: datetime
+) -> list[Booking]:
+    """The user's ``CONFIRMED`` bookings with ``end_time > after``, locked ``FOR UPDATE``.
+
+    In ascending ``id`` order (booking-engine.md §4 lock order), with the court and sport loaded
+    for the cancellation email. The status is re-read under the lock (``populate_existing``), so a
+    booking a concurrent self-cancel or staff action just changed is not returned.
+    """
+    stmt = (
+        select(Booking)
+        .where(
+            Booking.user_id == user_id,
+            Booking.status == BookingStatus.CONFIRMED,
+            Booking.end_time > after,
+        )
+        .order_by(Booking.id)
+        .with_for_update()
+        .options(selectinload(Booking.venue), selectinload(Booking.sport))
+        .execution_options(populate_existing=True)
+    )
+    return list((await session.scalars(stmt)).all())
 
 
 class HomeBookingCounts(NamedTuple):

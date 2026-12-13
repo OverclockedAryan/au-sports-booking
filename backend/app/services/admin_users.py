@@ -73,14 +73,12 @@ def _photo_url(user: User, side: str, present: bool) -> str | None:
     return f"/api/v1/admin/users/{user.id}/id-card/{side}" if present else None
 
 
-def build_student_item(
-    student: User, today: date | None = None, proposal: VerifiedUntilProposal | None = None
-) -> AdminStudent:
+def build_student_item(student: User, today: date, proposal: VerifiedUntilProposal) -> AdminStudent:
     """The response item for ``student``, whose programme, approver and rejecter must be loaded.
 
-    Uses the effective status, so an approval past ``verified_until`` reads ``EXPIRED``.
-    ``proposal`` (from ``compute_verified_until``) fills ``proposed_verified_until`` and its
-    source; without one they are ``None``.
+    Uses the effective status on ``today`` (IST), so an approval past ``verified_until`` reads
+    ``EXPIRED``. ``proposal`` (``compute_verified_until`` for ``today``) fills
+    ``proposed_verified_until`` and its source, which are never null (ADR-012).
     """
     status = effective_status(student, today)
     program = student.program
@@ -98,11 +96,7 @@ def build_student_item(
         id=student.id,
         email=student.email,
         full_name=student.full_name,
-        program=(
-            None
-            if program is None
-            else MeProgram(id=program.id, name=program.name, duration_years=program.duration_years)
-        ),
+        program=None if program is None else MeProgram(id=program.id, name=program.name),
         admission_year=student.admission_year,
         verification_status=status,
         verified_until=student.verified_until,
@@ -116,8 +110,8 @@ def build_student_item(
         approved_at=to_ist(student.approved_at) if student.approved_at else None,
         approved_by=_staff_ref(student.approver),
         rejection=rejection,
-        proposed_verified_until=proposal.verified_until if proposal else None,
-        proposed_verified_until_source=proposal.source if proposal else None,
+        proposed_verified_until=proposal.verified_until,
+        proposed_verified_until_source=proposal.source,
     )
 
 
@@ -197,7 +191,8 @@ async def approve_locked_student(
     too, a lapsed approval counts as ``EXPIRED``), that the photos are still the ones the approver
     saw when ``expected_uploaded_at`` is given (``409 ID_PHOTOS_CHANGED``; compared as instants,
     so any UTC offset works), complete onboarding including both ID photos
-    (``400 INVALID_ONBOARDING``) and the date (``400 VERIFICATION_EXPIRY_REQUIRED``), then sets
+    (``400 INVALID_ONBOARDING``) and a typed date (``400 VERIFICATION_EXPIRY_REQUIRED`` unless
+    from today to 10 years ahead; with none, today + the renewal period is stored), then sets
     the approval columns, clears the rejection and the reminder stamp, and adds the
     ``ID_APPROVED`` audit row and the ``VERIFICATION_APPROVED`` email to ``session``. Does not
     commit; the caller commits (or rolls everything back). Bulk approval (#41) calls it per
@@ -300,7 +295,8 @@ async def reject_locked_student(
     """Reject ``student``, who must already be locked ``FOR NO KEY UPDATE`` (and re-read).
 
     Only a ``PENDING`` student can be rejected here (``409 INVALID_STATUS_TRANSITION`` otherwise;
-    revoking an approved or expired student is #42). The stored message is ``reason`` (already
+    revoking an approved or expired student is #42), and only once they have sent their details and
+    both photos (``400 INVALID_ONBOARDING``, as approve). The stored message is ``reason`` (already
     trimmed by the request schema) or, when staff gave none, the default for ``reason_code``;
     ``OTHER`` always needs ``reason``. All checks come before any write. Sets the status and the
     rejection columns (photos are kept) and adds the ``ID_REJECTED`` audit row and the
@@ -314,6 +310,9 @@ async def reject_locked_student(
     assert_transition(current, VerificationStatus.REVOKED)
     if current != VerificationStatus.PENDING:
         raise ApiError(409, ErrorCode.INVALID_STATUS_TRANSITION, INVALID_STATUS_TRANSITION_MESSAGE)
+    if not student.onboarding_complete:
+        # Not in the queue yet: there are no photos to reject (decision of 13 Dec 2026).
+        raise ApiError(400, ErrorCode.INVALID_ONBOARDING, ONBOARDING_INCOMPLETE_MESSAGE)
     student.verification_status = VerificationStatus.REVOKED
     student.rejection_code = code
     student.rejection_message = message

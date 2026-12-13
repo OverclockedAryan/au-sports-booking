@@ -20,6 +20,8 @@ When the Penpot file changes, re-export the affected PNGs and keep this page in 
 
 The older "v1 · …" pages (one booking = whole court, single admin role) are kept only for comparison. Do not build from them.
 
+**Follow-up for design (#149, [ADR-012](../05-decisions/ADR-012-six-month-renewal.md)):** AD03 (ID checks), AD08 (Booking rules) and S13 (Access ended) still show mock text from the old expiry rule — "access lasts until the end of the programme", an academic-year end date, programme lengths and amber "Not set yet" values. The app follows ADR-012 instead: everyone renews every 6 months (`verification_validity_months`), programmes are names only, and nothing about expiry is "Not set yet". Update those frames and their PNGs on the next Penpot pass; until then [pages.md](./pages.md) and [components.md](./components.md) are the reference.
+
 ## 3. Screen Inventory
 
 ### 3.1 Student · Mobile (page B)
@@ -55,7 +57,7 @@ The older "v1 · …" pages (one booking = whole court, single admin role) are k
 | AD5 | Staff & roles | Staff list with role tags; change role, remove. | Last Super admin can't be removed or demoted. |
 | AD6 | Add staff member (role picker) | AU email + 3 role cards ("Best for…", "Can…", "Can't…"). | Least privilege: View only pre-selected; button repeats the choice; Super admin asks once more. |
 | AD7 | Courts & spots | Courts per sport; Whole court / Shared spots; capacity stepper; open / closed. | Says that capacity changes apply to new bookings only. Not drawn yet: switching a court to Closed cancels its future bookings, so it must first warn how many bookings will be cancelled (like the block clash check — see [pages.md](./pages.md)). |
-| AD8 | Booking rules | Rules as sentences with value pills; amber "Not set yet"; sticky save bar. | Settings readable as plain rules; honest about undecided values. |
+| AD8 | Booking rules | Rules as sentences with value pills; sticky save bar. | Settings readable as plain rules. |
 | AD9 | History & export | Filters, booking history, Download spreadsheet. | Export in one click for month-end counts. |
 | AD10 | Home — Reception admin | AD1 without what the role can't do (IDs, games starting soon, upcoming blocks; no Setup prompts). | Same layout for every role, minus hidden actions. |
 | AD11 | Today — View only | AD2 with no buttons; gold "View only" tag and one plain sentence. | Hide, don't disable; the user always knows why there are no buttons. |

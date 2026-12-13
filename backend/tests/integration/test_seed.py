@@ -55,15 +55,16 @@ EXPECTED_COURTS = {
     ("Football", "Football Ground"): 1,
     ("Hockey", "Hockey Ground"): 1,
 }
+# Names and the active flag only: programmes have no length (ADR-012, #148).
 EXPECTED_PROGRAMS = {
-    "BTech": (4, True),
-    "BSc": (4, True),
-    "BA": (4, True),
-    "BBA": (4, True),
-    "IMBA": (5, True),
-    "IMBTech": (5, True),
-    "Integrated MSc Life Sciences": (5, True),
-    "Old Programme (inactive)": (3, False),
+    "BTech": True,
+    "BSc": True,
+    "BA": True,
+    "BBA": True,
+    "IMBA": True,
+    "IMBTech": True,
+    "Integrated MSc Life Sciences": True,
+    "Old Programme (inactive)": False,
 }
 EXPECTED_STAFF = {
     "devseed.superadmin@ahduni.edu.in": Role.SUPER_ADMIN,
@@ -174,6 +175,8 @@ async def test_base_seed_on_an_empty_database(db_session: AsyncSession) -> None:
     assert {k: v for k, v in settings[0].items() if k not in BOOKKEEPING} == SETTINGS_DEFAULTS
     assert settings[0]["no_show_after_mins"] == 10
     assert settings[0]["id_approver_roles"] == ["super_admin", "reception_admin"]
+    # Everyone renews every 6 months (ADR-012): the seed's row has the period, never NULL.
+    assert settings[0]["verification_validity_months"] == 6
 
     courts = await _courts(db_session)
     assert {key: venue.capacity for key, venue in courts.items()} == EXPECTED_COURTS
@@ -259,8 +262,7 @@ async def test_dev_seed_reports_what_it_created(seeded: DevSeedResult, tmp_path:
 
 async def test_dev_programmes(seeded: DevSeedResult, db_session: AsyncSession) -> None:
     programs = {
-        program.name: (program.duration_years, program.is_active)
-        for program in await db_session.scalars(select(Program))
+        program.name: program.is_active for program in await db_session.scalars(select(Program))
     }
 
     assert programs == EXPECTED_PROGRAMS
@@ -556,9 +558,9 @@ async def test_every_seeded_row_passes_every_check(
         )
     ).all()
 
+    # programs has no CHECK since ADR-012 dropped the programme length (#148).
     assert {row.table_name for row in checks} >= {
         "system_settings",
-        "programs",
         "sports",
         "venues",
         "users",

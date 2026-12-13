@@ -32,6 +32,7 @@ from app.core.errors import ApiError, ErrorCode
 from app.core.time import to_ist
 from app.db.errors import map_integrity_error
 from app.models.booking import Booking
+from app.models.enums import BookingStatus
 from app.models.sport import Sport, Venue
 from app.models.system_settings import SystemSettings
 from app.models.user import User
@@ -244,3 +245,25 @@ def _booking_out(booking: Booking, venue: Venue, sport: Sport, *, booked_count: 
         capacity=venue.capacity,
         booked_count=booked_count,
     )
+
+
+async def cancel_student_bookings(
+    session: AsyncSession, user: User, *, after: datetime, reason: str
+) -> list[Booking]:
+    """Cancel ``user``'s ``CONFIRMED`` bookings that end after ``after`` and return them.
+
+    The shared cancellation for a student who loses access (#42): staff removal uses it now, and
+    revocation (#42) and ID-photo deletion (#44) are meant to. Each returned booking becomes
+    ``CANCELLED_BY_ADMIN`` with ``reason`` as its ``cancellation_reason`` (which restores the
+    quota, Rule 2); one in progress is included. Rows are locked in id order after the caller's
+    ``users`` lock, and only rows still ``CONFIRMED`` under the lock change, so a concurrent
+    self-cancel is never overwritten. No venue lock: freeing spots can't exceed capacity
+    (booking-engine.md §2). Does not commit, audit or email: the caller does, in its transaction
+    (one email through ``notifications.enqueue_booking_cancelled``).
+    """
+    bookings = await bookings_repo.lock_confirmed_for_user_ending_after(session, user.id, after)
+    for booking in bookings:
+        booking.status = BookingStatus.CANCELLED_BY_ADMIN
+        booking.cancellation_reason = reason
+    await session.flush()
+    return bookings

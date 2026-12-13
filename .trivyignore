@@ -1,0 +1,14 @@
+# Trivy exceptions for the image scans in .github/workflows/security.yml (#108).
+#
+# Only for a fixable HIGH or CRITICAL finding we cannot take yet (for example the fixed base image
+# breaks something) or one that cannot affect us. Every entry needs:
+#   - a comment line directly above it: what it is, why it is accepted, who checked it and when;
+#   - an expiry, `exp:YYYY-MM-DD`, at most 3 months ahead. Trivy reports it again from 00:00 UTC
+#     on that date, so the validator rejects the current UTC date as already expired.
+# The images job fails on an entry without `exp:`. Example (not active):
+#
+#   # libexample in python:3.13-slim-bookworm: only reachable through X, which the api never calls.
+#   # No fixed Debian package yet. Checked by <name>, 2026-12-13.
+#   CVE-2026-00000 exp:2027-03-13
+#
+# How to decide and what else to try first: docs/07-operations/security-scanning.md.
