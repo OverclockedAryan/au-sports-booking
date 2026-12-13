@@ -23,7 +23,7 @@ from app.models import AdminBlock, Booking, Program, Sport, SystemSettings, User
 from app.models.enums import BookingStatus, QuotaScope, Role, VerificationStatus
 from app.seed import cli
 from app.seed.base import seed_base
-from app.seed.dev import seed_dev
+from app.seed.dev import seed_dev, seed_sample_courts
 from tests.conftest import CommittedDb, FreezeTime
 
 pytestmark = pytest.mark.db
@@ -192,6 +192,7 @@ async def test_a_capacity_lowered_before_the_dev_seed_caps_its_bookings(
     db_session: AsyncSession, tmp_path: Path
 ) -> None:
     await seed_base(db_session)
+    await seed_sample_courts(db_session)
     court_1 = await _court(db_session, "Badminton", "Badminton Court 1")
     court_1.capacity = 2
     await db_session.flush()
@@ -273,6 +274,7 @@ async def test_a_missing_court_skips_only_what_uses_it(
     db_session: AsyncSession, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     await seed_base(db_session)
+    await seed_sample_courts(db_session)
     # A Super admin renamed one court and closed another before the first dev seed.
     (await _court(db_session, "Table Tennis", "Table 2")).name = "Table Two"
     (await _court(db_session, "Badminton", "Badminton Court 3")).is_active = False
@@ -292,6 +294,7 @@ async def test_the_series_skips_dates_a_block_already_covers(
     db_session: AsyncSession, tmp_path: Path
 ) -> None:
     await seed_base(db_session)
+    await seed_sample_courts(db_session)
     table_2 = await _court(db_session, "Table Tennis", "Table 2")
     admin = User(
         email="sonia.mehta@ahduni.edu.in",
@@ -405,8 +408,12 @@ async def test_cli_dev_seed_commits_logs_counts_only_and_reruns_as_a_no_op(
         assert await asyncio.to_thread(cli.main, ["--dev"]) == cli.EXIT_OK
     second = caplog.text
 
-    assert "base seed: created 1 settings row, 6 sports, 9 courts" in first
-    assert "dev seed: created 8 programmes, 4 staff, 15 students, 28 ID photos" in first
+    # The production part adds no sports or courts (#152); the sample courts come with --dev.
+    assert "base seed: created the settings row" in first
+    assert (
+        "dev seed: created 6 sports, 9 courts, 8 programmes, 4 staff, 15 students, 28 ID photos"
+        in first
+    )
     assert "base seed: nothing to do" in second
     assert "dev seed: nothing to do" in second
     for logged in (first, second):
