@@ -67,7 +67,7 @@ function DetailsForm({ me }: { me: Me }) {
     <form noValidate onSubmit={handleSubmit}>
       <PageHeader
         title="Tell us about your course"
-        subtitle="Sports office staff check this against your ID card. It also decides how long your access lasts."
+        subtitle="Sports office staff check this against your ID card."
       />
 
       {typeof notice === 'string' && notice && (

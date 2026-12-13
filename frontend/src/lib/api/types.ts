@@ -41,11 +41,13 @@ export function isStaffRole(role: Role | null | undefined): role is StaffRole {
 /** Staff rows are always `APPROVED` with `verified_until = null` (staff never expire). */
 export type VerificationStatus = 'PENDING' | 'APPROVED' | 'REVOKED' | 'EXPIRED';
 
-/** `GET /programs` returns `id`, `name`, `duration_years`; `/admin/programs` adds `is_active`. */
+/**
+ * `GET /programs` returns `id`, `name`; `/admin/programs` adds `is_active`. Programmes are only a
+ * list of names: expiry never depends on programme length (ADR-012).
+ */
 export interface Program {
   id: number;
   name: string;
-  duration_years: number;
   is_active?: boolean;
 }
 
@@ -53,6 +55,8 @@ export interface Program {
  * `settings` embedded in `GET /me` — exactly the api-design.md list. `max_block_series_days` is
  * added by #174 (Block courts for Reception admins, who can't read `GET /admin/settings`); it is
  * optional until that lands, and the block form falls back to the documented default.
+ * `verification_validity_months` (#148, ADR-012) is for the student "renews every N months" copy;
+ * read it through `renewalMonths()` / `renewalEvery()`, which fall back to 6.
  */
 export type PublicSettings = Partial<Pick<Settings, 'max_block_series_days'>> &
   Pick<
@@ -69,6 +73,7 @@ export type PublicSettings = Partial<Pick<Settings, 'max_block_series_days'>> &
     | 'no_show_after_mins'
     | 'default_daily_quota'
     | 'walk_in_cutoff_mins'
+    | 'verification_validity_months'
   >;
 
 /** `GET /me` — the signed-in user. */
@@ -124,10 +129,10 @@ export interface StudentRejection extends MeRejection {
 }
 
 /**
- * Which rule produced `proposed_verified_until`: `validity_months` = approval date + the re-check
- * period (ADR-012, 6 months). `programme_end` goes away with ADR-012 (#148).
+ * Which rule produced `proposed_verified_until`: always `validity_months` = approval date +
+ * `verification_validity_months` (ADR-012: everyone renews every 6 months).
  */
-export type ProposedUntilSource = 'validity_months' | 'programme_end';
+export type ProposedUntilSource = 'validity_months';
 
 /**
  * One student on the ID checks pages: an item of `GET /admin/users`, `GET /admin/users/{id}`,
@@ -153,9 +158,9 @@ export interface AdminStudent {
   approved_by: StaffRef | null;
   /** Set only while `REVOKED`. */
   rejection: StudentRejection | null;
-  /** The end date approving now would store; null while no rule is set (staff must pick one). */
-  proposed_verified_until: IsoDate | null;
-  proposed_verified_until_source: ProposedUntilSource | null;
+  /** The end date approving now would store: today + `verification_validity_months` (ADR-012). */
+  proposed_verified_until: IsoDate;
+  proposed_verified_until_source: ProposedUntilSource;
 }
 
 /**
@@ -185,9 +190,13 @@ export interface OnboardingInput {
  */
 export interface ApproveUserInput {
   status: 'APPROVED';
+  /** Leave out to store `proposed_verified_until` (approval date + 6 months, ADR-012). */
   verified_until?: IsoDate | null;
   /** The status the approver saw; a stale click is `409 INVALID_STATUS_TRANSITION`. */
   expected_status?: VerificationStatus | null;
+  /** `id_card_uploaded_at` of the photos the approver looked at; new photos since are
+   *  `409 ID_PHOTOS_CHANGED`. The ID checks page always sends it. */
+  expected_id_card_uploaded_at?: IsoDateTime | null;
 }
 
 /**
@@ -203,15 +212,43 @@ export interface RejectUserInput {
 
 export type UpdateUserStatusInput = ApproveUserInput | RejectUserInput;
 
-/** `POST /admin/users/bulk-approve` */
+/**
+ * `POST /admin/users/bulk-approve` (#41): 1-100 students, each once. `verified_until: null` gives
+ * each approved student approval date + 6 months (ADR-012); a date is used for all of them.
+ */
 export interface BulkApproveInput {
-  user_ids: string[];
+  /** Each student with the `id_card_uploaded_at` of the photos the approver looked at (required). */
+  students: { user_id: string; expected_id_card_uploaded_at: IsoDateTime }[];
   verified_until: IsoDate | null;
 }
 
+/**
+ * Why a student in a bulk approval was left out (#41). Only that student is skipped. `NOT_PENDING`
+ * also covers `REVOKED` / `EXPIRED` students, who are approved one at a time.
+ */
+export type BulkSkipReason = 'NOT_FOUND' | 'NOT_PENDING' | 'INCOMPLETE' | 'PHOTOS_CHANGED';
+
+/** Where an approved student's `verified_until` came from: the 6-month rule or the picked date. */
+export type VerifiedUntilSource = 'validity_months' | 'manual';
+
+/** One student the bulk approval approved, with the date they can book until. */
+export interface BulkApprovedStudent {
+  id: string;
+  full_name: string | null;
+  verified_until: IsoDate;
+  source: VerifiedUntilSource;
+}
+
+/**
+ * `POST /admin/users/bulk-approve` response (`200` even when some are skipped). Every requested
+ * id is in exactly one of `approved` and `skipped`, in request order (ADR-012: nobody waits for
+ * a date, so there is no `needs_verified_until`).
+ */
 export interface BulkApproveResult {
-  approved: string[]; // TODO(contract): not in api-design.md (only needs_verified_until is named)
-  needs_verified_until: string[];
+  approved: BulkApprovedStudent[];
+  skipped: { id: string; reason: BulkSkipReason }[];
+  /** The length of `approved`. */
+  approved_count: number;
 }
 
 /** `PATCH /admin/users/{id}/verification` */
@@ -241,7 +278,7 @@ export interface UserListParams {
 
 export type QuotaScope = 'per_sport' | 'per_court';
 
-/** `system_settings` (database.md). `null` = "Not set yet" (shown in amber). */
+/** `system_settings` (database.md). */
 export interface Settings {
   opening_time: HhMm;
   closing_time: HhMm;
@@ -259,9 +296,8 @@ export interface Settings {
   no_show_after_mins: number;
   /** Staff roles that may use ID checks. Must contain 'super_admin'; may add 'reception_admin'. */
   id_approver_roles: Array<'super_admin' | 'reception_admin'>;
-  verification_validity_months: number | null;
-  academic_year_end_month: number | null;
-  academic_year_end_day: number | null;
+  /** How long an approval lasts before everyone renews (ADR-012; 6 by default). */
+  verification_validity_months: number;
   expiry_reminder_days: number;
   updated_at: IsoDateTime | null;
   updated_by_name?: string | null; // TODO(contract): DB stores updated_by (UUID); name not in api-design.md
@@ -772,7 +808,7 @@ export type ExportFormat = 'csv' | 'xlsx';
 /** An `audit_logs` row (`GET /admin/audit-logs`). */
 export interface AuditEntry {
   id: string;
-  actor_id: string;
+  actor_id: string | null;
   /** TODO(contract): action_type values are not enumerated in the docs. */
   action_type: string;
   target_type: string;
@@ -785,7 +821,8 @@ export interface AuditEntry {
     [key: string]: unknown;
   };
   created_at: IsoDateTime;
-  actor_name: string; // TODO(contract): not in api-design.md (DB has actor_id)
+  /** Null for a system action (CLI, worker sweeps): `audit_logs.actor_id` is nullable. */
+  actor_name: string | null; // TODO(contract): not in api-design.md (DB has actor_id)
   /** One plain-English line ("Ravi Kumar approved Aarav Patel's ID"). */
   summary: string; // TODO(contract): not in api-design.md
 }
@@ -847,6 +884,7 @@ export type KnownApiErrorCode =
   | 'ALREADY_STAFF'
   | 'LAST_SUPER_ADMIN'
   | 'INVALID_STATUS_TRANSITION'
+  | 'ID_PHOTOS_CHANGED'
   | 'DUPLICATE_RESOURCE'
   | 'RATE_LIMITED'
   /* framework-level codes (error-handling.md) */

@@ -17,6 +17,10 @@ Expected results, with the default ``id_approver_roles = {super_admin, reception
 - a student on any ``/admin/*`` endpoint gets exactly ``403 FORBIDDEN``;
 - staff on a students-only endpoint (``require_roles(Role.STUDENT)``) get exactly
   ``403 FORBIDDEN_ROLE``.
+
+The ID check rows (``review_ids``) **depend on ``id_approver_roles``**
+(``Endpoint.depends_on_id_approver_roles``): their allowed roles here are the ones for the default
+setting. tests/authz/test_id_approver_roles.py runs the same rows with the setting changed.
 """
 
 import re
@@ -36,6 +40,9 @@ ALL_STAFF: Final = frozenset({SUPER_ADMIN, RECEPTION_ADMIN, VIEW_ONLY})
 # The roles that hold each permission (permissions.md §4 table; api-design.md tags: [All staff],
 # [SA, RA], [ID approvers] with the default id_approver_roles, [SA]).
 STUDENTS_ONLY: Final = "students_only"
+# The one permission whose holders come from a setting, not from the role (permissions.md §3):
+# rows needing it depend on id_approver_roles, and WHO_HAS gives the default holders.
+DEPENDS_ON_ID_APPROVER_ROLES: Final = "review_ids"
 WHO_HAS: Final[dict[str, frozenset[str]]] = {
     "view_dashboard": ALL_STAFF,
     "view_bookings": ALL_STAFF,
@@ -95,6 +102,11 @@ class Endpoint:
     def allowed(self) -> frozenset[str]:
         return WHO_HAS[self.needs]
 
+    @property
+    def depends_on_id_approver_roles(self) -> bool:
+        """Whether who may call this follows ``system_settings.id_approver_roles``."""
+        return self.needs == DEPENDS_ON_ID_APPROVER_ROLES
+
     def expected_denial(self, role: str) -> dict[str, str] | None:
         """The exact 403 body ``role`` must get, or ``None`` when ``role`` is allowed."""
         if role in self.allowed:
@@ -118,13 +130,15 @@ ENDPOINTS: Final[tuple[Endpoint, ...]] = (
     _row("GET", "/admin/bookings/roster", "view_bookings"),
     _row("POST", "/admin/bookings/{id}/override", "manage_bookings", id=_UUID),
     _row("POST", "/admin/bookings/manual", "manage_bookings"),
-    # ID checks [ID approvers].
+    # ID checks [ID approvers]: depends on id_approver_roles (allowed roles shown for the default
+    # {super_admin, reception_admin}; tests/authz/test_id_approver_roles.py covers the others).
     _row("GET", "/admin/users", "review_ids"),
     _row("GET", "/admin/users/{id}", "review_ids", id=_UUID),
     _row("POST", "/admin/users/bulk-approve", "review_ids"),
     _row("PATCH", "/admin/users/{id}/status", "review_ids", id=_UUID),
     _row("PATCH", "/admin/users/{id}/verification", "review_ids", id=_UUID),
     _row("GET", "/admin/users/{id}/id-card/{side}", "review_ids", id=_UUID, side="front"),
+    # Not an ID check: Super admin only, whatever id_approver_roles says.
     _row("DELETE", "/admin/users/{id}/id-card", "delete_id_photos", id=_UUID),
     # Block courts [SA, RA]
     _row("GET", "/admin/blocks", "block_courts"),

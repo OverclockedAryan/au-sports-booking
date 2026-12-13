@@ -17,12 +17,16 @@ def to_jsonb(value: object) -> JSONValue:
 
     Enum members become their value, ``UUID`` its canonical string, ``date`` and ``time`` ISO 8601,
     and ``datetime`` ISO 8601 in IST (naive datetimes are rejected). Tuples and lists become lists;
-    sets become lists sorted by their text. Anything else raises ``TypeError`` (the message names
-    the type, never the value).
+    sets become lists sorted by their text. Strings containing NUL (U+0000), which JSONB cannot
+    store, raise ``ValueError``; anything else unsupported raises ``TypeError`` (the messages name
+    the problem or the type, never the value).
     """
     if isinstance(value, Enum):
         return to_jsonb(value.value)
-    if value is None or isinstance(value, (str, bool, int)):
+    if isinstance(value, str):
+        _reject_nul(value)
+        return value
+    if value is None or isinstance(value, (bool, int)):
         return value
     if isinstance(value, float):
         if not math.isfinite(value):
@@ -43,6 +47,12 @@ def to_jsonb(value: object) -> JSONValue:
     raise TypeError(f"Cannot store a {type(value).__name__} in a JSONB column.")
 
 
+def _reject_nul(text: str) -> None:
+    """PostgreSQL text and JSONB cannot hold U+0000; asyncpg would fail only at flush (22P05)."""
+    if "\x00" in text:
+        raise ValueError("JSONB cannot store a NUL character (U+0000).")
+
+
 def to_jsonb_object(mapping: Mapping[str, object]) -> dict[str, JSONValue]:
     """Return ``mapping`` as a JSON object; keys must be strings (or string enum members)."""
     result: dict[str, JSONValue] = {}
@@ -52,5 +62,6 @@ def to_jsonb_object(mapping: Mapping[str, object]) -> dict[str, JSONValue]:
             raise TypeError(f"JSONB object keys must be strings, not {type(key).__name__}.")
         # A (str, Enum) member's str() is "Cls.NAME", not its value.
         name: str = key.value if isinstance(key, Enum) else key
+        _reject_nul(name)
         result[name] = to_jsonb(item)
     return result

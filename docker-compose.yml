@@ -129,6 +129,10 @@ services:
     build:
       context: .
       dockerfile: deploy/nginx/Dockerfile
+      args:
+        # Public OAuth client ID baked into the SPA at build time (.env: VITE_GOOGLE_CLIENT_ID, the
+        # same value as GOOGLE_CLIENT_ID). Empty means /login shows "Sign-in isn't available".
+        VITE_GOOGLE_CLIENT_ID: ${VITE_GOOGLE_CLIENT_ID:-}
     restart: unless-stopped
     logging: *default-logging
     ports:

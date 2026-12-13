@@ -3,7 +3,7 @@
 import asyncpg  # type: ignore[import-untyped]
 import httpx
 import pytest
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 from sqlalchemy.dialects.postgresql.asyncpg import (
     AsyncAdapt_asyncpg_connection,
     AsyncAdapt_asyncpg_dbapi,
@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql.asyncpg import (
 from sqlalchemy.exc import DBAPIError, IntegrityError
 
 from app.core.errors import ErrorCode
+from app.db.errors import handle_integrity_error
 from app.main import create_app
 from tests.conftest import make_test_config
 
@@ -140,3 +141,61 @@ async def test_the_mapped_409_is_logged_without_row_values(
     assert "uq_sports_name" in record.getMessage()
     assert EMAIL not in caplog.text
     assert "DETAIL" not in caplog.text
+
+
+# --- Attacks -------------------------------------------------------------------------------------
+
+
+async def test_a_message_quoting_a_mapped_constraint_name_cannot_spoof_the_mapping(
+    app: FastAPI,
+) -> None:
+    # A CHECK violation whose text (here, a row value) names a mapped constraint: the mapping
+    # reads the constraint attribute only, so this stays the generic 500, not 409 SLOT_FULL.
+    exc = _integrity_error(CHECK, "23514", "ck_venues_capacity_min")
+    exc.orig.args = ('violates "uq_bookings_venue_start_spot"',)  # type: ignore[union-attr]
+
+    async with _raising_client(app, exc) as client:
+        response = await client.get("/boom")
+
+    assert response.status_code == 500
+    assert response.json()["error_code"] == ErrorCode.SERVER_ERROR.value
+
+
+async def test_an_integrity_error_without_a_driver_error_is_the_generic_500(app: FastAPI) -> None:
+    exc = IntegrityError("INSERT INTO t (email) VALUES ($1)", (EMAIL,), None)  # type: ignore[arg-type]
+
+    async with _raising_client(app, exc) as client:
+        response = await client.get("/boom")
+
+    assert response.status_code == 500
+    assert EMAIL not in response.text
+
+
+async def test_an_integrity_error_inside_an_exception_group_is_a_generic_500_logged_without_rows(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    app = create_app(make_test_config())  # after capsys, so the JSON log handler writes to it
+    # A TaskGroup wraps its children's errors: the IntegrityError handler does not match the
+    # group, so it is the generic 500, and the log must still hide the database text.
+    exc = ExceptionGroup("task group", [_integrity_error(UNIQUE, "23505", "uq_users_email")])
+
+    async with _raising_client(app, exc) as client:
+        response = await client.get("/boom")
+
+    assert response.status_code == 500
+    _assert_no_database_text(response, "uq_users_email")
+    out = capsys.readouterr().out
+    assert "Unhandled server exception" in out
+    assert EMAIL not in out
+    assert "DETAIL" not in out
+
+
+async def test_the_handler_called_with_another_exception_answers_the_generic_500(
+    app: FastAPI,
+) -> None:
+    request = Request({"type": "http", "method": "GET", "path": "/", "headers": [], "app": app})
+
+    response = await handle_integrity_error(request, RuntimeError(EMAIL))
+
+    assert response.status_code == 500
+    assert EMAIL not in bytes(response.body).decode()

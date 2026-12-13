@@ -79,29 +79,43 @@ class SignInError(ApiError):
 def is_au_account(email: str, hosted_domain: str | None) -> bool:
     """True only for ``<local>@ahduni.edu.in`` (any case) with ``hd`` exactly ``ahduni.edu.in``.
 
-    The email needs exactly one ``@``, a non-empty local part, no whitespace anywhere, and the
-    domain ``ahduni.edu.in`` once lowercased. ``x@ahduni.edu.in.evil.com``, ``x@sub.ahduni.edu.in``,
-    ``x@evil.com@ahduni.edu.in``, ``" x@ahduni.edu.in"``, a missing or different ``hd`` and an
-    empty local part all fail.
+    The email needs exactly one ``@``, a non-empty local part, only printable ASCII and no
+    whitespace anywhere, and the domain ``ahduni.edu.in`` once lowercased. AU Workspace usernames
+    are ASCII; anything else (for example the Kelvin sign, which lowercases to ``k``, so it would
+    sign in to another person's row) is refused.
+    ``x@ahduni.edu.in.evil.com``, ``x@sub.ahduni.edu.in``, ``x@evil.com@ahduni.edu.in``,
+    ``" x@ahduni.edu.in"``, a NUL, control, zero-width or lone-surrogate character (PostgreSQL
+    cannot store some of them), a missing or different ``hd`` and an empty local part all fail.
     """
-    if email.count("@") != 1 or any(char.isspace() for char in email):
+    if (
+        email.count("@") != 1
+        or not email.isascii()
+        or not email.isprintable()
+        or any(char.isspace() for char in email)
+    ):
         return False
     local, _, domain = email.partition("@")
     return bool(local) and domain.lower() == AU_EMAIL_DOMAIN and hosted_domain == AU_EMAIL_DOMAIN
+
+
+def _storable(text: str) -> str:
+    """``text`` without NUL and lone surrogates, which a PostgreSQL ``text`` value cannot hold."""
+    return "".join(char for char in text if char != "\x00" and not "\ud800" <= char <= "\udfff")
 
 
 def full_name_from_identity(identity: GoogleIdentity) -> str:
     """The name stored for a new user (or a pre-created staff row that has none).
 
     Google's ``name``, else ``given_name + " " + family_name``, else the email's local part;
-    trimmed and cut to 200 characters.
+    without the characters PostgreSQL text cannot hold (NUL, lone surrogates), trimmed and cut
+    to 200 characters.
     """
     given_and_family = " ".join(
         part.strip() for part in (identity.given_name, identity.family_name) if part
     )
     local_part = normalize_email(identity.email).partition("@")[0]
     for candidate in (identity.name or "", given_and_family, local_part):
-        name = candidate.strip()
+        name = _storable(candidate).strip()
         if name:
             return name[:FULL_NAME_MAX_LENGTH].rstrip()
     return local_part[:FULL_NAME_MAX_LENGTH]

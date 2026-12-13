@@ -1,4 +1,4 @@
-import { configure, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { VIEW_ONLY_SENTENCE } from '@/auth/roles';
@@ -16,9 +16,6 @@ import TodayPage from './TodayPage';
  * Against the mock backend at the mock clock's 2:20 PM: Badminton Court 1 at 2 PM has 3 of 4
  * players (game started 20 min ago, so No-show is allowed), and a seeded no-show at 1 PM.
  */
-// Multi-step flows against the mock backend; give them room when the whole suite runs in parallel.
-vi.setConfig({ testTimeout: 20_000 });
-configure({ asyncUtilTimeout: 4_000 });
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());

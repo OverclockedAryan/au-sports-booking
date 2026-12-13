@@ -18,8 +18,8 @@ import DetailsPage from './DetailsPage';
 import { loadDetailsDraft } from './draft';
 
 const PROGRAMS: Program[] = [
-  { id: 1, name: 'BTech', duration_years: 4 },
-  { id: 4, name: 'BBA', duration_years: 4 },
+  { id: 1, name: 'BTech' },
+  { id: 4, name: 'BBA' },
 ];
 
 const NEW_STUDENT = makeMe({
@@ -66,6 +66,11 @@ describe('DetailsPage (S02)', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: 'Tell us about your course' }),
     ).toBeInTheDocument();
+    // ADR-012: the programme no longer decides how long access lasts.
+    expect(
+      screen.getByText('Sports office staff check this against your ID card.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/how long your access lasts/)).not.toBeInTheDocument();
     expect(screen.getByText('Tanvi Kapoor')).toBeInTheDocument();
     expect(screen.getByText('tanvi.kapoor@ahduni.edu.in')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
@@ -108,7 +113,7 @@ describe('DetailsPage (S02)', () => {
     renderDetails(
       makeMe({
         verification_status: 'EXPIRED',
-        program: { id: 4, name: 'BBA', duration_years: 4 },
+        program: { id: 4, name: 'BBA' },
         admission_year: 2022,
       }),
     );
@@ -186,7 +191,7 @@ describe('DetailsPage (S02)', () => {
     renderDetails(
       makeMe({
         verification_status: 'REVOKED',
-        program: { id: 9, name: 'Closed programme', duration_years: 4 },
+        program: { id: 9, name: 'Closed programme' },
         admission_year: 2024,
       }),
     );

@@ -318,12 +318,9 @@ export const previewSportDeactivation = (sportId: number) =>
 export const listAdminPrograms = (opts?: RequestOpts) =>
   apiFetch<Program[]>('/admin/programs', opts);
 
-/** [SA] `POST /admin/programs` */
-export const createProgram = (input: {
-  name: string;
-  duration_years: number;
-  is_active?: boolean;
-}) => apiFetch<Program>('/admin/programs', { method: 'POST', body: input });
+/** [SA] `POST /admin/programs` — a name only (no programme length, ADR-012). */
+export const createProgram = (input: { name: string; is_active?: boolean }) =>
+  apiFetch<Program>('/admin/programs', { method: 'POST', body: input });
 
 /** [SA] `PATCH /admin/programs/{id}` */
 export const updateProgram = (programId: number, input: Partial<Omit<Program, 'id'>>) =>

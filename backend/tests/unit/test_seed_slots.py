@@ -131,3 +131,86 @@ def test_hours_without_a_usable_slot_give_none() -> None:
     )
 
     assert times is None
+
+
+# --- IST midnight and odd hours -------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        # 00:00:00 IST: the day has just begun, so today's first slots, yesterday's last.
+        (
+            _at(DAY, 0),
+            (_slot(DAY, 8), _slot(DAY, 9), False, _slot(YESTERDAY, 19), _slot(YESTERDAY, 19)),
+        ),
+        # The same instant written in UTC (18:30 UTC the evening before).
+        (
+            datetime(2026, 12, 13, 18, 30, tzinfo=UTC),
+            (_slot(DAY, 8), _slot(DAY, 9), False, _slot(YESTERDAY, 19), _slot(YESTERDAY, 19)),
+        ),
+        # One second before midnight IST is still DAY: the upcoming slots are tomorrow's.
+        (
+            datetime(2026, 12, 14, 23, 59, 59, tzinfo=IST),
+            (_slot(TOMORROW, 8), _slot(TOMORROW, 9), True, _slot(DAY, 19), _slot(DAY, 19)),
+        ),
+        (
+            datetime(2026, 12, 14, 18, 29, 59, tzinfo=UTC),
+            (_slot(TOMORROW, 8), _slot(TOMORROW, 9), True, _slot(DAY, 19), _slot(DAY, 19)),
+        ),
+    ],
+)
+def test_slots_around_ist_midnight(
+    now: datetime, expected: tuple[Slot, Slot, bool, Slot, Slot]
+) -> None:
+    assert _plan(now) == expected
+
+
+def test_a_utc_date_that_differs_from_the_ist_date_uses_the_ist_one() -> None:
+    # 20:00 UTC on the 13th is 01:30 IST on the 14th.
+    times = _times(datetime(2026, 12, 13, 20, 0, tzinfo=UTC))
+
+    assert times is not None
+    assert times.today == DAY
+    assert times.upcoming_day == DAY
+
+
+@pytest.mark.parametrize(
+    ("opening", "closing", "slot_mins", "cutoff", "expected_starts"),
+    [
+        # Exactly one slot fits the whole day.
+        (time(0, 0), time(23, 59), 1439, 15, [time(0, 0)]),
+        # A final slot of exactly the walk-in cutoff is kept.
+        (time(8, 0), time(9, 15), 60, 15, [time(8, 0), time(9, 0)]),
+        # One minute short of the cutoff is dropped.
+        (time(8, 0), time(9, 14), 60, 15, [time(8, 0)]),
+        # A cutoff of 0 keeps any remainder.
+        (time(8, 0), time(9, 1), 60, 0, [time(8, 0), time(9, 0)]),
+        # A slot longer than the opening hours still gives one (short) slot if long enough.
+        (time(8, 0), time(8, 30), 60, 15, [time(8, 0)]),
+    ],
+)
+def test_day_slots_edges(
+    opening: time, closing: time, slot_mins: int, cutoff: int, expected_starts: list[time]
+) -> None:
+    slots = day_slots(
+        DAY, opening=opening, closing=closing, slot_mins=slot_mins, walk_in_cutoff_mins=cutoff
+    )
+
+    assert [slot.start.timetz().replace(tzinfo=None) for slot in slots] == expected_starts
+    assert all(slot.start.tzinfo is IST and slot.end.tzinfo is IST for slot in slots)
+    assert all(slot.start < slot.end for slot in slots)
+    assert all(slot.end <= datetime.combine(DAY, closing, tzinfo=IST) for slot in slots)
+
+
+@pytest.mark.parametrize("slot_mins", [0, -60])
+def test_plan_refuses_a_slot_length_that_is_not_positive(slot_mins: int) -> None:
+    with pytest.raises(ValueError, match="positive"):
+        plan_seed_times(
+            _at(DAY, 14, 20),
+            opening=time(8, 0),
+            closing=time(20, 0),
+            slot_mins=slot_mins,
+            walk_in_cutoff_mins=15,
+            no_show_after_mins=10,
+        )

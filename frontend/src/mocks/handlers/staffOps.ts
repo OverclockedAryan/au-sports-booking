@@ -188,6 +188,13 @@ function cancelStudentBookings(
   ).bookings;
 }
 
+/** The approver saw other photos than the ones on file now (compared as instants, as the API does). */
+function photosChanged(student: DbUser, seen: string | null | undefined): boolean {
+  if (seen === undefined || seen === null) return false;
+  const current = student.id_card_uploaded_at;
+  return current === null || Date.parse(current) !== Date.parse(seen);
+}
+
 function approveStudent(student: DbUser, until: string, actor: DbUser): void {
   const before = {
     verification_status: student.verification_status,
@@ -216,6 +223,30 @@ function approveStudent(student: DbUser, until: string, actor: DbUser): void {
 
 const notAStudent = () => apiError(404, 'NOT_FOUND', 'Student not found.');
 const invalid = (message: string) => apiError(422, 'VALIDATION_ERROR', message);
+
+/** A real calendar day written `YYYY-MM-DD` (not 2027-02-30 or 2027-13-01), as Pydantic's `date`. */
+function isRealDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !DATE_RE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
+/**
+ * A typed `verified_until` must be a real date (else `422 VALIDATION_ERROR`, as the API's body
+ * parsing does) from today to 10 years ahead, else `400 VERIFICATION_EXPIRY_REQUIRED` (#148: the
+ * code now only means "picked date out of range").
+ */
+function expiryOutOfRange(until: unknown): Response | null {
+  if (!isRealDate(until)) return invalid('Use a YYYY-MM-DD date.');
+  const today = mockToday();
+  const latest = `${Number(today.slice(0, 4)) + 10}${today.slice(4)}`;
+  if (until >= today && until <= latest) return null;
+  return apiError(
+    400,
+    'VERIFICATION_EXPIRY_REQUIRED',
+    'Pick an expiry date from today to 10 years ahead.',
+  );
+}
 
 /* ───────────────────────────── Handlers ───────────────────────────── */
 
@@ -498,30 +529,79 @@ export const staffOpsHandlers = [
     });
   }),
 
-  /** [ID approvers] Approve several students at once. */
+  /**
+   * [ID approvers] Approve several students at once (#41): 1-100 students, each once, each with
+   * the required `expected_id_card_uploaded_at` (else 422). Partial success is a normal 200.
+   */
   http.post(api('/admin/users/bulk-approve'), async ({ request }) => {
     const csrf = checkCsrf(request);
     if (csrf) return csrf;
     const user = requireStaff('review_ids');
     if (user instanceof Response) return user;
     const body = await readJson<Partial<BulkApproveInput>>(request);
-    if (!Array.isArray(body.user_ids)) return invalid('Pick at least one student.');
-    const override = body.verified_until ?? null;
-    if (override !== null && (!DATE_RE.test(override) || override < mockToday())) {
-      return invalid('The end date must be today or later.');
+    if (!Array.isArray(body.students) || body.students.length === 0) {
+      return invalid('Pick at least one student.');
     }
-    const result: BulkApproveResult = { approved: [], needs_verified_until: [] };
-    for (const id of body.user_ids) {
+    if (body.students.length > 100) return invalid('Approve at most 100 students at once.');
+    // As the API's request model: every entry is an object with a string user_id.
+    if (
+      body.students.some(
+        (s: unknown) =>
+          typeof s !== 'object' ||
+          s === null ||
+          typeof (s as { user_id?: unknown }).user_id !== 'string',
+      )
+    ) {
+      return invalid('Pick at least one student.');
+    }
+    if (new Set(body.students.map((s) => s.user_id)).size !== body.students.length) {
+      return invalid('List each student only once.');
+    }
+    if (
+      body.students.some(
+        (s) =>
+          typeof s.expected_id_card_uploaded_at !== 'string' ||
+          Number.isNaN(Date.parse(s.expected_id_card_uploaded_at)),
+      )
+    ) {
+      return invalid('Send the upload time of the photos you looked at for each student.');
+    }
+    const override = body.verified_until ?? null;
+    const outOfRange = override === null ? null : expiryOutOfRange(override);
+    if (outOfRange) return outOfRange;
+    // ADR-012: everyone gets approval date + verification_validity_months unless overridden.
+    const until = override ?? proposedVerifiedUntil().date;
+    const source = override === null ? 'validity_months' : 'manual';
+    const result: BulkApproveResult = { approved: [], skipped: [], approved_count: 0 };
+    // Each student is checked on their own, in request order: one never blocks the others.
+    for (const { user_id: id, expected_id_card_uploaded_at: seen } of body.students) {
       const student = findStudent(id);
-      if (!student?.onboarding_complete || student.verification_status === 'APPROVED') continue;
-      const until = override ?? proposedVerifiedUntil().date;
-      if (!until) {
-        result.needs_verified_until.push(student.id);
+      if (!student) {
+        result.skipped.push({ id, reason: 'NOT_FOUND' });
+        continue;
+      }
+      // Already approved, rejected or expired: REVOKED / EXPIRED are approved one at a time.
+      if (effectiveStatus(student) !== 'PENDING') {
+        result.skipped.push({ id, reason: 'NOT_PENDING' });
+        continue;
+      }
+      if (photosChanged(student, seen)) {
+        result.skipped.push({ id, reason: 'PHOTOS_CHANGED' });
+        continue;
+      }
+      if (!student.onboarding_complete) {
+        result.skipped.push({ id, reason: 'INCOMPLETE' });
         continue;
       }
       approveStudent(student, until, user);
-      result.approved.push(student.id);
+      result.approved.push({
+        id: student.id,
+        full_name: student.full_name,
+        verified_until: until,
+        source,
+      });
     }
+    result.approved_count = result.approved.length;
     return HttpResponse.json(result);
   }),
 
@@ -544,6 +624,7 @@ export const staffOpsHandlers = [
       reason_code?: RejectionCode | null;
       reason?: string | null;
       expected_status?: VerificationStatus | null;
+      expected_id_card_uploaded_at?: string | null;
     }>(request);
 
     // A stale click is 409, always against the effective status (an approval past
@@ -559,30 +640,22 @@ export const staffOpsHandlers = [
 
     if (body.status === 'APPROVED') {
       if (current === 'APPROVED') return stale();
+      if (photosChanged(student, body.expected_id_card_uploaded_at)) {
+        return apiError(
+          409,
+          'ID_PHOTOS_CHANGED',
+          'This student has sent new photos since you opened them. Please look again.',
+        );
+      }
       if (!student.onboarding_complete) {
         return apiError(400, 'INVALID_ONBOARDING', "This student hasn't sent ID photos yet.");
       }
-      // backend resolve_verified_until: a picked date must be today .. today + 10 years; with no
-      // date and no rule (verification_validity_months unset) there is nothing to store.
+      // backend resolve_verified_until (#148): a picked date must be today .. today + 10 years;
+      // without one, the approval stores today + verification_validity_months.
       const picked = body.verified_until ?? null;
-      if (picked !== null && !DATE_RE.test(picked)) return invalid('Use a YYYY-MM-DD date.');
-      const today = mockToday();
-      const tenYears = `${Number(today.slice(0, 4)) + 10}${today.slice(4)}`;
-      if (picked !== null && (picked < today || picked > tenYears)) {
-        return apiError(
-          400,
-          'VERIFICATION_EXPIRY_REQUIRED',
-          'Pick an expiry date from today onwards.',
-        );
-      }
+      const outOfRange = picked === null ? null : expiryOutOfRange(picked);
+      if (outOfRange) return outOfRange;
       const until = picked ?? proposedVerifiedUntil().date;
-      if (!until) {
-        return apiError(
-          400,
-          'VERIFICATION_EXPIRY_REQUIRED',
-          'No expiry rule is set yet — enter an expiry date.',
-        );
-      }
       approveStudent(student, until, user);
       return HttpResponse.json(toAdminStudent(student));
     }

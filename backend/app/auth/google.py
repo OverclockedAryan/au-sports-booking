@@ -214,13 +214,20 @@ class GoogleIdTokenVerifier:
             )
         except google_exceptions.TransportError as exc:
             raise GoogleUnavailableError("Google's certificates could not be fetched.") from exc
-        except (google_exceptions.GoogleAuthError, ValueError, KeyError, jwt.PyJWTError):
+        except (
+            google_exceptions.GoogleAuthError,
+            ValueError,
+            KeyError,
+            TypeError,
+            jwt.PyJWTError,
+        ):
             # The certificates were already checked by _CertsRequest, so what is left is the
             # token. GoogleAuthError: wrong issuer or another verification failure. ValueError
             # (incl. google-auth's MalformedError/InvalidValue): bad signature, audience, times
             # or format, or a key type that does not fit the token's "alg". KeyError: no "iss".
-            # PyJWTError: the JWK certificate format. Google's messages can quote the token, so
-            # they are dropped, not chained.
+            # TypeError: an "iat" or "exp" that is not a number (google-auth does arithmetic on
+            # it). PyJWTError: the JWK certificate format. Google's messages can quote the
+            # token, so they are dropped, not chained.
             raise InvalidGoogleTokenError("The Google ID token is not valid.") from None
         return cast(Mapping[str, Any], claims)
 

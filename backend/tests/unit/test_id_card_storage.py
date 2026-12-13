@@ -186,3 +186,87 @@ def test_write_new_file_rejects_invalid_paths_before_touching_the_disk(
     with pytest.raises(ValueError, match="Not a valid ID card path"):
         write_new_file(rel_path, root, b"photo")
     assert not root.exists()
+
+
+# --- More hostile paths -----------------------------------------------------------------------
+
+HOSTILE_PATHS = [
+    f"\u0663f/{TOKEN}.webp",  # Arabic-Indic digit three
+    f"\uff13f/{TOKEN}.webp",  # fullwidth digit three
+    f"3f/{TOKEN[:-1]}\u0435.webp",  # Cyrillic e
+    f"3f/{TOKEN}.web\u0440",  # Cyrillic er
+    f"3f/{TOKEN}\u200b.webp",  # zero-width space
+    f"3f\u2215{TOKEN}.webp",  # division slash
+    f"3f/{TOKEN}.webp/",
+    f"3f/{TOKEN}.webp/..",
+    f"3f/{TOKEN}%2e%2e.webp",
+    f"..%2f{VALID}",
+    f"3f/{TOKEN}.webp\r",
+    f"\n{VALID}",
+    f"3f/{TOKEN}.webp" * 2,
+    "3f/" + "0" * 10_000 + ".webp",
+]
+
+
+@pytest.mark.parametrize("rel_path", HOSTILE_PATHS)
+def test_resolve_refuses_lookalike_and_encoded_paths(tmp_path: Path, rel_path: str) -> None:
+    assert not is_valid_relative_path(rel_path)
+    with pytest.raises(ValueError, match="Not a valid ID card path"):
+        resolve(rel_path, tmp_path)
+
+
+def test_new_paths_put_the_file_in_the_folder_named_by_its_first_two_digits() -> None:
+    for _ in range(50):
+        folder, name = new_relative_path().split("/")
+        assert name.startswith(folder)
+        assert len(name) == 32 + len(".webp")
+
+
+def test_resolve_accepts_a_folder_symlink_that_stays_inside_the_root(tmp_path: Path) -> None:
+    (tmp_path / "ab").mkdir()
+    _symlink(tmp_path / "3f", tmp_path / "ab", target_is_directory=True)
+
+    assert resolve(VALID, tmp_path) == tmp_path.resolve() / "ab" / f"{TOKEN}.webp"
+
+
+def test_a_symlink_loop_never_leads_outside_the_root(tmp_path: Path) -> None:
+    _symlink(tmp_path / "3f", tmp_path / "3f", target_is_directory=True)
+
+    try:
+        path = resolve(VALID, tmp_path)
+    except ValueError:
+        return
+    # Non-strict resolve() leaves the loop in place: still under the root, and unreadable.
+    assert path.is_relative_to(tmp_path.resolve())
+    with pytest.raises(OSError):
+        path.open("rb")
+
+
+def test_write_new_file_removes_a_partly_written_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_fdopen = os.fdopen
+
+    class _FullDisk:
+        def __init__(self, fd: int, mode: str) -> None:
+            self._file = real_fdopen(fd, mode)
+
+        def __enter__(self) -> "_FullDisk":
+            return self
+
+        def __exit__(self, *_exc: object) -> None:
+            self._file.close()
+
+        def write(self, data: bytes) -> int:
+            self._file.write(data[:3])
+            raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(
+        "app.storage.id_cards.os.fdopen",
+        lambda fd, mode="r", *a, **k: _FullDisk(fd, mode) if "w" in mode else real_fdopen(fd, mode),
+    )
+
+    with pytest.raises(OSError, match="No space"):
+        write_new_file(VALID, tmp_path, b"webp-bytes")
+
+    assert not (tmp_path / "3f" / f"{TOKEN}.webp").exists()

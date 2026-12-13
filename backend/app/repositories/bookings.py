@@ -19,10 +19,16 @@ from app.models.enums import BookingStatus
 
 
 def _confirmed_overlapping(venue_id: int, start: datetime, end: datetime) -> ColumnElement[bool]:
-    """``CONFIRMED`` bookings on ``venue_id`` overlapping ``[start, end)``; aware datetimes only."""
+    """``CONFIRMED`` bookings on ``venue_id`` overlapping ``[start, end)``.
+
+    Aware datetimes and ``start < end`` only: an empty range overlaps nothing, but the plain
+    comparison would match every booking around that instant.
+    """
     for value in (start, end):
         if value.tzinfo is None or value.utcoffset() is None:
             raise ValueError("start and end must be timezone-aware datetimes.")
+    if start >= end:
+        raise ValueError("start must be before end.")
     return and_(
         Booking.venue_id == venue_id,
         Booking.status == BookingStatus.CONFIRMED,

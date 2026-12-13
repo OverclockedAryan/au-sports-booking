@@ -6,6 +6,7 @@ from typing import Any
 
 import pytest
 
+from app.core.settings_defaults import SETTINGS_DEFAULTS
 from app.models.enums import AuditAction, AuditTarget
 from app.services import audit_summaries
 from app.services.audit_summaries import (
@@ -349,14 +350,37 @@ def test_a_whole_court_and_several_changes() -> None:
 
 def test_settings_words_are_plain_and_deduplicated() -> None:
     details = {
-        "before": {"academic_year_end_month": None, "academic_year_end_day": None},
-        "after": {"academic_year_end_month": 5, "academic_year_end_day": 31, "new_thing": 1},
+        "before": {"verification_validity_months": 6, "expiry_reminder_days": 30},
+        "after": {"verification_validity_months": 12, "expiry_reminder_days": 14, "new_thing": 1},
     }
 
     assert _summary(AuditAction.SETTINGS_UPDATED, details) == (
-        "Sonia Mehta changed booking rules: academic year end and new thing"
+        "Sonia Mehta changed booking rules: how long approval lasts, expiry reminder and new thing"
     )
     assert _summary(AuditAction.SETTINGS_UPDATED, {}) == "Sonia Mehta changed booking rules"
+
+
+def test_settings_words_cover_exactly_the_current_settings() -> None:
+    # One plain word per system_settings column of today's schema (migration 0012 dropped the
+    # academic-year-end pair; ADR-012), so a new setting cannot slip in unnamed.
+    assert set(audit_summaries.SETTING_WORDS) == set(SETTINGS_DEFAULTS)
+
+
+def test_a_key_of_a_removed_column_still_reads_plainly() -> None:
+    # Rows are immutable: an old SETTINGS_UPDATED / PROGRAM_UPDATED row can name a column that no
+    # longer exists. It still renders, in humanised words, without raising.
+    settings = {
+        "before": {"academic_year_end_month": None},
+        "after": {"academic_year_end_month": 5},
+    }
+    program = {"before": {"duration_years": 4}, "after": {"duration_years": 5}}
+
+    assert _summary(AuditAction.SETTINGS_UPDATED, settings) == (
+        "Sonia Mehta changed booking rules: academic year end month"
+    )
+    assert summarize(
+        AuditAction.PROGRAM_UPDATED.value, _context(AuditTarget.PROGRAM, PROGRAMME, program)
+    ) == ("Sonia Mehta changed the programme BTech's duration years")
 
 
 def test_a_deleted_staff_invitation() -> None:

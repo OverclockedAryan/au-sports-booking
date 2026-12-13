@@ -67,7 +67,8 @@ REJECTION_WORDS: Final[Mapping[str, str]] = {
     RejectionCode.OTHER: "other reason",
 }
 
-# ``system_settings`` columns in the words of the Booking rules page.
+# ``system_settings`` columns in the words of the Booking rules page (the keys of
+# ``SETTINGS_DEFAULTS``; a unit test keeps the two in step).
 SETTING_WORDS: Final[Mapping[str, str]] = {
     "opening_time": "opening time",
     "closing_time": "closing time",
@@ -84,8 +85,6 @@ SETTING_WORDS: Final[Mapping[str, str]] = {
     "no_show_after_mins": "no-show wait",
     "id_approver_roles": "who approves IDs",
     "verification_validity_months": "how long approval lasts",
-    "academic_year_end_month": "academic year end",
-    "academic_year_end_day": "academic year end",
     "expiry_reminder_days": "expiry reminder",
 }
 
@@ -101,8 +100,6 @@ SPORT_WORDS: Final[Mapping[str, str]] = {
     "daily_quota_override": "daily limit",
     "slot_duration_override": "booking length",
 }
-
-PROGRAM_WORDS: Final[Mapping[str, str]] = {"duration_years": "length"}
 
 # Keys of ``details.before`` / ``details.after`` that are context, not a changed field.
 _CONTEXT_KEYS: Final = frozenset({"effective_at"})
@@ -417,7 +414,8 @@ def _program_updated(ctx: SummaryContext) -> str:
         clauses.append(f"turned on the programme {name}")
     other = [key for key in ctx.changed_keys() if key not in {"name", "is_active"}]
     if other:
-        fields = _field_words(other, PROGRAM_WORDS)
+        # Programmes are names only (ADR-012), so any other key is shown as stored.
+        fields = _field_words(other, {})
         clauses.append(f"changed the programme {_possessive(name)} {fields}")
     return _sentence(ctx.actor, clauses, f"changed the programme {name}")
 

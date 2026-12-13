@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.request_id import get_request_id
-from app.db.jsonb import to_jsonb
+from app.db.jsonb import JSONValue, to_jsonb
 from app.models.audit_log import AuditLog
 from app.models.enums import AuditAction, AuditTarget
 from app.models.user import User
@@ -55,14 +55,28 @@ class AuditEntry:
     target_label: str | None = None
 
 
+def _same_json(left: JSONValue, right: JSONValue) -> bool:
+    """Equality as JSONB compares: ``true`` is not ``1`` (although ``True == 1`` in Python), while
+    ``1`` and ``1.0`` are the same number."""
+    if isinstance(left, bool) or isinstance(right, bool):
+        return type(left) is type(right) and left == right
+    if isinstance(left, dict) and isinstance(right, dict):
+        return left.keys() == right.keys() and all(_same_json(left[k], right[k]) for k in left)
+    if isinstance(left, list) and isinstance(right, list):
+        return len(left) == len(right) and all(
+            _same_json(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return left == right
+
+
 def changed_fields(
     before: Mapping[str, object], after: Mapping[str, object]
 ) -> tuple[dict[str, object], dict[str, object]]:
     """Return ``(before, after)`` limited to the keys whose value changed.
 
-    Values are compared as stored (enum members equal their value, ``UUID`` its string). A key
-    present on one side only appears on that side only. Returned values are the originals; the
-    JSON conversion happens in ``record_audit()``.
+    Values are compared as stored (enum members equal their value, ``UUID`` its string, and a
+    boolean never equals a number). A key present on one side only appears on that side only.
+    Returned values are the originals; the JSON conversion happens in ``record_audit()``.
     """
     old: dict[str, object] = {}
     new: dict[str, object] = {}
@@ -72,7 +86,7 @@ def changed_fields(
         if (
             old_value is not _MISSING
             and new_value is not _MISSING
-            and to_jsonb(old_value) == to_jsonb(new_value)
+            and _same_json(to_jsonb(old_value), to_jsonb(new_value))
         ):
             continue
         if old_value is not _MISSING:

@@ -57,6 +57,7 @@ class ErrorCode(StrEnum):
     ALREADY_STAFF = "ALREADY_STAFF"
     LAST_SUPER_ADMIN = "LAST_SUPER_ADMIN"
     INVALID_STATUS_TRANSITION = "INVALID_STATUS_TRANSITION"
+    ID_PHOTOS_CHANGED = "ID_PHOTOS_CHANGED"
     RATE_LIMITED = "RATE_LIMITED"
     # Framework-level codes (emitted by the exception handlers below).
     METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED"
@@ -93,6 +94,7 @@ ERROR_STATUS: Final[Mapping[ErrorCode, int]] = MappingProxyType(
         ErrorCode.ALREADY_STAFF: 409,
         ErrorCode.LAST_SUPER_ADMIN: 409,
         ErrorCode.INVALID_STATUS_TRANSITION: 409,
+        ErrorCode.ID_PHOTOS_CHANGED: 409,
         ErrorCode.RATE_LIMITED: 429,
         ErrorCode.METHOD_NOT_ALLOWED: 405,
         ErrorCode.VALIDATION_ERROR: 422,

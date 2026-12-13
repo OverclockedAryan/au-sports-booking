@@ -29,9 +29,12 @@ async def find_overlapping(
 
     Touching ranges do not overlap: a block ending at 17:00 does not cover a slot starting at
     17:00. ``exclude_ids`` leaves out blocks by id, e.g. the block or series being edited.
-    Ordered by court, then start time.
+    Ordered by court, then start time. Raises ``ValueError`` unless ``start < end``: an empty
+    range overlaps nothing (as in ``ex_admin_blocks_no_overlap``), and a reversed one is a bug.
     """
     _require_aware(start, end)
+    if start >= end:
+        raise ValueError("start must be before end.")
     stmt = (
         select(AdminBlock)
         .where(

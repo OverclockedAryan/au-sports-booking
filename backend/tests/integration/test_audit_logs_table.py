@@ -6,6 +6,7 @@ import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
+from typing import Any
 
 import pytest
 from alembic import command
@@ -341,3 +342,123 @@ async def test_downgrade_drops_the_tables_trigger_and_function(
         assert triggers == 0
     finally:
         await asyncio.to_thread(command.upgrade, cfg, "head")
+
+
+# --- Attacks --------------------------------------------------------------------------------
+
+
+async def test_a_nul_character_in_details_is_refused_before_the_flush(
+    db_session: AsyncSession,
+) -> None:
+    # JSONB cannot hold U+0000: at flush asyncpg would fail with SQLSTATE 22P05 and abort the
+    # caller's whole transaction. The repository refuses it first and adds nothing.
+    staff = await _add_staff(db_session)
+
+    with pytest.raises(ValueError, match="NUL"):
+        await add_audit_log(
+            db_session,
+            actor_id=staff.id,
+            action=AuditAction.BLOCK_CREATED,
+            target_type=AuditTarget.ADMIN_BLOCK,
+            target_id=uuid.uuid4(),
+            after={"reason": "WSP\x00"},
+        )
+
+    # The transaction is still usable and nothing was written.
+    assert (await db_session.scalar(select(AuditLog.id).limit(1))) is None
+    assert len(db_session.new) == 0
+
+
+@pytest.mark.parametrize(
+    "details",
+    [
+        {"reason": "\u202eRTL override \u0007 bell \U0001f3f8 emoji"},
+        {"deep": [[[[[[[[[[{"level": 10}]]]]]]]]]]},
+        {"reason": "x" * 100_000},
+        {"quote": "'; DROP TABLE audit_logs; --"},
+    ],
+)
+async def test_odd_details_round_trip_unchanged(
+    db_session: AsyncSession, details: dict[str, Any]
+) -> None:
+    staff = await _add_staff(db_session)
+
+    entry = await add_audit_log(
+        db_session,
+        actor_id=staff.id,
+        action=AuditAction.SETTINGS_UPDATED,
+        target_type=AuditTarget.SYSTEM_SETTINGS,
+        target_id=1,
+        **details,
+    )
+
+    assert await _stored_details(db_session, entry.id) == details
+    assert (await db_session.scalar(text("SELECT count(*) FROM audit_logs"))) == 1
+
+
+async def test_a_target_id_longer_than_64_characters_is_rejected(
+    db_session: AsyncSession,
+) -> None:
+    staff = await _add_staff(db_session)
+
+    with pytest.raises(DBAPIError) as excinfo:
+        await add_audit_log(
+            db_session,
+            actor_id=staff.id,
+            action=AuditAction.SPORT_UPDATED,
+            target_type=AuditTarget.SPORT,
+            target_id="9" * 65,
+        )
+    await db_session.rollback()
+    # string_data_right_truncation: VARCHAR(64) is never silently cut.
+    assert getattr(excinfo.value.orig, "sqlstate", None) == "22001"
+
+
+async def test_an_unknown_actor_is_rejected(db_session: AsyncSession) -> None:
+    async with expect_violation(db_session, "fk_audit_logs_actor_id_users"):
+        await add_audit_log(
+            db_session,
+            actor_id=uuid.uuid4(),
+            action=AuditAction.SPORT_UPDATED,
+            target_type=AuditTarget.SPORT,
+            target_id=1,
+        )
+
+
+async def test_update_that_changes_nothing_is_still_rejected(db_session: AsyncSession) -> None:
+    entry_id = (await _committed_entry(db_session)).id
+
+    async with expect_append_only(db_session):
+        await db_session.execute(
+            text("UPDATE audit_logs SET details = details WHERE id = :id"), {"id": entry_id}
+        )
+
+
+async def test_delete_of_no_rows_is_harmless(db_session: AsyncSession) -> None:
+    # A row trigger fires per row, so a DELETE that matches nothing succeeds and removes nothing.
+    entry = await _committed_entry(db_session)
+
+    result = await db_session.execute(
+        text("DELETE FROM audit_logs WHERE id = :id"), {"id": uuid.uuid4()}
+    )
+
+    assert result.rowcount == 0  # type: ignore[attr-defined]
+    assert (await db_session.scalar(text("SELECT count(*) FROM audit_logs"))) == 1
+    assert await _stored_details(db_session, entry.id) == ORIGINAL_DETAILS
+
+
+async def test_insert_on_conflict_do_update_cannot_rewrite_a_row(
+    db_session: AsyncSession,
+) -> None:
+    entry_id = (await _committed_entry(db_session)).id
+
+    async with expect_append_only(db_session):
+        await db_session.execute(
+            text(
+                "INSERT INTO audit_logs (id, action_type, target_type, target_id) "
+                "VALUES (:id, 'X', 'venue', '3') "
+                "ON CONFLICT (id) DO UPDATE SET details = '{\"tampered\": true}'"
+            ),
+            {"id": entry_id},
+        )
+    assert await _stored_details(db_session, entry_id) == ORIGINAL_DETAILS

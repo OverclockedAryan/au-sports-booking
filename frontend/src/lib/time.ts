@@ -65,6 +65,19 @@ export function addDays(date: string, days: number): string {
   return d.toISOString().slice(0, 10);
 }
 
+/**
+ * `YYYY-MM-DD` plus whole calendar months, clamped to the month's last day (31 Aug + 6 = 28 Feb,
+ * 29 Feb in a leap year): the rule the API uses for `verified_until` (ADR-012).
+ */
+export function addMonths(date: string, months: number): string {
+  const [year, month, day] = date.split('-').map(Number);
+  const index = month - 1 + months;
+  const y = year + Math.floor(index / 12);
+  const m = (((index % 12) + 12) % 12) + 1;
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return `${y}-${pad(m)}-${pad(Math.min(day, lastDay))}`;
+}
+
 export function addMinutes(value: DateInput, minutes: number): Date {
   return new Date(toDate(value).getTime() + minutes * MINUTE_MS);
 }
