@@ -3,8 +3,8 @@
 set -euo pipefail
 
 file="${1:?usage: validate-trivyignore.sh <file>}"
-today="$(TZ=Asia/Kolkata date +%F)"
-latest_expiry="$(date -d "$today + 3 months" +%F)"
+today_utc="$(date -u +%F)"
+latest_expiry="$(date -u -d "$today_utc + 3 months" +%F)"
 status=0
 comment=""
 declare -A seen=()
@@ -49,8 +49,9 @@ while IFS= read -r line || [[ -n "$line" ]]; do
     status=1
     continue
   fi
-  if [[ "$expiry" < "$today" ]]; then
-    echo "::error file=$file::Trivy exception $id expired on $expiry" >&2
+  # Trivy interprets exp as midnight UTC at the start of the date, so the date itself is expired.
+  if [[ "$expiry" < "$today_utc" || "$expiry" == "$today_utc" ]]; then
+    echo "::error file=$file::Trivy exception $id expired on or before $today_utc (UTC)" >&2
     status=1
   elif [[ "$expiry" > "$latest_expiry" ]]; then
     echo "::error file=$file::Trivy exception $id expires more than 3 months ahead (latest: $latest_expiry)" >&2

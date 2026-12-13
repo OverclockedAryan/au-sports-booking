@@ -10,6 +10,10 @@ today="$(TZ=Asia/Kolkata date +%F)"
 latest="$(date -d "$today + 3 months" +%F)"
 yesterday="$(date -d "$today - 1 day" +%F)"
 too_far="$(date -d "$today + 4 months" +%F)"
+today_utc="$(date -u +%F)"
+latest_trivy="$(date -u -d "$today_utc + 3 months" +%F)"
+yesterday_utc="$(date -u -d "$today_utc - 1 day" +%F)"
+too_far_trivy="$(date -u -d "$today_utc + 4 months" +%F)"
 
 fail() {
   echo "FAIL: $*" >&2
@@ -45,7 +49,7 @@ expect_trivy_success() {
 }
 
 expect_trivy_crlf_success() {
-  printf '# Windows line endings are accepted\r\nCVE-2026-12345 exp:%s\r\n' "$latest" \
+  printf '# Windows line endings are accepted\r\nCVE-2026-12345 exp:%s\r\n' "$latest_trivy" \
     > "$tmp/trivyignore"
   bash "$script_dir/validate-trivyignore.sh" "$tmp/trivyignore" \
     || fail "valid CRLF Trivy exception was rejected"
@@ -86,28 +90,30 @@ GHSA-bbbb-cccc-dddd $too_far invalid mixed list"
 
 # Image exceptions: comments, CRLF, expiry boundaries, syntax, and duplicate IDs.
 expect_trivy_success "# image reason checked by devops
-CVE-2026-12345 exp:$latest"
+CVE-2026-12345 exp:$latest_trivy"
 expect_trivy_crlf_success
 expect_trivy_success "# comments only
 # are safe without active exceptions"
 expect_trivy_failure "# image reason
-CVE-2026-12345 exp:$too_far"
+CVE-2026-12345 exp:$today_utc"
 expect_trivy_failure "# image reason
-CVE-2026-12345 exp:$yesterday"
+CVE-2026-12345 exp:$yesterday_utc"
+expect_trivy_failure "# image reason
+CVE-2026-12345 exp:$too_far_trivy"
 expect_trivy_failure "# image reason
 CVE-2026-12345 exp:2027-02-31"
-printf '%s\n%s\n' '#   ' "CVE-2026-12345 exp:$latest" > "$tmp/trivyignore"
+printf '%s\n%s\n' '#   ' "CVE-2026-12345 exp:$latest_trivy" > "$tmp/trivyignore"
 if bash "$script_dir/validate-trivyignore.sh" "$tmp/trivyignore" \
   > "$tmp/output" 2> "$tmp/error"; then
   fail "whitespace-only Trivy reason was accepted"
 fi
-expect_trivy_failure "CVE-2026-12345 exp:$latest"
+expect_trivy_failure "CVE-2026-12345 exp:$latest_trivy"
 expect_trivy_failure "# image reason
 CVE-2026-12345"
 expect_trivy_failure "# first reason
-CVE-2026-12345 exp:$latest
+CVE-2026-12345 exp:$latest_trivy
 # duplicate reason
-CVE-2026-12345 exp:$latest"
+CVE-2026-12345 exp:$latest_trivy"
 
 # pnpm's permanent audit ignore configuration must stay out of workspace YAML.
 for key in 'audit:' '  audit:' 'audit :' "'audit':" '"auditConfig" :'; do

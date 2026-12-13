@@ -3,7 +3,8 @@
 # Only for a fixable HIGH or CRITICAL finding we cannot take yet (for example the fixed base image
 # breaks something) or one that cannot affect us. Every entry needs:
 #   - a comment line directly above it: what it is, why it is accepted, who checked it and when;
-#   - an expiry, `exp:YYYY-MM-DD`, at most 3 months ahead. From that date Trivy reports it again.
+#   - an expiry, `exp:YYYY-MM-DD`, at most 3 months ahead. Trivy reports it again from 00:00 UTC
+#     on that date, so the validator rejects the current UTC date as already expired.
 # The images job fails on an entry without `exp:`. Example (not active):
 #
 #   # libexample in python:3.13-slim-bookworm: only reachable through X, which the api never calls.
