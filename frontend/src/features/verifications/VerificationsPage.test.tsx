@@ -2,21 +2,22 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http } from 'msw';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addDays } from '@/lib/time';
+import type { BulkApproveInput } from '@/lib/api/types';
+import { addDays, formatShortDate } from '@/lib/time';
 import { mockToday } from '@/mocks/clock';
 import { db, resetDb } from '@/mocks/db';
 import { server } from '@/mocks/node';
 import { PERSONAS, setPersonaId, type PersonaId } from '@/mocks/personas';
-import { findUser, toMe } from '@/mocks/rules';
+import { addMonths, findUser, toMe } from '@/mocks/rules';
 import { api, apiError, ensureMockCsrfCookie } from '@/mocks/utils';
 import { createTestQueryClient, makeSession, renderRoutes } from '@/test/utils';
 import VerificationsPage from './VerificationsPage';
 
 /*
  * Mock backend: 7 students waiting, oldest first (Riya Shah 49 h, Meera Vora 30 h, Diya Joshi …).
- * Expiry rules are "Not set yet", so approving needs a date.
+ * Approved access lasts 6 months (ADR-012), so approving needs no date.
  */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => {
@@ -103,30 +104,45 @@ describe('ID checks — desktop review (AD03)', () => {
     expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
   });
 
-  it('keyboard: A asks for an end date while none is set, then approves and opens the next', async () => {
+  it('keyboard: A approves for the usual 6 months and opens the next', async () => {
     setViewport(1440);
     const user = renderIdChecks();
     expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
-    expect(screen.getByText('Not set yet')).toBeInTheDocument();
+    const sixMonths = addMonths(mockToday(), 6);
+    expect(screen.getByText('If approved, access lasts until')).toBeInTheDocument();
+    expect(screen.getByText(formatShortDate(sixMonths))).toBeInTheDocument();
+    expect(await screen.findByText('(6 months from today)')).toBeInTheDocument();
+    expect(screen.queryByText('Not set yet')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText(/Access lasts until/)).not.toBeInTheDocument();
 
     await user.keyboard('a');
-    expect(
-      screen.getByText('Pick the date until which this student can book.'),
-    ).toBeInTheDocument();
-    const until = addDays(mockToday(), 180);
+
+    expect(await screen.findByText('Approved. Riya will get an email.')).toBeInTheDocument();
+    expect(findUser('u-riya')).toMatchObject({
+      verification_status: 'APPROVED',
+      verified_until: sixMonths,
+    });
+    expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
+
+    await user.keyboard('{ArrowRight}');
+    expect(await reviewHeading('Diya Joshi')).toBeInTheDocument();
+  });
+
+  it('lets the approver pick a different last day for one student', async () => {
+    setViewport(1440);
+    const user = renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Change' }));
+    const until = addDays(mockToday(), 45);
     fireEvent.change(screen.getByLabelText(/Access lasts until/), { target: { value: until } });
-    (document.activeElement as HTMLElement).blur();
-    await user.keyboard('a');
+    expect(screen.getByText('(you picked this)')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Approve ID' }));
 
     expect(await screen.findByText('Approved. Riya will get an email.')).toBeInTheDocument();
     expect(findUser('u-riya')).toMatchObject({
       verification_status: 'APPROVED',
       verified_until: until,
     });
-    expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
-
-    await user.keyboard('{ArrowRight}');
-    expect(await reviewHeading('Diya Joshi')).toBeInTheDocument();
   });
 
   it('refuses to approve photos the student replaced after they were opened, and stays on them', async () => {
@@ -136,10 +152,6 @@ describe('ID checks — desktop review (AD03)', () => {
     // Riya re-uploads while the approver is looking at the old photos.
     findUser('u-riya')!.id_card_uploaded_at = new Date().toISOString();
 
-    fireEvent.change(screen.getByLabelText(/Access lasts until/), {
-      target: { value: addDays(mockToday(), 180) },
-    });
-    (document.activeElement as HTMLElement).blur();
     await user.keyboard('a');
 
     expect(
@@ -155,7 +167,6 @@ describe('ID checks — desktop review (AD03)', () => {
 describe('ID checks — approve with and without a date', () => {
   it('approves without sending a date when the server proposes one, and says who gets the email', async () => {
     setViewport(1440);
-    db.settings.verification_validity_months = 6;
     let body: Record<string, unknown> | null = null;
     server.use(
       http.patch(api('/admin/users/:id/status'), async ({ request }) => {
@@ -165,7 +176,7 @@ describe('ID checks — approve with and without a date', () => {
     );
     const user = renderIdChecks();
     expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
-    expect(screen.getByText(/from the re-check period/)).toBeInTheDocument();
+    expect(await screen.findByText('(6 months from today)')).toBeInTheDocument();
     await user.keyboard('a');
     expect(await screen.findByText('Approved. Riya will get an email.')).toBeInTheDocument();
     // The proposed date is the server's to apply; the stale-click and new-photos guards are
@@ -183,9 +194,8 @@ describe('ID checks — approve with and without a date', () => {
     expect(await reviewHeading('Meera Vora')).toBeInTheDocument();
   });
 
-  it('shows the required date field when the API answers VERIFICATION_EXPIRY_REQUIRED', async () => {
+  it('opens the date field with the error when the API answers VERIFICATION_EXPIRY_REQUIRED', async () => {
     setViewport(1440);
-    db.settings.verification_validity_months = 6; // the UI believes a date is proposed
     server.use(
       http.patch(api('/admin/users/:id/status'), () =>
         apiError(400, 'VERIFICATION_EXPIRY_REQUIRED', 'Pick the date.'),
@@ -197,7 +207,7 @@ describe('ID checks — approve with and without a date', () => {
     const field = await screen.findByLabelText(/Access lasts until/);
     expect(field).toHaveFocus();
     expect(
-      screen.getByText('Pick the date until which this student can book.'),
+      screen.getByText('Pick an expiry date from today to 10 years ahead.'),
     ).toBeInTheDocument();
   });
 
@@ -260,7 +270,6 @@ describe('ID checks — a quick double approve or reject', () => {
 
   it('A pressed twice before the page updates approves once and opens the very next student', async () => {
     setViewport(1440);
-    db.settings.verification_validity_months = 6;
     const calls = countStatusPatches();
     renderIdChecks();
     expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
@@ -331,7 +340,6 @@ describe('ID checks — a long waiting queue (more than one page)', () => {
   it('opens the last page that still has students once page 2 is emptied', async () => {
     setViewport(1440);
     seedLongQueue();
-    db.settings.verification_validity_months = 6;
     renderIdChecks();
     expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
     fireEvent.click(
@@ -411,7 +419,6 @@ describe('ID checks — a long waiting queue (more than one page)', () => {
 describe('ID checks — attacks that must hold', () => {
   it('a real stale click (approved elsewhere, list not refreshed yet) says so once and opens the next', async () => {
     setViewport(1440);
-    db.settings.verification_validity_months = 6;
     const user = renderIdChecks();
     expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
     // Another approver approves Riya; this page still shows her.
@@ -431,18 +438,29 @@ describe('ID checks — attacks that must hold', () => {
     expect(findUser('u-riya')!.verified_until).toBe(addDays(mockToday(), 30));
   });
 
-  it('a past end date comes back as the date-field error, not a generic toast', async () => {
+  it('a past or too-far end date comes back as the date-field error, not a generic toast', async () => {
     setViewport(1440);
     const user = renderIdChecks();
     expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Change' }));
     fireEvent.change(screen.getByLabelText(/Access lasts until/), {
       target: { value: addDays(mockToday(), -1) },
     });
     await user.click(screen.getByRole('button', { name: 'Approve ID' }));
     expect(
-      await screen.findByText('Pick the date until which this student can book.'),
+      await screen.findByText('Pick an expiry date from today to 10 years ahead.'),
     ).toBeInTheDocument();
     expect(screen.getByLabelText(/Access lasts until/)).toHaveFocus();
+    expect(findUser('u-riya')!.verification_status).toBe('PENDING');
+
+    // More than 10 years ahead is refused the same way (#148).
+    fireEvent.change(screen.getByLabelText(/Access lasts until/), {
+      target: { value: addMonths(mockToday(), 121) },
+    });
+    await user.click(screen.getByRole('button', { name: 'Approve ID' }));
+    expect(
+      await screen.findByText('Pick an expiry date from today to 10 years ahead.'),
+    ).toBeInTheDocument();
     expect(findUser('u-riya')!.verification_status).toBe('PENDING');
   });
 
@@ -470,6 +488,13 @@ describe('ID checks — attacks that must hold', () => {
 describe('ID checks — approve several at once (AM06)', () => {
   it('puts the exact count on the button and approves only the ticked students', async () => {
     setViewport(1440);
+    let body: BulkApproveInput | null = null;
+    server.use(
+      http.post(api('/admin/users/bulk-approve'), async ({ request }) => {
+        body = (await request.clone().json()) as typeof body;
+        return undefined;
+      }),
+    );
     const user = renderIdChecks();
     await user.click(await screen.findByRole('button', { name: 'Approve several at once' }));
     expect(screen.getByRole('heading', { name: 'Select students' })).toBeInTheDocument();
@@ -484,19 +509,23 @@ describe('ID checks — approve several at once (AM06)', () => {
     await user.click(screen.getByRole('checkbox', { name: 'Select Aarav Patel' }));
     expect(screen.getByText('3 selected')).toBeInTheDocument();
 
-    // No end-date rule is set, so the server answers with needs_verified_until for all three.
+    const until = addMonths(mockToday(), 6);
+    expect(screen.getByText(/Everyone you approve can book until/)).toHaveTextContent(
+      `Everyone you approve can book until ${formatShortDate(until)} (6 months from today)`,
+    );
+    expect(screen.queryByLabelText(/Access lasts until/)).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Approve 3 students' }));
-    expect(
-      await screen.findByText('3 students need an end date before they can be approved'),
-    ).toBeInTheDocument();
-    expect(
-      db.users.filter((u) => u.verification_status === 'APPROVED' && u.id === 'u-riya'),
-    ).toHaveLength(0);
-    const until = addDays(mockToday(), 120);
-    fireEvent.change(screen.getByLabelText(/Access lasts until/), { target: { value: until } });
-    await user.click(screen.getByRole('button', { name: 'Approve these 3' }));
 
     expect(await screen.findByText('Approved 3 students')).toBeInTheDocument();
+    // #41: no date (everyone gets 6 months) and, for each student, the photos' upload time.
+    const sent = body as unknown as BulkApproveInput;
+    expect(sent.verified_until).toBeNull();
+    expect(sent.students.map((s) => s.user_id).sort()).toEqual(['u-aarav', 'u-meera', 'u-riya']);
+    for (const s of sent.students) {
+      expect(Date.parse(s.expected_id_card_uploaded_at)).toBe(
+        Date.parse(findUser(s.user_id)!.id_card_uploaded_at!),
+      );
+    }
     const approved = db.users.filter(
       (u) => u.verification_status === 'APPROVED' && u.verified_until === until,
     );
@@ -506,7 +535,6 @@ describe('ID checks — approve several at once (AM06)', () => {
 
   it('skips only a student whose photos changed after they were looked at; the rest are approved', async () => {
     setViewport(1440);
-    db.settings.verification_validity_months = 6; // the server proposes the end date
     const user = renderIdChecks();
     await user.click(await screen.findByRole('button', { name: 'Approve several at once' }));
     await user.click(screen.getByRole('button', { name: 'Select all' }));
@@ -686,5 +714,25 @@ describe('ID checks — other statuses', () => {
       if (u.verification_status === 'PENDING') u.onboarding_complete = false;
     renderIdChecks();
     expect(await screen.findByText("No IDs waiting — you're all caught up")).toBeInTheDocument();
+  });
+});
+
+describe('ID checks — the reject message', () => {
+  it('does not count invisible characters towards the 5-character minimum', async () => {
+    setViewport(1440);
+    const user = renderIdChecks();
+    expect(await reviewHeading('Riya Shah')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Reject…' }));
+    const sheet = screen.getByRole('alertdialog', { name: 'Why are you rejecting it?' });
+    await user.click(within(sheet).getByRole('radio', { name: 'Other — write a short message' }));
+    fireEvent.change(within(sheet).getByLabelText(/Message for Riya/), {
+      target: { value: '\u200b\u200c\u200d\u2060\u202e\u200b' },
+    });
+    await user.click(within(sheet).getByRole('button', { name: 'Reject and tell Riya' }));
+
+    expect(
+      within(sheet).getByText('Write a short message for Riya (5 to 300 characters).'),
+    ).toBeInTheDocument();
+    expect(findUser('u-riya')!.verification_status).toBe('PENDING');
   });
 });

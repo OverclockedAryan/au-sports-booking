@@ -5,7 +5,7 @@ import { resetDb } from '@/mocks/db';
 import { server } from '@/mocks/node';
 import { renderApp } from '@/test/app';
 
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => resetDb());
@@ -29,6 +29,9 @@ describe('More (AM10)', () => {
       ['Help & how-to', '/admin/help'],
     ]);
     expect(screen.getByText('Who changed what, and when')).toBeInTheDocument();
+    // ADR-012: programmes are only names; they no longer set how long access lasts.
+    expect(screen.getByText('What students pick at sign-up')).toBeInTheDocument();
+    expect(screen.queryByText(/Course length|ID expiry/)).not.toBeInTheDocument();
     expect(screen.getByText('Sonia Mehta')).toBeInTheDocument();
   });
 

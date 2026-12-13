@@ -36,7 +36,7 @@
 | Status | Text / icon | Tint (fill) | Line (border) | Typical use |
 | :--- | :--- | :--- | :--- | :--- |
 | Success (green) | `#166534` | `#EEF9F1` | `#93D3A8` | Open slots, "Approved", "Approve ID" button (white on green 7.1:1) |
-| Warning (amber) | `#8A5300` | `#FFF5DC` | `#EDC872` | Last spot, "Not set yet" settings, expiring-soon notices |
+| Warning (amber) | `#8A5300` | `#FFF5DC` | `#EDC872` | Last spot, expiring-soon notices ("Ends in 12 days") |
 | Danger | `#B42318` | `#FEF1F0` | — | Errors, destructive buttons (white on danger 6.6:1), "Rejected" |
 | Info (blue) | `#1D4ED8` | `#EEF3FF` | — | "You're in" (your own booking), information banners, focus ring |
 | Booked / full | — | `#E9E6E2` | — | Full slots (slate text 4.8:1, ink text 12.9:1) |

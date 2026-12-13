@@ -1,0 +1,34 @@
+# gitleaks configuration (#108). gitleaks reads it from the repository root by itself, both in the
+# pre-commit hook (.pre-commit-config.yaml) and in the `secrets` job of
+# .github/workflows/security.yml, so local commits and CI apply the same rules.
+#
+# Every default rule stays on. The allowlists below cover only values that are clearly fake; any
+# other finding is treated as a real secret: rotate it first, then remove it from history
+# (docs/07-operations/security-scanning.md#when-gitleaks-finds-something). Never widen an
+# allowlist to a whole directory or rule to make a finding go away.
+
+title = "AU Sports Booking"
+# [[allowlists]] with targetRules needs gitleaks 8.25 or later (pre-commit and CI use 8.30.1).
+minVersion = "v8.25.0"
+
+[extend]
+useDefault = true
+
+# Backend tests need credential-shaped strings: JWT secrets, SMTP passwords, a fake JWT for the
+# log-redaction test. A finding of the two generic rules under backend/tests/ is allowed only when
+# its line says the value is fake: ruff's hardcoded-password marker (`# noqa: S105`, `S106` or
+# `S107`, already required for such literals) or a name or value containing fake, dummy, test or
+# example. Provider-specific rules (AWS, GitHub, Google, private keys, ...) still apply to tests.
+[[allowlists]]
+description = "Clearly fake credentials in backend tests"
+targetRules = ["generic-api-key", "jwt"]
+condition = "AND"
+paths = ['''(?:^|/)backend/tests/''']
+regexTarget = "line"
+regexes = ['''(?i)(?:^|[^a-z])(?:fake|dummy|test|example)|noqa: ?S10[5-7]''']
+
+# CI-only values that say so in the value itself, such as JWT_SECRET and the database role
+# passwords in .github/workflows/backend.yml.
+[[allowlists]]
+description = "Values that literally say they are not real secrets"
+regexes = ['''(?i)not-a-(?:real-)?secret''']

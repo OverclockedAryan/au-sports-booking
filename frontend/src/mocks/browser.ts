@@ -27,7 +27,7 @@ export async function startMockWorker(): Promise<void> {
   if (env.mockAreas.includes('auth')) ensureMockCsrfCookie();
   try {
     await worker.start({
-      onUnhandledRequest: 'bypass',
+      onUnhandledFrame: 'bypass',
       serviceWorker: { url: '/mockServiceWorker.js' },
       quiet: true,
     });

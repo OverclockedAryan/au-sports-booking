@@ -5,8 +5,8 @@ import {
   firstName,
   paramsFor,
   programmeYear,
+  renewalLabel,
   sentLine,
-  sourceLabel,
   waitedLong,
   waitedShort,
 } from './verificationModel';
@@ -64,14 +64,13 @@ describe('waiting times', () => {
 
 describe('labels', () => {
   it('copes with missing details', () => {
-    expect(
-      programmeYear({ program: { id: 1, name: 'BTech', duration_years: 4 }, admission_year: 2024 }),
-    ).toBe('BTech · 2024');
+    expect(programmeYear({ program: { id: 1, name: 'BTech' }, admission_year: 2024 })).toBe(
+      'BTech · 2024',
+    );
     expect(programmeYear({ program: null, admission_year: null })).toBe('No programme · no year');
     expect(firstName(' Neha Sharma')).toBe('Neha');
-    expect(sourceLabel('validity_months')).toBe('from the re-check period');
-    expect(sourceLabel('programme_end')).toBe('from programme length');
-    expect(sourceLabel(null)).toBe('from the booking rules');
+    expect(renewalLabel('2027-06-11', '2026-12-11')).toBe('6 months from today');
+    expect(renewalLabel('2027-06-11', undefined)).toBe('the usual renewal');
   });
 
   it('offers ten admission years from next year down', () => {

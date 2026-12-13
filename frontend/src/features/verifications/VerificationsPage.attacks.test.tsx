@@ -1,15 +1,13 @@
-import { fireEvent, screen, waitFor } from '@testing-library/react';
+import { screen, waitFor } from '@testing-library/react';
 import { http, HttpResponse } from 'msw';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
-import { addDays } from '@/lib/time';
-import { mockToday } from '@/mocks/clock';
 import { resetDb } from '@/mocks/db';
 import { server } from '@/mocks/node';
 import { api } from '@/mocks/utils';
 import { renderApp } from '@/test/app';
 
 /* ID checks (AD03) attacks through the whole app: races with other staff and repeated shortcuts. */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   server.events.removeAllListeners();
@@ -43,10 +41,8 @@ function track() {
 async function openFirst() {
   const app = renderApp('/admin/verifications', { persona: 'reception_admin' });
   expect(await screen.findByRole('heading', { level: 2, name: 'Riya Shah' })).toBeInTheDocument();
-  fireEvent.change(screen.getByLabelText(/Access lasts until/), {
-    target: { value: addDays(mockToday(), 180) },
-  });
-  (document.activeElement as HTMLElement | null)?.blur();
+  // Approving needs no date: the server proposes today + 6 months (ADR-012).
+  expect(screen.queryByLabelText(/Access lasts until/)).not.toBeInTheDocument();
   return app;
 }
 

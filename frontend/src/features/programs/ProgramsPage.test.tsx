@@ -4,7 +4,7 @@ import { db, resetDb } from '@/mocks/db';
 import { server } from '@/mocks/node';
 import { renderApp } from '@/test/app';
 
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   server.events.removeAllListeners();
@@ -47,33 +47,67 @@ describe('Programmes', () => {
     expect(screen.getByText('Hidden from sign-up')).toBeInTheDocument();
   });
 
-  it('keeps length changes until "Save changes", then saves only those (with the CSRF header)', async () => {
-    const seen = mutations();
-    const { user } = await open();
-    await user.click(screen.getByRole('button', { name: 'Increase Length of BTech' }));
-    await user.click(screen.getByRole('button', { name: 'Increase Length of BTech' }));
-    await user.click(screen.getByRole('button', { name: 'Decrease Length of BTech' }));
-    expect(screen.getByText('Not saved')).toBeInTheDocument();
-    const bar = screen.getByRole('region', { name: 'Unsaved changes' });
-    expect(within(bar).getByText('You changed 1 programme')).toBeInTheDocument();
-    expect(seen).toEqual([]);
-
-    await user.click(within(bar).getByRole('button', { name: 'Save changes' }));
-    expect(await screen.findByText('Programme lengths saved.')).toBeVisible();
-    expect(db.programs.find((p) => p.id === 1)!.duration_years).toBe(5);
-    expect(seen).toEqual([
-      { method: 'PATCH', path: '/api/v1/admin/programs/1', csrf: 'mock-csrf-token' },
-    ]);
+  it('shows no programme length anywhere (ADR-012: programmes are names only)', async () => {
+    await open();
+    expect(screen.queryByRole('button', { name: /Length of/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/\d+ years?/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/Programme length/)).not.toBeInTheDocument();
     expect(screen.queryByRole('region', { name: 'Unsaved changes' })).not.toBeInTheDocument();
   });
 
-  it('"Discard" drops the change without a request', async () => {
+  it('adds a programme with just a name; no length is sent or stored', async () => {
+    const bodies: unknown[] = [];
+    server.events.on('request:start', ({ request }) => {
+      if (request.method === 'POST' && new URL(request.url).pathname.endsWith('/admin/programs')) {
+        void request
+          .clone()
+          .json()
+          .then((body) => bodies.push(body));
+      }
+    });
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Add a programme' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Add a programme' });
+    expect(within(sheet).queryByText('How long it lasts')).not.toBeInTheDocument();
+
+    await user.type(within(sheet).getByLabelText(/Programme name/), 'BDes');
+    await user.click(within(sheet).getByRole('button', { name: 'Add programme' }));
+    expect(await screen.findByText('BDes added. Students can pick it now.')).toBeVisible();
+    expect(bodies).toEqual([{ name: 'BDes', is_active: true }]);
+    expect(db.programs.find((p) => p.name === 'BDes')).toEqual({
+      id: expect.any(Number) as number,
+      name: 'BDes',
+      is_active: true,
+    });
+  });
+
+  it('says a programme does not change how long access lasts, and adds with the CSRF header', async () => {
     const seen = mutations();
     const { user } = await open();
-    await user.click(screen.getByRole('button', { name: 'Increase Length of BSc' }));
-    await user.click(screen.getByRole('button', { name: 'Discard' }));
-    expect(screen.queryByText('Not saved')).not.toBeInTheDocument();
+    expect(screen.getByText(/A programme doesn't change how long access lasts/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Add a programme' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Add a programme' });
+    // Only the name: no length field of any kind.
+    expect(within(sheet).getAllByRole('textbox')).toHaveLength(1);
+    expect(within(sheet).queryByRole('spinbutton')).not.toBeInTheDocument();
+    await user.type(within(sheet).getByLabelText(/Programme name/), 'BDes');
+    await user.click(within(sheet).getByRole('button', { name: 'Add programme' }));
+    expect(await screen.findByText('BDes added. Students can pick it now.')).toBeVisible();
+    expect(seen).toEqual([
+      { method: 'POST', path: '/api/v1/admin/programs', csrf: 'mock-csrf-token' },
+    ]);
+  });
+
+  it('"Cancel" on the rename sheet sends nothing', async () => {
+    const seen = mutations();
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Rename BSc' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Rename BSc' });
+    await user.type(within(sheet).getByLabelText(/Programme name/), ' (Hons)');
+    await user.click(within(sheet).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(seen).toEqual([]);
+    expect(db.programs.find((p) => p.name === 'BSc')).toBeDefined();
   });
 
   it('hides a programme from sign-up and says students on it are not affected', async () => {

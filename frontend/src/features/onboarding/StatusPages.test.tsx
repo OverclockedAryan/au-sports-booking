@@ -75,12 +75,58 @@ describe('ReverifyPage (S13)', () => {
       makeMe({ verification_status: 'EXPIRED', verified_until: '2027-06-30' }),
     );
     expect(screen.getByText('30 June 2027')).toBeInTheDocument();
+    expect(
+      screen.getByText(
+        /Everyone renews their ID check every 6 months, so courts stay for current AU students\./,
+      ),
+    ).toBeInTheDocument();
     // The cancelled count isn't on /me yet (or is 0): no claim about cancelled bookings.
     expect(screen.queryByText(/were cancelled/)).not.toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Re-check my ID' })).toHaveAttribute(
       'href',
       '/onboarding/details',
     );
+  });
+});
+
+describe('ReverifyPage renewal period (ADR-012, from GET /me settings)', () => {
+  function renderWithPeriod(months: unknown) {
+    const base = makeMe();
+    return renderAt(
+      '/reverify',
+      <ReverifyPage />,
+      makeMe({
+        verification_status: 'EXPIRED',
+        verified_until: '2027-06-30',
+        settings: { ...base.settings, verification_validity_months: months as number },
+      }),
+    );
+  }
+
+  it.each([
+    [3, 'every 3 months'],
+    [1, 'every 1 month'],
+  ])('says the configured period: %s -> "%s"', (months, words) => {
+    renderWithPeriod(months);
+    expect(
+      screen.getByText(
+        new RegExp(
+          `Everyone renews their ID check ${words}, so courts stay for current AU students`,
+        ),
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['0', 0],
+    ['61', 61],
+    ['a float', 2.5],
+    ['a string', '3'],
+  ])('falls back to 6 months when the period is %s', (_label, months) => {
+    renderWithPeriod(months);
+    expect(screen.getByText(/Everyone renews their ID check every 6 months,/)).toBeInTheDocument();
   });
 });
 

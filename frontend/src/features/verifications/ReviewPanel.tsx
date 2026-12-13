@@ -103,12 +103,6 @@ export function ReviewPanel({
 
   async function approve() {
     if (deciding.current) return;
-    const until = expiry ?? student.proposed_verified_until;
-    if (!until) {
-      setExpiryError('Pick the date until which this student can book.');
-      setFocusExpiry((n) => n + 1);
-      return;
-    }
     deciding.current = true;
     onDeciding(student.id);
     try {
@@ -132,6 +126,7 @@ export function ReviewPanel({
       if (isApiError(error, 'INVALID_STATUS_TRANSITION')) {
         handleStale();
       } else if (isApiError(error, 'VERIFICATION_EXPIRY_REQUIRED')) {
+        // The server refused the picked end date (before today or over 10 years ahead).
         setExpiryError(getErrorMessage(error));
         setEditingExpiry(true);
         setFocusExpiry((n) => n + 1);

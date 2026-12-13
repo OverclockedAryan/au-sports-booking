@@ -35,7 +35,7 @@
   --color-green-tint: #eef9f1;
   --color-green-line: #93d3a8;
 
-  /* Status: amber (warning / last spot / "Not set yet") */
+  /* Status: amber (warning / last spot / expiring soon) */
   --color-amber: #8a5300;
   --color-amber-tint: #fff5dc;
   --color-amber-line: #edc872;

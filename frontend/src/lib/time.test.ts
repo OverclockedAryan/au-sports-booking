@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   addDays,
   addMinutes,
+  addMonths,
   formatDate,
   formatDayHeading,
   formatLongDate,
@@ -101,6 +102,25 @@ describe('addDays / addMinutes / minutesBetween', () => {
     expect(minutesBetween('2026-12-11T15:30:00+05:30', '2026-12-11T14:00:00+05:30')).toBe(-90);
     // Rounds to the nearest whole minute.
     expect(minutesBetween('2026-12-11T14:00:00+05:30', '2026-12-11T14:00:31+05:30')).toBe(1);
+  });
+});
+
+describe('addMonths (the API rule for verified_until, ADR-012)', () => {
+  it('adds calendar months and clamps to the last day of a shorter month', () => {
+    expect(addMonths('2026-12-11', 6)).toBe('2027-06-11');
+    expect(addMonths('2026-08-31', 6)).toBe('2027-02-28');
+    expect(addMonths('2027-08-31', 6)).toBe('2028-02-29');
+    expect(addMonths('2028-02-29', 12)).toBe('2029-02-28');
+    expect(addMonths('2028-02-29', 48)).toBe('2032-02-29');
+    expect(addMonths('2026-10-31', 1)).toBe('2026-11-30');
+  });
+
+  it('crosses year ends both ways and handles 0, 1 and 60', () => {
+    expect(addMonths('2026-12-31', 1)).toBe('2027-01-31');
+    expect(addMonths('2026-07-31', 6)).toBe('2027-01-31');
+    expect(addMonths('2027-01-31', -2)).toBe('2026-11-30');
+    expect(addMonths('2026-12-11', 0)).toBe('2026-12-11');
+    expect(addMonths('2026-12-11', 60)).toBe('2031-12-11');
   });
 });
 
