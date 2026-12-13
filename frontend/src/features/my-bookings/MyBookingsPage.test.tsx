@@ -12,7 +12,7 @@ import { createTestQueryClient, makeMe, makeSession, renderRoutes } from '@/test
 import MyBookingsPage from './MyBookingsPage';
 
 /* Real mock backend: Ananya has Table tennis · Table 1 at 5 PM today (clock 2:20 PM). */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => {

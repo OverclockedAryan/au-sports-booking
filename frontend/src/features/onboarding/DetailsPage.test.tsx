@@ -45,7 +45,7 @@ function renderDetails(me: Me, programs: Program[] | null = PROGRAMS) {
   );
 }
 
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   vi.useRealTimers();

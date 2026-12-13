@@ -11,7 +11,7 @@ import { createTestQueryClient, makeMe, makeSession, renderRoutes } from '@/test
 // The route lazy-loads the page; give findBy room when the whole suite runs in parallel.
 vi.setConfig({ testTimeout: 20_000 });
 configure({ asyncUtilTimeout: 4_000 });
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.events.removeAllListeners();
   server.resetHandlers();

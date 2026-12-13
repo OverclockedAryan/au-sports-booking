@@ -7,7 +7,7 @@ import { api } from '@/mocks/utils';
 import { renderApp } from '@/test/app';
 
 /* ID checks (AD03) attacks through the whole app: races with other staff and repeated shortcuts. */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => {
   server.resetHandlers();
   server.events.removeAllListeners();
