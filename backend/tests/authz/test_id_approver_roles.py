@@ -7,9 +7,9 @@ never (``403 FORBIDDEN``), on every ID check route, from the next request with t
 The routes are the role-matrix rows marked ``depends_on_id_approver_roles``
 (tests/authz/role_matrix.py). A row whose route is not built yet (``POST
 /admin/users/bulk-approve``, #41; ``PATCH /admin/users/{id}/verification``, #42) is left out
-until its route is registered and then runs here with no change to this file. Two follow-ups are
-skipped until their endpoint exists: ``GET /admin/home`` leaving out ``ids_waiting`` (#62) and
-``PATCH /admin/settings`` writing ``SETTINGS_UPDATED`` (#69).
+until its route is registered and then runs here with no change to this file. ``GET
+/admin/home`` (#62) returns ``ids_waiting: null`` to staff outside the setting. One follow-up is
+skipped until its endpoint exists: ``PATCH /admin/settings`` writing ``SETTINGS_UPDATED`` (#69).
 """
 
 import itertools
@@ -426,25 +426,25 @@ async def test_the_check_and_the_validator_agree_on_every_short_list(
     assert disagreements == []
 
 
-# --- Follow-ups: run as soon as their endpoint exists ---------------------------------------
+# --- Home follows the setting too -----------------------------------------------------------
 
 
 @pytest.mark.db
 async def test_admin_home_shows_ids_waiting_only_to_id_approvers(
-    test_app: FastAPI,
     db_session: AsyncSession,
     clients_by_role: dict[str, httpx.AsyncClient],
 ) -> None:
-    """#62: ``GET /admin/home`` leaves out the ``ids_waiting`` card for staff who can't act on it
-    (api-design.md)."""
+    """#62: ``GET /admin/home`` sends ``ids_waiting: null`` to staff who can't act on it
+    (api-design.md "Home & Numbers": every key is present, a card the role can't use is
+    ``null``), from the next request with the same cookie."""
     home = _row("GET", "/admin/home")
-    if not is_registered(test_app, home):
-        pytest.skip("GET /admin/home is not built yet (#62)")
 
     async def card_shown(role: str) -> bool:
         resp = await clients_by_role[role].get(home.url)
         assert resp.status_code == 200, resp.text
-        return "ids_waiting" in resp.json()
+        body = resp.json()
+        assert "ids_waiting" in body
+        return body["ids_waiting"] is not None
 
     assert await card_shown(SUPER_ADMIN)
     assert await card_shown(RECEPTION_ADMIN)
@@ -455,6 +455,9 @@ async def test_admin_home_shows_ids_waiting_only_to_id_approvers(
     assert await card_shown(SUPER_ADMIN)
     assert not await card_shown(RECEPTION_ADMIN)
     assert not await card_shown(VIEW_ONLY)
+
+
+# --- Follow-up: runs as soon as its endpoint exists -----------------------------------------
 
 
 @pytest.mark.db

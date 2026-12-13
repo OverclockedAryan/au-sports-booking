@@ -327,4 +327,32 @@ describe('BookPage — desktop (SD01)', () => {
     ).toBeInTheDocument();
     expect(within(rail).getByText('Arrive within 10 min of the start')).toBeInTheDocument();
   });
+
+  it('explains whole courts in the key unless the board has a shared court (#152)', async () => {
+    vi.stubGlobal(
+      'matchMedia',
+      (query: string) =>
+        ({
+          matches: query.includes('min-width: 1024px'),
+          media: query,
+          addEventListener: () => {},
+          removeEventListener: () => {},
+        }) as unknown as MediaQueryList,
+    );
+    const { user } = renderBook();
+    await screen.findByRole('table', { name: /Badminton: courts and times/ });
+    const key = screen.getByRole('region', { name: 'What the times mean' });
+    // The sample Badminton courts have 4 spots each, so the key explains shared spots.
+    expect(within(key).getByText('Last spot: Only 1 spot is left.')).toBeInTheDocument();
+    expect(within(key).queryByText(/^Available:/)).not.toBeInTheDocument();
+
+    // Tennis is a whole court, like every real court (#61).
+    await user.click(screen.getByRole('button', { name: 'Tennis' }));
+    await screen.findByRole('table', { name: /Tennis: courts and times/ });
+    expect(
+      await within(key).findByText('Available: Nobody has booked the court yet.'),
+    ).toBeInTheDocument();
+    expect(within(key).getByText('Booked: Someone has booked the court.')).toBeInTheDocument();
+    expect(within(key).queryByText(/Last spot|left:/)).not.toBeInTheDocument();
+  });
 });

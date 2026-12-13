@@ -314,7 +314,8 @@ async def test_two_seeds_at_once_insert_everything_exactly_once(
         ).all()
 
     assert after_two["system_settings"] == 1
-    assert (after_two["sports"], after_two["venues"]) == (6, 9)
+    # Only the dev seed adds (sample) sports and courts; the production seed adds none (#152).
+    assert (after_two["sports"], after_two["venues"]) == ((6, 9) if dev else (0, 0))
     if dev:
         assert after_two["users"] == 19
         # Every photo file belongs to a stored path: the waiting run wrote none of its own.

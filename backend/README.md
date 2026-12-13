@@ -87,16 +87,18 @@ uv run pytest tests/integration/test_db_privileges.py
 ```bash
 uv run python -m app.worker
 
-# Idempotent seed, as the owner role (same URL rule as Alembic): the settings row and, while there
-# are no sports, the placeholder sports and courts. Never creates users.
+# Idempotent seed, as the owner role (same URL rule as Alembic): the settings row only. No sports
+# or courts (a Super admin adds them, #152), programmes or users.
 uv run python -m app.seed
 
-# Plus sample programmes, devseed.* staff and students, placeholder ID photos (written under
-# ID_CARD_STORAGE_DIR: set an absolute local folder when running from the host), bookings, blocks
-# and audit rows. Exits with code 2, writing nothing, when APP_ENV=production.
+# Plus sample sports and courts (while there are no sports), programmes, devseed.* staff and
+# students, placeholder ID photos (written under ID_CARD_STORAGE_DIR: set an absolute local folder
+# when running from the host), bookings, blocks and audit rows. Exits with code 2, writing
+# nothing, when APP_ENV=production.
 uv run python -m app.seed --dev
 ```
 
 What each seed creates: [database.md → Seed Data](../docs/03-architecture/database.md#seed-data)
 and the root README's "Sample data" section. The seed's database tests
-(`tests/integration/test_seed.py`) run in rolled-back transactions with a temporary photo folder.
+(`tests/integration/test_seed.py`) run in rolled-back transactions with a temporary photo folder;
+the one that runs `python -m app.seed` itself commits, then empties every table again.

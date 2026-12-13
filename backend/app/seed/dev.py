@@ -1,13 +1,15 @@
 """Development seed (``python -m app.seed --dev``): sample data so every screen has something.
 
-Sample programmes, staff in each role, students in every verification state with placeholder ID
-photos, bookings around "now", blocks and a few Activity log rows. Never in production: the CLI
-refuses ``--dev`` unless ``APP_ENV`` is explicitly ``development`` or ``test``, before it
-connects. Every account has a ``devseed.`` email; nobody can sign in as these people with Google,
-they are data only.
+Sample sports and courts, programmes, staff in each role, students in every verification state with
+placeholder ID photos, bookings around "now", blocks and a few Activity log rows. Never in
+production: the CLI refuses ``--dev`` unless ``APP_ENV`` is explicitly ``development`` or
+``test``, before it connects. Every account has a ``devseed.`` email; nobody can sign in as these
+people with Google, they are data only.
 
 A re-run creates no duplicates and changes no existing row:
 
+- the sample sports and courts are created only while there are no sports at all, so a court
+  renamed, closed or re-sized is never re-created;
 - programmes are created if missing by name, users by email;
 - bookings are skipped for any date that already has dev-student bookings;
 - a block is skipped where a block or a confirmed booking already overlaps (the series when it is
@@ -152,7 +154,20 @@ EXPIRING_SOON_DAYS: Final = 20
 REVOKED_MESSAGE: Final = "The front photo is too blurry to read. Please retake it in good light."
 EARLIER_REJECTION_MESSAGE: Final = "The back photo is too dark to read. Please retake it."
 
-# Courts by (sport name, court name), as the base seed names them.
+# Sample sports and courts, (court name, capacity), for development only. Production has none: a
+# Super admin enters the real ones, each a whole court (decision #61, #152). The shared courts
+# here (capacity > 1) keep the shared-spots code paths that ADR-008 leaves in the schema (#153)
+# visible in development; they are not AU's courts.
+SAMPLE_SPORTS: Final[tuple[tuple[str, tuple[tuple[str, int], ...]], ...]] = (
+    ("Badminton", (("Badminton Court 1", 4), ("Badminton Court 2", 4), ("Badminton Court 3", 4))),
+    ("Table Tennis", (("Table 1", 2), ("Table 2", 2))),
+    ("Tennis", (("Tennis Court", 1),)),
+    ("Basketball", (("Basketball Court", 1),)),
+    ("Football", (("Football Ground", 1),)),
+    ("Hockey", (("Hockey Ground", 1),)),
+)
+
+# Courts by (sport name, court name), as SAMPLE_SPORTS names them.
 COURT_1: Final = ("Badminton", "Badminton Court 1")
 COURT_2: Final = ("Badminton", "Badminton Court 2")
 COURT_3: Final = ("Badminton", "Badminton Court 3")
@@ -176,6 +191,8 @@ SERIES_SPAN_DAYS: Final = 28
 class DevSeedResult:
     """What one dev seed run created, and the photo files it wrote."""
 
+    sports_created: int = 0
+    courts_created: int = 0
     programs_created: int = 0
     staff_created: int = 0
     students_created: int = 0
@@ -192,6 +209,8 @@ class DevSeedResult:
         """True when the run inserted a row or wrote a file."""
         return any(
             (
+                self.sports_created,
+                self.courts_created,
                 self.programs_created,
                 self.staff_created,
                 self.students_created,
@@ -218,14 +237,17 @@ def remove_files(paths: Iterable[Path]) -> None:
 async def seed_dev(session: AsyncSession, storage_dir: Path, now: datetime) -> DevSeedResult:
     """Add the dev sample data around ``now`` (timezone-aware; converted to IST).
 
-    Run after ``seed_base()``: it needs the settings row and the placeholder courts. Flushes but
-    never commits. Placeholder photos are written under ``storage_dir`` before the caller commits:
-    if this function fails it removes them itself; if the commit fails, the caller removes
-    ``result.written_files`` (``remove_files()``).
+    Run after ``seed_base()``: it needs the settings row. It adds the sample courts itself, only
+    while there are no sports. Flushes but never commits. Placeholder photos are written under
+    ``storage_dir`` before the caller commits: if this function fails it removes them itself; if
+    the commit fails, the caller removes ``result.written_files`` (``remove_files()``).
     """
     now = to_ist(now)
     result = DevSeedResult()
     try:
+        sample = await seed_sample_courts(session)
+        result.sports_created = sample.sports_created
+        result.courts_created = sample.courts_created
         programs = await _ensure_programs(session, result)
         staff = await _ensure_staff(session, now, result)
         students = await _ensure_students(session, storage_dir, now, programs, staff, result)
@@ -440,6 +462,40 @@ async def _ensure_students(
 
 
 # --- Courts and blocks ---------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SampleCourtsResult:
+    """What ``seed_sample_courts()`` created."""
+
+    sports_created: int
+    courts_created: int
+
+
+async def seed_sample_courts(session: AsyncSession) -> SampleCourtsResult:
+    """Add ``SAMPLE_SPORTS`` while there are no sports; any sport at all means hands off.
+
+    The first step of ``seed_dev()``; flushes but never commits.
+    """
+    if await session.scalar(select(Sport.id).limit(1)) is not None:
+        return SampleCourtsResult(sports_created=0, courts_created=0)
+    sports = [
+        Sport(
+            name=sport_name,
+            is_active=True,
+            venues=[
+                Venue(name=court_name, capacity=capacity, is_active=True)
+                for court_name, capacity in courts
+            ],
+        )
+        for sport_name, courts in SAMPLE_SPORTS
+    ]
+    session.add_all(sports)
+    await session.flush()
+    return SampleCourtsResult(
+        sports_created=len(sports),
+        courts_created=sum(len(courts) for _, courts in SAMPLE_SPORTS),
+    )
 
 
 async def _open_courts(session: AsyncSession) -> dict[tuple[str, str], Venue]:

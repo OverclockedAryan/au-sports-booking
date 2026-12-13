@@ -210,6 +210,13 @@ const SPORTS: DbSport[] = [
   },
 ];
 
+/**
+ * Sample courts, not AU's: the real sports and courts are entered by a Super admin, each a whole
+ * court (decision #61), and production starts with none (#152). The Badminton (4) and Table
+ * tennis (2) shared courts are kept on purpose: they exercise the shared-spots screens that stay
+ * in the schema until #153, and many page tests rely on them. Tennis shows a whole court, which is
+ * what every real court looks like; a court added on Courts & spots is one too.
+ */
 const VENUES: Venue[] = [
   { id: 1, sport_id: 1, name: 'Court 1', capacity: 4, is_active: true },
   { id: 2, sport_id: 1, name: 'Court 2', capacity: 4, is_active: true },

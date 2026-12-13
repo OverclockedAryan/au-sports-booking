@@ -275,6 +275,29 @@ describe('courts & spots', () => {
     ).resolves.toEqual({ status: 409, code: 'SPORT_INACTIVE' });
   });
 
+  it('adds a court sent without a capacity as a whole court (#152)', async () => {
+    const added = await createVenue({ sport_id: 3, name: 'Court 2' });
+    expect(added).toMatchObject({ sport_id: 3, name: 'Court 2', capacity: 1, is_active: true });
+    expect(db.venues.find((v) => v.id === added.id)?.capacity).toBe(1);
+    expect(db.audit[0]).toMatchObject({ action_type: 'VENUE_CREATED' });
+    expect(db.audit[0].summary).toMatch(/\(whole court\)\.$/);
+    expect(db.audit[0].details.after).toMatchObject({ capacity: 1 });
+  });
+
+  it('refuses a court capacity that is not a whole number of 1 or more', async () => {
+    for (const capacity of [0, -1, 1.5]) {
+      await expect(
+        errorOf(createVenue({ sport_id: 3, name: `Court ${capacity}`, capacity })),
+      ).resolves.toEqual({ status: 422, code: 'VALIDATION_ERROR' });
+    }
+    expect(db.venues.filter((v) => v.sport_id === 3)).toHaveLength(1);
+  });
+
+  it('keeps a court whole when a rename sends no capacity', async () => {
+    const renamed = await updateVenue(7, { name: 'Centre Court' });
+    expect(renamed).toMatchObject({ name: 'Centre Court', capacity: 1 });
+  });
+
   it('records the full operating hours and effective_at when hours change', async () => {
     await updateAdminSettings({ closing_time: '21:00' });
     const entry = db.audit[0];
