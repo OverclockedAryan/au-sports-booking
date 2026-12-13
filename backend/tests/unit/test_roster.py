@@ -100,8 +100,19 @@ def test_the_api_design_example_has_the_model_keys() -> None:
     example = _documented_example()
 
     assert list(example) == SLOT_KEYS
-    assert [list(player) for player in example["players"]] == [PLAYER_KEYS]
-    assert list(example["players"][0]["program"]) == PROGRAM_KEYS
+    assert example["players"]
+    assert all(list(player) == PLAYER_KEYS for player in example["players"])
+    assert all(list(player["program"]) == PROGRAM_KEYS for player in example["players"])
+
+
+def test_the_api_design_example_lists_every_counted_player() -> None:
+    example = _documented_example()
+    statuses = [player["status"] for player in example["players"]]
+
+    assert statuses.count("CONFIRMED") == example["booked_count"]
+    assert statuses.count("NO_SHOW") == example["no_show_count"]
+    assert example["spots_left"] == max(example["capacity"] - example["booked_count"], 0)
+    assert statuses == sorted(statuses)  # CONFIRMED first, then NO_SHOW
 
 
 def test_the_api_design_example_is_a_valid_response() -> None:
