@@ -228,6 +228,15 @@ function approveStudent(student: DbUser, until: string, actor: DbUser): void {
 const notAStudent = () => apiError(404, 'NOT_FOUND', 'Student not found.');
 const invalid = (message: string) => apiError(422, 'VALIDATION_ERROR', message);
 
+/** An ISO 8601 date-time with a UTC offset (`Z` or `+05:30`), as Pydantic's `AwareDatetime`. */
+function isAwareDateTime(value: unknown): value is string {
+  return (
+    typeof value === 'string' &&
+    /[T ]\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/i.test(value) &&
+    !Number.isNaN(Date.parse(value))
+  );
+}
+
 /** A real calendar day written `YYYY-MM-DD` (not 2027-02-30 or 2027-13-01), as Pydantic's `date`. */
 function isRealDate(value: unknown): value is string {
   if (typeof value !== 'string' || !DATE_RE.test(value)) return false;
@@ -561,13 +570,7 @@ export const staffOpsHandlers = [
     if (new Set(body.students.map((s) => s.user_id)).size !== body.students.length) {
       return invalid('List each student only once.');
     }
-    if (
-      body.students.some(
-        (s) =>
-          typeof s.expected_id_card_uploaded_at !== 'string' ||
-          Number.isNaN(Date.parse(s.expected_id_card_uploaded_at)),
-      )
-    ) {
+    if (body.students.some((s) => !isAwareDateTime(s.expected_id_card_uploaded_at))) {
       return invalid('Send the upload time of the photos you looked at for each student.');
     }
     const override = body.verified_until ?? null;

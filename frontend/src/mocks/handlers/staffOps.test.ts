@@ -556,6 +556,29 @@ describe('ID checks', () => {
     expect(db.users.find((u) => u.id === 'u-neha')!.verification_status).toBe('PENDING');
   });
 
+  it('bulk approve refuses an upload time without a UTC offset (422), as the API does', async () => {
+    as('reception_admin');
+    const seen = db.users.find((u) => u.id === 'u-neha')!.id_card_uploaded_at!;
+    for (const time of [seen.replace(/(Z|[+-]\d{2}:\d{2})$/, ''), '2026-12-12 10:00:00']) {
+      await expect(
+        errorOf(
+          bulkApproveUsers({
+            students: [{ user_id: 'u-neha', expected_id_card_uploaded_at: time }],
+            verified_until: null,
+          }),
+        ),
+      ).resolves.toEqual({ status: 422, code: 'VALIDATION_ERROR' });
+    }
+    expect(db.users.find((u) => u.id === 'u-neha')!.verification_status).toBe('PENDING');
+    // The same instant written in UTC is still the photos that were seen.
+    const inUtc = new Date(seen).toISOString();
+    const result = await bulkApproveUsers({
+      students: [{ user_id: 'u-neha', expected_id_card_uploaded_at: inUtc }],
+      verified_until: null,
+    });
+    expect(result.approved_count).toBe(1);
+  });
+
   it('bulk approve skips only the student whose photos changed since they were seen', async () => {
     as('reception_admin');
     const batch = seenNow('u-riya', 'u-meera');
