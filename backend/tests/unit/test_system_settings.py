@@ -36,12 +36,8 @@ _PG = postgresql.dialect()  # type: ignore[no-untyped-call]
 
 # Row bookkeeping, not settings: not in SETTINGS_DEFAULTS.
 BOOKKEEPING = {"id", "updated_by", "updated_at"}
-NO_DEFAULT = {
-    "max_courts_per_day",
-    "verification_validity_months",
-    "academic_year_end_month",
-    "academic_year_end_day",
-}
+# NULL = unlimited. verification_validity_months is 6 since ADR-012 (#148).
+NO_DEFAULT = {"max_courts_per_day"}
 CHECK_NAMES = {
     f"ck_system_settings_{suffix}"
     for suffix in (
@@ -53,8 +49,6 @@ CHECK_NAMES = {
         "non_negative",
         "quota_positive",
         "validity_positive",
-        "year_end_pair",
-        "year_end_range",
     )
 }
 # frontend/src/lib/api/types.ts: `export type QuotaScope = 'per_sport' | 'per_court';`
@@ -111,7 +105,7 @@ def test_server_default_is_the_documented_default(name: str, value: object) -> N
 
 
 def test_undecided_values_have_no_default() -> None:
-    """Open item #46 and max_courts_per_day (NULL = unlimited): never invent a default."""
+    """Only max_courts_per_day (NULL = unlimited) has no default; never invent one."""
     assert {name for name, value in SETTINGS_DEFAULTS.items() if value is None} == NO_DEFAULT
 
 
@@ -121,6 +115,15 @@ def test_documented_values() -> None:
     assert SETTINGS_DEFAULTS["quota_scope"] == "per_sport"
     assert SETTINGS_DEFAULTS["opening_time"] == time(8, 0)
     assert SETTINGS_DEFAULTS["closing_time"] == time(20, 0)
+    # Everyone renews every 6 months (ADR-012).
+    assert SETTINGS_DEFAULTS["verification_validity_months"] == 6
+
+
+def test_expiry_inputs_are_the_validity_period_only() -> None:
+    """ADR-012 (#148): programmes are names only and the validity period is always set."""
+    assert set(Base.metadata.tables["programs"].columns.keys()) == {"id", "name", "is_active"}
+    assert not TABLE.c.verification_validity_months.nullable
+    assert _check_sql("validity_positive") == "verification_validity_months > 0"
 
 
 def test_settings_defaults_mapping_is_read_only() -> None:
@@ -174,7 +177,7 @@ def test_ddl() -> None:
     assert "opening_time TIME WITHOUT TIME ZONE DEFAULT '08:00' NOT NULL" in ddl
     assert "quota_scope VARCHAR(10) DEFAULT 'per_sport' NOT NULL" in ddl
     assert "id_approver_roles TEXT[] DEFAULT '{super_admin,reception_admin}' NOT NULL" in ddl
-    assert "academic_year_end_month SMALLINT," in ddl
+    assert "verification_validity_months INTEGER DEFAULT 6 NOT NULL" in ddl
     assert "updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL" in ddl
     assert (
         "CONSTRAINT fk_system_settings_updated_by_users FOREIGN KEY(updated_by) "
@@ -217,15 +220,6 @@ def test_approver_roles(stored: list[str], expected: set[Role]) -> None:
     settings = SystemSettings(id_approver_roles=stored)
     assert settings.approver_roles == frozenset(expected)
     assert Role.VIEW_ONLY not in settings.approver_roles
-
-
-@pytest.mark.parametrize(
-    ("month", "day", "expected"),
-    [(None, None, None), (6, 30, (6, 30)), (6, None, None), (None, 30, None)],
-)
-def test_academic_year_end(month: int | None, day: int | None, expected: Any) -> None:
-    settings = SystemSettings(academic_year_end_month=month, academic_year_end_day=day)
-    assert settings.academic_year_end == expected
 
 
 # --- Repository and get_settings ----------------------------------------------------------

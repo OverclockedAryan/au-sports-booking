@@ -66,14 +66,12 @@ async def make_program(
     session: AsyncSession,
     *,
     name: str | None = None,
-    duration_years: int = 4,
     is_active: bool = True,
     **fields: Any,
 ) -> Program:
-    """An active programme (4 years by default) with a unique name."""
+    """An active programme with a unique name."""
     values: dict[str, Any] = {
         "name": name or f"Programme {_unique()}",
-        "duration_years": duration_years,
         "is_active": is_active,
     }
     values.update(fields)

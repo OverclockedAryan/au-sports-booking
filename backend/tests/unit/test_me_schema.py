@@ -39,7 +39,8 @@ ME_KEYS = [
     "permissions",
     "settings",
 ]
-PROGRAM_KEYS = ["id", "name", "duration_years"]
+# Names only: programmes carry no length since ADR-012 (#148).
+PROGRAM_KEYS = ["id", "name"]
 REJECTION_KEYS = ["reason_code", "message", "rejected_at"]
 SETTINGS_KEYS = [
     "opening_time",
@@ -131,7 +132,7 @@ def test_a_full_body_round_trips_unchanged() -> None:
         "role": "student",
         "verification_status": "PENDING",
         "verified_until": None,
-        "program": {"id": 3, "name": "B.Tech", "duration_years": 4},
+        "program": {"id": 3, "name": "B.Tech"},
         "admission_year": 2024,
         "onboarding_complete": False,
         "id_card_uploaded_at": "2026-12-11T10:42:00+05:30",
@@ -156,7 +157,7 @@ def test_nested_objects_refuse_extra_keys(nested: str) -> None:
         "role": "view_only",
         "verification_status": "APPROVED",
         "verified_until": None,
-        "program": {"id": 3, "name": "B.Tech", "duration_years": 4},
+        "program": {"id": 3, "name": "B.Tech"},
         "admission_year": None,
         "onboarding_complete": True,
         "id_card_uploaded_at": None,
@@ -207,7 +208,7 @@ def test_settings_refuse_a_time_that_is_not_hh_mm(value: str) -> None:
 
 def test_unknown_fields_are_refused() -> None:
     with pytest.raises(ValidationError):
-        MeProgram.model_validate({"id": 1, "name": "BTech", "duration_years": 4, "is_active": True})
+        MeProgram.model_validate({"id": 1, "name": "BTech", "is_active": True})
 
 
 async def test_reception_admin_me_response_includes_block_courts() -> None:

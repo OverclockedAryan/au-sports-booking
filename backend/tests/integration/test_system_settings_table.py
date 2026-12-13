@@ -1,4 +1,4 @@
-"""system_settings table: server defaults, singleton and rule CHECKs, FK, repository (#17)."""
+"""system_settings table: server defaults, singleton and rule CHECKs, FK, repository (#17, #148)."""
 
 import asyncio
 import re
@@ -10,6 +10,7 @@ import pytest
 from alembic import command
 from alembic.script import ScriptDirectory
 from sqlalchemy import insert, inspect, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -56,9 +57,8 @@ async def test_inserting_only_the_id_yields_the_documented_defaults(
     )
     assert row["id_approver_roles"] == ["super_admin", "reception_admin"]
     assert row["no_show_after_mins"] == 10
-    assert row["verification_validity_months"] is None
-    assert row["academic_year_end_month"] is None
-    assert row["academic_year_end_day"] is None
+    # Everyone renews every 6 months (ADR-012).
+    assert row["verification_validity_months"] == 6
     assert row["id"] == SETTINGS_ID
     assert row["updated_by"] is None
     assert row["updated_at"].tzinfo is not None
@@ -73,7 +73,7 @@ async def test_model_reads_the_default_row(db_session: AsyncSession) -> None:
     assert settings.quota_scope is QuotaScope.PER_SPORT
     assert settings.opening_time == time(8, 0)
     assert settings.approver_roles == frozenset({Role.SUPER_ADMIN, Role.RECEPTION_ADMIN})
-    assert settings.academic_year_end is None
+    assert settings.verification_validity_months == 6
     assert settings.updated_by is None
 
 
@@ -243,40 +243,19 @@ async def test_zero_validity_months_is_rejected(db_session: AsyncSession) -> Non
         await _insert(db_session, verification_validity_months=0)
 
 
-async def test_a_decided_validity_is_accepted(db_session: AsyncSession) -> None:
+async def test_a_different_validity_is_accepted(db_session: AsyncSession) -> None:
     await _insert(db_session, verification_validity_months=12)
 
     assert (await get_system_settings(db_session)).verification_validity_months == 12
 
 
-async def test_year_end_month_without_day_is_rejected(db_session: AsyncSession) -> None:
-    async with expect_violation(db_session, "ck_system_settings_year_end_pair"):
+async def test_a_null_validity_is_rejected(db_session: AsyncSession) -> None:
+    """ADR-012: approvals always get a computed date, so the period can never be "not set"."""
+    with pytest.raises(IntegrityError, match="verification_validity_months"):
         await db_session.execute(
-            text("INSERT INTO system_settings (id, academic_year_end_month) VALUES (1, 6)")
+            text("INSERT INTO system_settings (id, verification_validity_months) VALUES (1, NULL)")
         )
-
-
-async def test_year_end_day_without_month_is_rejected(db_session: AsyncSession) -> None:
-    async with expect_violation(db_session, "ck_system_settings_year_end_pair"):
-        await _insert(db_session, academic_year_end_day=30)
-
-
-@pytest.mark.parametrize(("month", "day"), [(13, 1), (0, 1), (1, 32), (1, 0)])
-async def test_year_end_out_of_range_is_rejected(
-    db_session: AsyncSession, month: int, day: int
-) -> None:
-    async with expect_violation(db_session, "ck_system_settings_year_end_range"):
-        await _insert(db_session, academic_year_end_month=month, academic_year_end_day=day)
-
-
-@pytest.mark.parametrize(("month", "day"), [(6, 30), (2, 31)])
-async def test_year_end_in_range_is_accepted(
-    db_session: AsyncSession, month: int, day: int
-) -> None:
-    """Exact calendar validity (2/31) is left to the settings API (#69)."""
-    await _insert(db_session, academic_year_end_month=month, academic_year_end_day=day)
-
-    assert (await get_system_settings(db_session)).academic_year_end == (month, day)
+    await db_session.rollback()
 
 
 async def test_unknown_quota_scope_is_rejected(db_session: AsyncSession) -> None:
@@ -409,4 +388,61 @@ async def test_downgrading_0007_drops_system_settings(migrated_engine: AsyncEngi
         assert "system_settings" not in tables
         assert "users" in tables
     finally:
+        await asyncio.to_thread(command.upgrade, cfg, "head")
+
+
+async def _committed(engine: AsyncEngine, sql: str, **params: object) -> list[dict[str, Any]]:
+    """Run ``sql`` in its own committed transaction (Alembic runs on other connections)."""
+    async with engine.begin() as conn:
+        result = await conn.execute(text(sql), params)
+        return [dict(row) for row in result.mappings().all()] if result.returns_rows else []
+
+
+async def _columns(engine: AsyncEngine, table: str) -> set[str]:
+    async with engine.connect() as conn:
+        return await conn.run_sync(
+            lambda sync_conn: {column["name"] for column in inspect(sync_conn).get_columns(table)}
+        )
+
+
+@pytest.mark.parametrize(("stored", "expected"), [(None, 6), (12, 12)])
+async def test_0013_sets_a_missing_validity_to_six_and_keeps_a_chosen_one(
+    migrated_engine: AsyncEngine, stored: int | None, expected: int
+) -> None:
+    """Upgrading a database from before ADR-012: "not set yet" becomes 6, a chosen value stays,
+    programmes keep their names, and the programme-length and academic-year columns that the
+    downgrade brings back are dropped again.
+    """
+    cfg = make_alembic_config(migrated_engine.url.render_as_string(hide_password=False))
+    revision = ScriptDirectory.from_config(cfg).get_revision("0013")
+    assert revision is not None
+    assert isinstance(revision.down_revision, str)
+    program = "Migration BTech 0013"
+
+    try:
+        await asyncio.to_thread(command.downgrade, cfg, revision.down_revision)
+        assert await _columns(migrated_engine, "programs") > {"id", "name", "is_active"}
+        assert await _columns(migrated_engine, "system_settings") > set(SETTINGS_DEFAULTS)
+        await _committed(
+            migrated_engine,
+            "INSERT INTO system_settings (id, verification_validity_months) VALUES (1, :months)",
+            months=stored,
+        )
+        await _committed(
+            migrated_engine, "INSERT INTO programs (name) VALUES (:name)", name=program
+        )
+
+        await asyncio.to_thread(command.upgrade, cfg, "0013")
+
+        rows = await _committed(migrated_engine, "SELECT * FROM system_settings")
+        assert [row["verification_validity_months"] for row in rows] == [expected]
+        assert set(rows[0]) == set(SETTINGS_DEFAULTS) | BOOKKEEPING
+        assert await _columns(migrated_engine, "programs") == {"id", "name", "is_active"}
+        names = await _committed(
+            migrated_engine, "SELECT name FROM programs WHERE name = :name", name=program
+        )
+        assert names == [{"name": program}]
+    finally:
+        await _committed(migrated_engine, "DELETE FROM system_settings")
+        await _committed(migrated_engine, "DELETE FROM programs WHERE name = :name", name=program)
         await asyncio.to_thread(command.upgrade, cfg, "head")

@@ -76,7 +76,7 @@ async def _default_settings(db_session: AsyncSession) -> None:
 
 @pytest.fixture
 async def program(db_session: AsyncSession) -> Program:
-    program = Program(name="BTech", duration_years=4)
+    program = Program(name="BTech")
     db_session.add(program)
     await db_session.flush()
     return program
@@ -135,7 +135,7 @@ async def test_pending_student_who_finished_onboarding(
 
     assert body["verification_status"] == "PENDING"
     assert body["verified_until"] is None
-    assert body["program"] == {"id": program.id, "name": "BTech", "duration_years": 4}
+    assert body["program"] == {"id": program.id, "name": "BTech"}
     assert body["admission_year"] == 2024
     assert body["onboarding_complete"] is True
     assert body["permissions"] == []
@@ -158,7 +158,7 @@ async def test_approved_student(make_user: MakeUser, client_as: ClientAs, progra
         "role": "student",
         "verification_status": "APPROVED",
         "verified_until": VERIFIED_UNTIL.isoformat(),
-        "program": {"id": program.id, "name": "BTech", "duration_years": 4},
+        "program": {"id": program.id, "name": "BTech"},
         "admission_year": 2024,
         "onboarding_complete": True,
         # 04:30 UTC is 10:00 in IST.
@@ -216,7 +216,7 @@ async def test_a_deactivated_programme_is_still_shown(
 
     body = await _get_me(client_as(user))
 
-    assert body["program"] == {"id": program.id, "name": "BTech", "duration_years": 4}
+    assert body["program"] == {"id": program.id, "name": "BTech"}
 
 
 async def test_a_programme_change_shows_on_the_next_call(
@@ -227,15 +227,11 @@ async def test_a_programme_change_shows_on_the_next_call(
 
     # The session already holds the Program row; the next call must still read the new values.
     await db_session.execute(
-        text("UPDATE programs SET name = 'B.Tech', duration_years = 5 WHERE id = :id"),
+        text("UPDATE programs SET name = 'B.Tech' WHERE id = :id"),
         {"id": program.id},
     )
 
-    assert (await _get_me(client))["program"] == {
-        "id": program.id,
-        "name": "B.Tech",
-        "duration_years": 5,
-    }
+    assert (await _get_me(client))["program"] == {"id": program.id, "name": "B.Tech"}
 
 
 @pytest.mark.parametrize("role", [Role.SUPER_ADMIN, Role.RECEPTION_ADMIN, Role.VIEW_ONLY])
@@ -276,7 +272,7 @@ async def test_a_promoted_student_keeps_programme_and_year_as_stored(
     assert resp.status_code == 200
     body = resp.json()
     assert body["role"] == "reception_admin"
-    assert body["program"] == {"id": program.id, "name": "BTech", "duration_years": 4}
+    assert body["program"] == {"id": program.id, "name": "BTech"}
     assert body["admission_year"] == 2024
     assert body["verified_until"] is None
     assert body["onboarding_complete"] is True

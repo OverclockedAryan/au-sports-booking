@@ -1,7 +1,8 @@
 """PATCH /api/v1/admin/users/{id}/status: approve an ID against PostgreSQL (#39).
 
-Each test sets ``verification_validity_months`` itself (``NULL`` by default, as in a fresh
-install) and checks the response, the stored row, and the one audit row and one email row.
+The settings row holds the documented defaults (``verification_validity_months`` = 6: everyone
+renews every 6 months, ADR-012). Each test checks the response, the stored row, and the one audit
+row and one email row.
 """
 
 import uuid
@@ -16,7 +17,7 @@ from app.core.time import today_ist
 from app.models import AuditLog, EmailOutbox, User
 from app.models.enums import RejectionCode, Role, VerificationStatus
 from app.services.verification import assert_can_book
-from tests.conftest import ClientAs
+from tests.conftest import ClientAs, FreezeTime
 from tests.factories import make_settings, make_staff, make_student
 
 pytestmark = pytest.mark.db
@@ -53,7 +54,7 @@ async def _unchanged(db: AsyncSession, student: User, status: VerificationStatus
 
 @pytest.fixture(autouse=True)
 async def _settings(db_session: AsyncSession) -> None:
-    await make_settings(db_session, verification_validity_months=6)
+    await make_settings(db_session)
 
 
 async def test_a_pending_student_is_approved_with_the_computed_date(
@@ -126,35 +127,48 @@ async def test_a_manual_date_overrides_the_computed_one_and_may_be_later(
     assert audits[0].details["source"] == "manual"
 
 
-async def test_without_a_rule_a_date_is_required_and_nothing_changes(
-    db_session: AsyncSession, client_as: ClientAs
+@pytest.mark.parametrize(
+    ("now", "expected"),
+    [
+        ("2026-12-12T10:00:00+05:30", "2027-06-12"),
+        ("2026-08-31T10:00:00+05:30", "2027-02-28"),  # end-of-month clamp, never in March
+        ("2027-08-31T23:59:00+05:30", "2028-02-29"),  # a leap February; still 31 Aug in IST
+    ],
+)
+async def test_the_computed_date_is_six_months_after_the_approval_day(
+    db_session: AsyncSession,
+    client_as: ClientAs,
+    frozen_time: FreezeTime,
+    now: str,
+    expected: str,
 ) -> None:
-    await make_settings(db_session)  # verification_validity_months is NULL
+    """ADR-012: approval date (IST) + 6 calendar months, whatever the programme or year."""
+    frozen_time(now)
     admin = await make_staff(db_session)
-    student = await make_student(db_session, status=S.PENDING)
+    student = await make_student(db_session, status=S.PENDING, admission_year=2020)
 
     resp = await client_as(admin).patch(_url(student), json=_body())
 
-    assert resp.status_code == 400
-    assert resp.json()["error_code"] == "VERIFICATION_EXPIRY_REQUIRED"
-    assert "No expiry rule is set yet" in resp.json()["message"]
-    await _unchanged(db_session, student, S.PENDING)
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["verified_until"] == expected
+    await db_session.refresh(student)
+    assert student.verified_until == date.fromisoformat(expected)
 
 
-async def test_without_a_rule_a_manual_date_approves(
-    db_session: AsyncSession, client_as: ClientAs
+async def test_a_changed_validity_period_applies_to_the_next_approval(
+    db_session: AsyncSession, client_as: ClientAs, frozen_time: FreezeTime
 ) -> None:
-    await make_settings(db_session)
+    frozen_time("2026-12-12T10:00:00+05:30")
+    await make_settings(db_session, verification_validity_months=3)
     admin = await make_staff(db_session)
     student = await make_student(db_session, status=S.PENDING)
-    until = today_ist() + timedelta(days=90)
 
-    listing = await client_as(admin).get(f"/api/v1/admin/users/{student.id}")
-    resp = await client_as(admin).patch(_url(student), json=_body(verified_until=until.isoformat()))
+    detail = await client_as(admin).get(f"/api/v1/admin/users/{student.id}")
+    resp = await client_as(admin).patch(_url(student), json=_body())
 
-    assert listing.json()["proposed_verified_until"] is None
+    assert detail.json()["proposed_verified_until"] == "2027-03-12"
     assert resp.status_code == 200, resp.text
-    assert resp.json()["verified_until"] == until.isoformat()
+    assert resp.json()["verified_until"] == "2027-03-12"
 
 
 @pytest.mark.parametrize("offset_days", [-1, 3700])
@@ -169,7 +183,7 @@ async def test_a_manual_date_outside_today_to_ten_years_is_refused(
 
     assert resp.status_code == 400
     assert resp.json()["error_code"] == "VERIFICATION_EXPIRY_REQUIRED"
-    assert resp.json()["message"] == "Pick an expiry date from today onwards."
+    assert resp.json()["message"] == "Pick an expiry date from today to 10 years ahead."
     await _unchanged(db_session, student, S.PENDING)
 
 

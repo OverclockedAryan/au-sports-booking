@@ -61,7 +61,7 @@ async def _unchanged(db: AsyncSession, student: User, status: VerificationStatus
 
 @pytest.fixture(autouse=True)
 async def _settings(db_session: AsyncSession) -> None:
-    await make_settings(db_session, verification_validity_months=6)
+    await make_settings(db_session)
 
 
 @pytest.fixture

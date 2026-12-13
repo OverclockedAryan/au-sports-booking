@@ -235,7 +235,7 @@ async def test_pre_created_staff_row_is_accepted(db_session: AsyncSession) -> No
 
 
 async def test_relationships(db_session: AsyncSession) -> None:
-    program = Program(name="BTech", duration_years=4)
+    program = Program(name="BTech")
     admin = User(
         email="sonia.mehta@ahduni.edu.in",
         full_name="Sonia Mehta",
