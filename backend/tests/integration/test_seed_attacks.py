@@ -116,9 +116,7 @@ async def test_base_seed_keeps_a_settings_row_with_every_column_edited(
             advance_booking_days=7,
             no_show_after_mins=0,
             id_approver_roles=["super_admin"],
-            verification_validity_months=6,
-            academic_year_end_month=5,
-            academic_year_end_day=31,
+            verification_validity_months=12,
             expiry_reminder_days=0,
             updated_by=admin.id,
         )

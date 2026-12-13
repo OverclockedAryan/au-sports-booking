@@ -1,4 +1,4 @@
-import { ChevronDown, CircleAlert, TriangleAlert } from 'lucide-react';
+import { ChevronDown, CircleAlert } from 'lucide-react';
 import { type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
@@ -11,13 +11,12 @@ export interface PillOption {
   label: string;
 }
 
-/** `<ValuePill>`: the value inside a rule sentence, as a native select (amber "Not set yet"). */
+/** `<ValuePill>`: the value inside a rule sentence, as a native select. */
 export function PillSelect({
   label,
   value,
   options,
   onChange,
-  notSet = false,
   changed = false,
 }: {
   /** Accessible name — the sentence the pill sits in. */
@@ -25,27 +24,17 @@ export function PillSelect({
   value: string;
   options: readonly PillOption[];
   onChange: (value: string) => void;
-  notSet?: boolean;
   changed?: boolean;
 }) {
   return (
     <span className="relative inline-flex">
-      {notSet && (
-        <TriangleAlert
-          aria-hidden="true"
-          size={17}
-          strokeWidth={2}
-          className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-amber"
-        />
-      )}
       <select
         aria-label={label}
         value={value}
         onChange={(e) => onChange(e.target.value)}
         className={cn(
           pill,
-          'appearance-none py-1.5 pr-9',
-          notSet ? 'border-amber-line bg-amber-tint pl-9 text-amber' : 'border-line-strong pl-3',
+          'appearance-none border-line-strong py-1.5 pr-9 pl-3',
           changed && 'ring-2 ring-gold ring-offset-1',
         )}
       >

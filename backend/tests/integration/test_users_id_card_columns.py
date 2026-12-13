@@ -140,7 +140,7 @@ async def test_path_format_check_uses_the_storage_pattern(db_session: AsyncSessi
 
 
 async def test_valid_pair_with_consent_is_accepted(db_session: AsyncSession) -> None:
-    program = Program(name="BTech", duration_years=4)
+    program = Program(name="BTech")
     db_session.add(program)
     await db_session.flush()
     consent = now_utc()
