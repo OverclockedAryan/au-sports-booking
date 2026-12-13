@@ -238,9 +238,21 @@ async def test_max_courts_per_day_of_one_is_accepted(db_session: AsyncSession) -
     assert (await get_system_settings(db_session)).max_courts_per_day == 1
 
 
-async def test_zero_validity_months_is_rejected(db_session: AsyncSession) -> None:
+@pytest.mark.parametrize("months", [0, -1, 121, 100_000])
+async def test_validity_months_outside_1_to_120_are_rejected(
+    db_session: AsyncSession, months: int
+) -> None:
     async with expect_violation(db_session, "ck_system_settings_validity_positive"):
-        await _insert(db_session, verification_validity_months=0)
+        await _insert(db_session, verification_validity_months=months)
+
+
+@pytest.mark.parametrize("months", [1, 120])
+async def test_validity_months_at_the_bounds_are_accepted(
+    db_session: AsyncSession, months: int
+) -> None:
+    await _insert(db_session, verification_validity_months=months)
+
+    assert (await get_system_settings(db_session)).verification_validity_months == months
 
 
 async def test_a_different_validity_is_accepted(db_session: AsyncSession) -> None:
@@ -405,13 +417,13 @@ async def _columns(engine: AsyncEngine, table: str) -> set[str]:
         )
 
 
-@pytest.mark.parametrize(("stored", "expected"), [(None, 6), (12, 12)])
+@pytest.mark.parametrize(("stored", "expected"), [(None, 6), (12, 12), (120, 120), (500, 120)])
 async def test_0013_sets_a_missing_validity_to_six_and_keeps_a_chosen_one(
     migrated_engine: AsyncEngine, stored: int | None, expected: int
 ) -> None:
-    """Upgrading a database from before ADR-012: "not set yet" becomes 6, a chosen value stays,
-    programmes keep their names, and the programme-length and academic-year columns that the
-    downgrade brings back are dropped again.
+    """Upgrading a database from before ADR-012: "not set yet" becomes 6, a chosen value in
+    1..120 stays and a larger one becomes 120 (the new CHECK), programmes keep their names, and
+    the programme-length and academic-year columns that the downgrade brings back are dropped.
     """
     cfg = make_alembic_config(migrated_engine.url.render_as_string(hide_password=False))
     revision = ScriptDirectory.from_config(cfg).get_revision("0013")

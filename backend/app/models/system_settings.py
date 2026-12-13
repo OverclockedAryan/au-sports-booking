@@ -61,7 +61,9 @@ class SystemSettings(Base):
             "default_daily_quota >= 1 AND (max_courts_per_day IS NULL OR max_courts_per_day >= 1)",
             name="quota_positive",
         ),
-        CheckConstraint("verification_validity_months > 0", name="validity_positive"),
+        # 1..120 months: at most 10 years, like a typed verified_until (MAX_VERIFIED_UNTIL_YEARS
+        # in app/services/verification.py); must equal VALIDITY_CHECK in migration 0013.
+        CheckConstraint("verification_validity_months BETWEEN 1 AND 120", name="validity_positive"),
     )
 
     # Server defaults are written exactly as in migration 0007. PostgreSQL reports the TIME and

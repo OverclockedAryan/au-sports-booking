@@ -29,6 +29,7 @@ from app.repositories.system_settings import (
     get_system_settings,
     get_system_settings_for_update,
 )
+from app.services.verification import MAX_VERIFIED_UNTIL_YEARS
 from tests.conftest import make_alembic_config
 
 TABLE = Base.metadata.tables["system_settings"]
@@ -123,7 +124,14 @@ def test_expiry_inputs_are_the_validity_period_only() -> None:
     """ADR-012 (#148): programmes are names only and the validity period is always set."""
     assert set(Base.metadata.tables["programs"].columns.keys()) == {"id", "name", "is_active"}
     assert not TABLE.c.verification_validity_months.nullable
-    assert _check_sql("validity_positive") == "verification_validity_months > 0"
+
+
+def test_validity_months_are_bounded_by_the_ten_year_rule() -> None:
+    """At most as long as a typed verified_until may be (10 years), so add_months never
+    overflows a date for any stored value (#148 review)."""
+    assert _check_sql("validity_positive") == (
+        f"verification_validity_months BETWEEN 1 AND {12 * MAX_VERIFIED_UNTIL_YEARS}"
+    )
 
 
 def test_settings_defaults_mapping_is_read_only() -> None:
@@ -204,6 +212,14 @@ def test_approver_roles_check_matches_migration_0012() -> None:
     revision = script.get_revision("0012")
     assert revision is not None
     assert _check_sql("id_approver_roles_valid") == revision.module.NEW_CHECK
+
+
+def test_validity_check_matches_migration_0013() -> None:
+    """The same pin for ``ck_system_settings_validity_positive`` and migration 0013."""
+    script = ScriptDirectory.from_config(make_alembic_config("postgresql+asyncpg://unused/x_test"))
+    revision = script.get_revision("0013")
+    assert revision is not None
+    assert _check_sql("validity_positive") == revision.module.VALIDITY_CHECK
 
 
 # --- Model helpers ------------------------------------------------------------------------
