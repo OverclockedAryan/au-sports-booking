@@ -50,6 +50,33 @@ def test_year_range_is_this_year_down_ten() -> None:
     assert admission_year_range() == (YEAR - 10, YEAR)
 
 
+async def test_the_year_range_does_not_depend_on_any_programme(db_session: AsyncSession) -> None:
+    """ADR-012 / #148: programmes have no length any more, so adding one moves nothing."""
+    before = admission_year_range()
+    await make_program(db_session, name="A very long programme")
+
+    assert admission_year_range() == before == (YEAR - 10, YEAR)
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Product question (#148, ADR-012): the 10-year admission-year lookback was the largest "
+        "programme duration, which no longer exists, and faculty and staff now use the same flow "
+        "and may have joined AU earlier. The docs give no new rule, so the bound stays "
+        "ADMISSION_YEAR_MAX_AGE_YEARS = 10 until the team decides."
+    ),
+)
+async def test_someone_who_joined_au_more_than_ten_years_ago_can_onboard(
+    db_session: AsyncSession,
+) -> None:
+    program = await make_program(db_session)
+
+    result = await _validate(db_session, program_id=program.id, admission_year=YEAR - 15)
+
+    assert result is program
+
+
 @pytest.mark.parametrize("year", [YEAR, YEAR - 10])
 async def test_accepts_boundary_years(db_session: AsyncSession, year: int) -> None:
     program = await make_program(db_session)
@@ -112,3 +139,14 @@ async def test_error_is_the_400_invalid_onboarding_envelope(db_session: AsyncSes
 
     assert excinfo.value.status_code == 400
     assert excinfo.value.error_code is ErrorCode.INVALID_ONBOARDING
+
+
+@pytest.mark.parametrize("program_id", [2**31, 2**63, -(2**31) - 1, 0, -1])
+async def test_an_id_outside_integer_range_is_unknown_not_a_database_error(
+    db_session: AsyncSession, program_id: int
+) -> None:
+    # Also the path of the staff correction (#42): the id never reaches PostgreSQL.
+    with pytest.raises(InvalidOnboardingError) as excinfo:
+        await _validate(db_session, program_id=program_id)
+
+    assert excinfo.value.message == INVALID_PROGRAM_MESSAGE

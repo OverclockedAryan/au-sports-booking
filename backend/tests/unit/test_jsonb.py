@@ -116,3 +116,26 @@ def test_unsupported_type_is_rejected_without_echoing_the_value() -> None:
 def test_non_finite_floats_are_rejected(value: float) -> None:
     with pytest.raises(ValueError, match="NaN or infinity"):
         to_jsonb(value)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "a\x00b",
+        "\x00",
+        ["ok", "bad\x00"],
+        {"reason": "WSP\x00"},
+        {"nested": {"list": [{"x": "\x00"}]}},
+    ],
+)
+def test_nul_characters_are_rejected_without_echoing_the_value(value: object) -> None:
+    # PostgreSQL text and JSONB cannot hold U+0000 (asyncpg fails at flush with SQLSTATE 22P05,
+    # leaving the session unusable), so it is refused before anything reaches the session.
+    with pytest.raises(ValueError, match="NUL") as excinfo:
+        to_jsonb(value)
+    assert "WSP" not in str(excinfo.value)
+
+
+def test_a_nul_character_in_a_key_is_rejected() -> None:
+    with pytest.raises(ValueError, match="NUL"):
+        to_jsonb_object({"rea\x00son": "WSP"})

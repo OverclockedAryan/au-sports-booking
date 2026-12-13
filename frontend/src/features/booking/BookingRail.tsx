@@ -87,7 +87,6 @@ function TodayBookings({
                         sportId={booking.sport_id}
                         venueId={booking.venue_id}
                         start={booking.start_time}
-                        end={booking.end_time}
                         sportName={booking.sport_name}
                         courtName={booking.venue_name}
                         className={info?.canCancel ? undefined : 'col-span-2'}

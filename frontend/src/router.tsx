@@ -148,7 +148,9 @@ export const routes: RouteObject[] = [
 
       /* ── Approved students ────────────────────────────────────────────────── */
       {
-        element: <RequireStudent />,
+        // Students who aren't approved yet can look at the times (read-only, with a banner back to
+        // their status page — pages.md); booking itself is refused by the server.
+        element: <RequireStudent allow={['pending', 'rejected', 'expired', 'approved']} />,
         children: [
           {
             element: <StudentLayout />,
@@ -162,6 +164,16 @@ export const routes: RouteObject[] = [
                   screens: ['S05', 'S06', 'S07', 'S08', 'SD01', 'SD02'],
                 } satisfies RouteHandle,
               },
+            ],
+          },
+        ],
+      },
+      {
+        element: <RequireStudent />,
+        children: [
+          {
+            element: <StudentLayout />,
+            children: [
               {
                 path: 'my-bookings',
                 lazy: page(() => import('@/features/my-bookings/MyBookingsPage')),

@@ -33,6 +33,8 @@ export interface ReviewPanelProps {
   onDeciding: (id: string) => void;
   /** After approve/reject (or a 409): open the next student. */
   onDecided: () => void;
+  /** The student sent new photos meanwhile: keep this student open (they move in the queue). */
+  onKeep: () => void;
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -61,6 +63,7 @@ export function ReviewPanel({
   onNext,
   onDeciding,
   onDecided,
+  onKeep,
 }: ReviewPanelProps) {
   const toast = useToast();
   const status = useUpdateUserStatus();
@@ -100,12 +103,6 @@ export function ReviewPanel({
 
   async function approve() {
     if (deciding.current) return;
-    const until = expiry ?? student.proposed_verified_until;
-    if (!until) {
-      setExpiryError('Pick the date until which this student can book.');
-      setFocusExpiry((n) => n + 1);
-      return;
-    }
     deciding.current = true;
     onDeciding(student.id);
     try {
@@ -115,6 +112,8 @@ export function ReviewPanel({
           status: 'APPROVED',
           expected_status: 'PENDING',
           ...(expiry ? { verified_until: expiry } : {}),
+          // Photos the student replaced after they were opened come back as 409 too.
+          expected_id_card_uploaded_at: student.id_card_uploaded_at,
         },
       });
       toast.show({
@@ -127,9 +126,14 @@ export function ReviewPanel({
       if (isApiError(error, 'INVALID_STATUS_TRANSITION')) {
         handleStale();
       } else if (isApiError(error, 'VERIFICATION_EXPIRY_REQUIRED')) {
+        // The server refused the picked end date (before today or over 10 years ahead).
         setExpiryError(getErrorMessage(error));
         setEditingExpiry(true);
         setFocusExpiry((n) => n + 1);
+      } else if (isApiError(error, 'ID_PHOTOS_CHANGED')) {
+        // Stay on this student: the list refetches, so the new photos show here.
+        toast.show({ message: getErrorMessage(error), tone: 'danger' });
+        onKeep();
       } else {
         toast.show({ message: getErrorMessage(error), tone: 'danger' });
       }

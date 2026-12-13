@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 from pydantic import SecretStr, ValidationError
 
-from app.core.config import AppConfig
+from app.core.config import AppConfig, get_config
 from tests.conftest import TEST_MIGRATION_URL, make_prod_config, make_test_config
 
 
@@ -512,3 +512,231 @@ def test_smtp_credentials_are_refused_without_tls() -> None:
             SMTP_SECURITY="none",
         )
     assert "SMTP_SECURITY" in str(exc_info.value)
+
+
+# --- Attacks: unsafe or confusing values are refused, and errors never echo them -------------
+
+
+def _env_config(monkeypatch: pytest.MonkeyPatch, **env: str) -> AppConfig:
+    """Build AppConfig from real environment strings only (no .env files)."""
+    for field_name in AppConfig.model_fields:
+        monkeypatch.delenv(field_name, raising=False)
+    base = {
+        "DATABASE_URL": "postgresql+asyncpg://app:pw-1234@db:5432/au_sports",
+        "JWT_SECRET": "dev-secret-that-is-at-least-32-characters",
+    }
+    for name, value in {**base, **env}.items():
+        monkeypatch.setenv(name, value)
+    return AppConfig(_env_file=None)
+
+
+@pytest.mark.parametrize("app_env", ["Production", "PRODUCTION", " production", "prod", "staging"])
+def test_an_app_env_that_is_not_exactly_one_of_the_three_is_refused(
+    monkeypatch: pytest.MonkeyPatch, app_env: str
+) -> None:
+    # Fail closed: a near-miss of "production" must not quietly start with development rules.
+    with pytest.raises(ValidationError) as exc_info:
+        _env_config(monkeypatch, APP_ENV=app_env)
+
+    assert "APP_ENV" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("JWT_EXPIRE_MINUTES", "60.5"),
+        ("JWT_EXPIRE_MINUTES", "1e3"),
+        ("JWT_EXPIRE_MINUTES", "0x10"),
+        ("JWT_EXPIRE_MINUTES", ""),
+        ("JWT_EXPIRE_MINUTES", "true"),
+        ("JWT_EXPIRE_MINUTES", "4"),
+        ("JWT_EXPIRE_MINUTES", "43201"),
+        ("COOKIE_SECURE", "maybe"),
+        ("COOKIE_SECURE", "2"),
+        ("SMTP_PORT", "0"),
+        ("SMTP_PORT", "65536"),
+        ("SMTP_PORT", "-25"),
+        ("EMAIL_MAX_PER_MINUTE", "0"),
+        ("EMAIL_DAILY_LIMIT", "-1"),
+        ("EMAIL_MAX_ATTEMPTS", "1.5"),
+        ("SMTP_SECURITY", "TLS"),
+        ("LOG_LEVEL", "CRITICAL"),
+    ],
+)
+def test_type_confused_environment_values_are_refused_and_named_without_the_value(
+    monkeypatch: pytest.MonkeyPatch, name: str, value: str
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        _env_config(monkeypatch, **{name: value})
+
+    err = str(exc_info.value)
+    assert name in err
+    assert "pw-1234" not in err
+    assert "input_value" not in err
+
+
+@pytest.mark.parametrize(
+    "bad_origin",
+    [
+        "http://user@localhost:5173",
+        "http://user:pw@localhost:5173",
+        "http://localhost:5173?x=1",
+        "http://localhost:5173#top",
+        "http://",
+        "http:localhost:5173",
+        "http:///localhost:5173",
+        "javascript://localhost:5173",
+        "null",
+        "http://[::A]:5173",
+        "https://Sports.ahduni.edu.in",
+        "http://localhost:5173/ ",
+        "http://localhost:-1",
+        "http://*.ahduni.edu.in",
+    ],
+)
+def test_cors_origin_attacks_are_refused(bad_origin: str) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        make_test_config(CORS_ORIGINS=bad_origin)
+
+    assert "CORS_ORIGINS" in str(exc_info.value)
+
+
+def test_cors_origins_are_trimmed_and_accept_ipv6_hosts() -> None:
+    cfg = make_test_config(CORS_ORIGINS=" http://[::1]:5173 ,, https://sports.ahduni.edu.in ")
+
+    assert cfg.CORS_ORIGINS == ["http://[::1]:5173", "https://sports.ahduni.edu.in"]
+
+
+@pytest.mark.parametrize("origin", ["https://sports.ahduni.edu.in:443", "http://localhost:80"])
+def test_cors_origin_with_a_default_port_is_refused(origin: str) -> None:
+    with pytest.raises(ValidationError):
+        make_test_config(CORS_ORIGINS=origin)
+
+
+@pytest.mark.parametrize(
+    "bad_email",
+    [
+        "boss@ahduni.edu.in.evil.example",
+        "boss@evilahduni.edu.in",
+        "boss@sub.ahduni.edu.in.",
+        "boss@b@ahduni.edu.in",
+        "@ahduni.edu.in",
+        "boss@ahduni.edu.in\x00",
+        "bo ss@ahduni.edu.in",
+        "boss\n@ahduni.edu.in",
+        "boss@ahduni..edu.in",
+        "BOSS@AHDUNİ.EDU.IN",  # dotted capital I lower-cases to "i" plus a combining dot
+        "boss@ahduni.edu.in;evil@example.com",
+    ],
+)
+def test_super_admin_email_lookalikes_are_refused_without_echo(bad_email: str) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        make_test_config(SUPER_ADMIN_EMAILS=bad_email)
+
+    err = str(exc_info.value)
+    assert "SUPER_ADMIN_EMAILS" in err
+    assert "evil" not in err
+
+
+def test_super_admin_emails_accept_a_list_and_none_and_drop_duplicates() -> None:
+    from_list = make_test_config(SUPER_ADMIN_EMAILS=["Boss@ahduni.edu.in", " boss@AHDUNI.edu.in"])
+    from_none = make_test_config(SUPER_ADMIN_EMAILS=None)
+
+    assert from_list.SUPER_ADMIN_EMAILS == ["boss@ahduni.edu.in"]
+    assert from_none.SUPER_ADMIN_EMAILS == []
+
+
+def test_a_non_list_super_admin_value_is_refused() -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        make_test_config(SUPER_ADMIN_EMAILS=42)
+
+    assert "SUPER_ADMIN_EMAILS" in str(exc_info.value)
+
+
+@pytest.mark.parametrize(
+    "bad_dsn",
+    [
+        "postgresql+asyncpg://user:pw-1234@/au_sports",
+        "postgresql+asyncpg://user:pw-1234@db:5432",
+        "postgresql+asyncpg://user:pw-1234@db:5432/",
+        "postgresql+psycopg://user:pw-1234@db:5432/au_sports",
+        "  ",
+    ],
+)
+def test_database_url_without_host_or_database_is_refused_without_the_password(
+    bad_dsn: str,
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        make_test_config(DATABASE_URL=SecretStr(bad_dsn))
+
+    err = str(exc_info.value)
+    assert "DATABASE_URL" in err
+    assert "pw-1234" not in err
+
+
+def test_database_url_surrounding_whitespace_is_stripped() -> None:
+    cfg = make_test_config(DATABASE_URL=SecretStr("  postgresql+asyncpg://a:b@db:5432/x \n"))
+
+    assert cfg.DATABASE_URL.get_secret_value() == "postgresql+asyncpg://a:b@db:5432/x"
+
+
+@pytest.mark.parametrize("blank", ["", "   ", "\t\n"])
+def test_a_blank_jwt_secret_is_refused_even_in_test(blank: str) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        make_test_config(JWT_SECRET=SecretStr(blank))
+
+    assert "JWT_SECRET must not be empty." in str(exc_info.value)
+
+
+def test_blank_optional_secrets_become_none() -> None:
+    cfg = make_test_config(MIGRATION_DATABASE_URL=SecretStr("  "), SMTP_PASSWORD=SecretStr(""))
+
+    assert cfg.MIGRATION_DATABASE_URL is None
+    assert cfg.SMTP_PASSWORD is None
+
+
+@pytest.mark.parametrize(
+    "placeholder",
+    ["Change-Me-0123456789abcdef0123456789", "xx-REPLACE_ME-0123456789abcdef0123", "ChangeMe" * 5],
+)
+def test_production_placeholder_check_ignores_case_and_never_echoes_the_secret(
+    placeholder: str,
+) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        make_prod_config(JWT_SECRET=SecretStr(placeholder))
+
+    err = str(exc_info.value)
+    assert "placeholder" in err
+    assert placeholder not in err
+
+
+@pytest.mark.parametrize(
+    "smtp_from",
+    [
+        "AU Sports <sports@ahduni.edu.in>\nBcc: evil@example.com",
+        "AU Sports <sports@ahduni.edu.in>\rBcc: evil@example.com",
+        "<>",
+        "AU Sports <sports at ahduni.edu.in>",
+        "sports@localhost",
+    ],
+)
+def test_smtp_from_attacks_are_refused(smtp_from: str) -> None:
+    with pytest.raises(ValidationError) as exc_info:
+        make_test_config(SMTP_FROM=smtp_from)
+
+    assert "SMTP_FROM" in str(exc_info.value)
+
+
+def test_get_config_is_cached_and_read_from_the_environment(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for field_name in AppConfig.model_fields:
+        monkeypatch.delenv(field_name, raising=False)
+    monkeypatch.chdir(Path(__file__).parent)  # no .env files here
+    monkeypatch.setenv("DATABASE_URL", "postgresql+asyncpg://app:pw@db:5432/au_sports")
+    monkeypatch.setenv("JWT_SECRET", "dev-secret-that-is-at-least-32-characters")
+
+    first = get_config()
+
+    assert get_config() is first
+    assert first.APP_ENV == "development"

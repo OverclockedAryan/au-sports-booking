@@ -120,3 +120,60 @@ def test_ensure_storage_dir_refuses_a_file(tmp_path: Path) -> None:
     blocker.write_text("x")
     with pytest.raises(RuntimeError, match="ID_CARD_STORAGE_DIR"):
         ensure_storage_dir(blocker / "sub")
+
+
+def test_a_failed_move_into_place_leaves_no_temp_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def fail(src: object, dst: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(os, "replace", fail)
+    with pytest.raises(OSError, match="disk full"):
+        write_id_card(b"x", tmp_path)
+    assert [p for p in tmp_path.rglob("*") if p.is_file()] == []
+
+
+def test_a_file_where_the_folder_should_be_is_an_error_not_a_misplaced_write(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "ab" + "0" * 30
+    monkeypatch.setattr("app.storage.id_cards.secrets.token_hex", lambda n: token)
+    (tmp_path / "ab").write_bytes(b"not a folder")
+
+    with pytest.raises(OSError):
+        write_id_card(b"x", tmp_path)
+    assert (tmp_path / "ab").read_bytes() == b"not a folder"
+
+
+def test_an_existing_temp_file_is_never_reused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    token = "cd" + "1" * 30
+    monkeypatch.setattr("app.storage.id_cards.secrets.token_hex", lambda n: token)
+    (tmp_path / "cd").mkdir()
+    planted = tmp_path / "cd" / f".{token}.tmp"
+    planted.write_bytes(b"planted")
+
+    with pytest.raises(FileExistsError):
+        write_id_card(b"x", tmp_path)
+    assert planted.read_bytes() == b"planted"  # O_EXCL: not truncated, not followed
+
+
+@pytest.mark.parametrize("bad", ["3f/" + "0" * 32 + ".webp\n", "3f/" + "0" * 32 + ".webp\x00"])
+def test_delete_refuses_a_path_with_a_trailing_control_character(
+    tmp_path: Path, bad: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    with caplog.at_level("WARNING"):
+        assert delete_id_card(bad, tmp_path) is False
+    assert any(r.__dict__.get("error_type") == "ValueError" for r in caplog.records)
+
+
+def test_ensure_storage_dir_error_names_the_root_but_not_the_os_message(tmp_path: Path) -> None:
+    blocker = tmp_path / "file"
+    blocker.write_text("x")
+    with pytest.raises(RuntimeError) as excinfo:
+        ensure_storage_dir(blocker)
+    message = str(excinfo.value)
+    assert blocker.as_posix() in message
+    assert "Errno" not in message

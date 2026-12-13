@@ -17,6 +17,7 @@ import { useSession } from '@/auth/useSession';
 import { Avatar, Button, Card, Skeleton, Tag } from '@/components/ui';
 import { useQuota, useSports } from '@/lib/api/queries';
 import type { Me } from '@/lib/api/types';
+import { renewalEvery } from '@/lib/renewal';
 import { formatLongDate } from '@/lib/time';
 import { bookingRules, type RuleId } from './bookingRules';
 
@@ -86,7 +87,7 @@ function IdCheckCard({ me }: { me: Me }) {
         <div className="flex items-center justify-between gap-4">
           <dt className="flex items-center gap-2.5 text-slate">
             <CalendarDays aria-hidden="true" size={22} strokeWidth={2} className="shrink-0" />
-            Access valid until
+            Your ID check is valid until
           </dt>
           <dd className="text-right font-semibold text-ink">
             {me.verified_until ? (
@@ -109,11 +110,10 @@ function IdCheckCard({ me }: { me: Me }) {
         </div>
       </dl>
       {/* TODO(contract): expiry_reminder_days isn't in GET /me settings, so no day count here. */}
-      {me.verified_until && (
-        <p className="mt-3 text-[0.9375rem] text-slate">
-          We&apos;ll email you a reminder before it ends.
-        </p>
-      )}
+      <p className="mt-3 text-[0.9375rem] text-slate">
+        Everyone renews their ID check {renewalEvery(me.settings.verification_validity_months)}.
+        {me.verified_until && " We'll email you a reminder before yours ends."}
+      </p>
     </Card>
   );
 }

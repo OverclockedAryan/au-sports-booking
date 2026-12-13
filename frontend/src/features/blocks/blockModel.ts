@@ -89,7 +89,9 @@ export function listShortDates(dates: readonly string[]): string {
 /** "Aarav Patel" → "Aarav P." */
 export function shortName(fullName: string): string {
   const parts = fullName.trim().split(/\s+/);
-  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1].charAt(0)}.` : parts[0];
+  // First code point, so an emoji or astral letter is never cut in half.
+  const initial = String.fromCodePoint(parts[parts.length - 1].codePointAt(0) ?? 0x3f);
+  return parts.length > 1 ? `${parts[0]} ${initial}.` : parts[0];
 }
 
 /** "Aarav P., Neha S., Kabir M. and 2 more" */

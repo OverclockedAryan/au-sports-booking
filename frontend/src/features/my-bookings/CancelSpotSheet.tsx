@@ -1,10 +1,10 @@
 import { CalendarCheck, CalendarX2, CircleAlert, CircleCheck, Users } from 'lucide-react';
 import { useRef } from 'react';
 import { Banner, Button, Sheet, useToast } from '@/components/ui';
-import { getErrorMessage, isApiError, useCancelBooking, useQuota } from '@/lib/api';
+import { isApiError, useCancelBooking, useQuota } from '@/lib/api';
 import type { Booking } from '@/lib/api/types';
 import { formatDate, formatTime } from '@/lib/time';
-import { remainingFor } from '@/features/booking/bookingUtils';
+import { cancelErrorMessage, remainingFor } from '@/features/booking/bookingUtils';
 
 export interface CancelSpotSheetProps {
   /** The booking to cancel; null = closed. */
@@ -47,7 +47,7 @@ export function CancelSpotSheet({ booking, onClose }: CancelSpotSheetProps) {
         },
         onError: (error) => {
           if (FINAL_ERRORS.some((code) => isApiError(error, code))) {
-            toast.show({ message: getErrorMessage(error), icon: CircleAlert, tone: 'danger' });
+            toast.show({ message: cancelErrorMessage(error), icon: CircleAlert, tone: 'danger' });
             close();
           }
         },
@@ -104,7 +104,7 @@ export function CancelSpotSheet({ booking, onClose }: CancelSpotSheetProps) {
         </li>
       </ul>
       {cancel.isError && (
-        <Banner tone="danger" className="mt-4" text={getErrorMessage(cancel.error)} />
+        <Banner tone="danger" className="mt-4" text={cancelErrorMessage(cancel.error)} />
       )}
     </Sheet>
   );

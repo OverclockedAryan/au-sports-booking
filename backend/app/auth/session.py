@@ -9,7 +9,8 @@ session's ``jti`` and the nonce, so a ``csrf_token`` planted on its own by a sib
 ``*.ahduni.edu.in`` site does not work with the user's real session. A sibling planting a whole
 session of its own is handled by refusing duplicate ``au_session`` cookies (auth.md, "Cookies
 planted by sibling sites"). ``app.middleware.csrf`` checks the token on every mutation
-(``verify_csrf_token``).
+(``verify_csrf_token``). ``GET /me`` gives a valid session a usable ``csrf_token`` again when
+the browser lost it (``ensure_csrf_cookie``), so the SPA's one CSRF retry can recover.
 """
 
 import base64
@@ -22,6 +23,7 @@ from typing import Final
 from uuid import UUID, uuid4
 
 import jwt
+from starlette.requests import Request
 from starlette.responses import Response
 
 from app.core.config import AppConfig
@@ -132,6 +134,19 @@ def verify_csrf_token(token: str, jti: str, config: AppConfig) -> bool:
     return hmac.compare_digest(expected.encode("ascii"), signature.encode("ascii"))
 
 
+def _set_csrf_cookie(response: Response, config: AppConfig, *, value: str, max_age: int) -> None:
+    # Not HttpOnly: the SPA copies it into the X-CSRF-Token header. Host-only, SameSite=lax.
+    response.set_cookie(
+        CSRF_COOKIE,
+        value,
+        max_age=max_age,
+        path="/",
+        secure=config.COOKIE_SECURE,
+        httponly=False,
+        samesite="lax",
+    )
+
+
 def _set_session_cookies(
     response: Response, config: AppConfig, *, session_value: str, csrf_value: str, max_age: int
 ) -> None:
@@ -145,16 +160,7 @@ def _set_session_cookies(
         httponly=True,
         samesite="lax",
     )
-    # Not HttpOnly: the SPA copies it into the X-CSRF-Token header.
-    response.set_cookie(
-        CSRF_COOKIE,
-        csrf_value,
-        max_age=max_age,
-        path="/",
-        secure=config.COOKIE_SECURE,
-        httponly=False,
-        samesite="lax",
-    )
+    _set_csrf_cookie(response, config, value=csrf_value, max_age=max_age)
 
 
 def issue_session(response: Response, user: User, config: AppConfig) -> None:
@@ -176,3 +182,24 @@ def issue_session(response: Response, user: User, config: AppConfig) -> None:
 def clear_session(response: Response, config: AppConfig) -> None:
     """Expire both cookies (``Max-Age=0``) with the same ``Path``, ``SameSite`` and ``Secure``."""
     _set_session_cookies(response, config, session_value="", csrf_value="", max_age=0)
+
+
+def ensure_csrf_cookie(request: Request, response: Response, config: AppConfig) -> None:
+    """Re-issue ``csrf_token`` when the request's session is valid but its token is not.
+
+    Called by ``GET /me`` after the user was loaded, so the session cookie is known to be valid
+    and single. A missing token, or one not signed for this session's ``jti`` (lost, cleared by
+    another tab, planted by a sibling site), is replaced by a new one for the same ``jti`` that
+    expires with the session. The session cookie itself is never touched (no sliding refresh);
+    a valid token is left as it is.
+    """
+    claims = decode_session_token(request.cookies.get(SESSION_COOKIE, ""), config)
+    if claims is None:
+        return
+    current = request.cookies.get(CSRF_COOKIE, "")
+    if verify_csrf_token(current, claims.jti, config):
+        return
+    remaining = int((claims.expires_at - now_utc()).total_seconds())
+    if remaining <= 0:
+        return  # inside the JWT leeway: the session is about to end, nothing to recover
+    _set_csrf_cookie(response, config, value=new_csrf_token(claims.jti, config), max_age=remaining)

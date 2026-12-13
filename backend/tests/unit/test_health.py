@@ -243,3 +243,81 @@ async def test_health_ready_deadline_does_not_wait_for_slow_session_cleanup(
     await asyncio.sleep(0)
     assert tracker.closed
     assert not health._abandoned_probes
+
+
+# --- Attacks -------------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/api/v1/health", "/api/v1/health/live"])
+@pytest.mark.parametrize("method", ["POST", "PUT", "PATCH", "DELETE"])
+async def test_health_mutations_are_refused_without_touching_the_database(
+    test_config: AppConfig, path: str, method: str
+) -> None:
+    tracker = _SessionTracker(_FailingSession())
+
+    async with _client(_app(test_config, tracker)) as client:
+        no_origin = await client.request(method, path)
+        allowed = await client.request(method, path, headers={"Origin": "http://localhost:5173"})
+
+    # The CSRF check answers before routing; from an allowed origin the router answers 405.
+    assert (no_origin.status_code, no_origin.json()["error_code"]) == (403, "CSRF_FAILED")
+    assert (allowed.status_code, allowed.json()["error_code"]) == (405, "METHOD_NOT_ALLOWED")
+    assert not tracker.closed  # the session dependency never ran
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        RuntimeError(f"pool exhausted for {LEAKY_DSN}"),
+        ExceptionGroup("probe failed", [OSError(LEAKY_DSN), ValueError(LEAKY_DSN)]),
+        KeyError(LEAKY_DSN),
+    ],
+    ids=["runtime", "group", "key"],
+)
+async def test_any_probe_failure_is_the_fixed_503_and_logs_only_the_class_name(
+    test_config: AppConfig, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    class _Raising:
+        async def execute(self, _statement: Any) -> int:
+            raise error
+
+    with caplog.at_level(logging.DEBUG):
+        async with _client(_app(test_config, _SessionTracker(_Raising()))) as client:
+            resp = await client.get("/api/v1/health", headers={"X-Request-ID": "probe-attack-01"})
+
+    _assert_unavailable_envelope(resp, expected_rid="probe-attack-01")
+    [record] = [r for r in _health_records(caplog) if r.levelno == logging.WARNING]
+    assert record.getMessage() == f"health readiness check failed: {type(error).__name__}"
+    assert record.exc_info is None
+    _assert_no_leaks(" ".join(str(r.__dict__) for r in _health_records(caplog)))
+
+
+async def test_query_strings_and_bodies_do_not_change_the_probe_answer(
+    test_config: AppConfig,
+) -> None:
+    async with _client(_app(test_config, _SessionTracker(_HealthySession()))) as client:
+        resp = await client.request(
+            "GET",
+            "/api/v1/health?verbose=1&debug=true&checks=all",
+            content=b'{"checks": ["everything"]}',
+            headers={"Content-Type": "application/json"},
+        )
+
+    assert resp.status_code == 200
+    assert resp.json() == READY_OK
+    assert resp.headers.get("cache-control") == "no-store"
+
+
+async def test_concurrent_probes_against_a_hung_database_all_answer_within_the_deadline(
+    test_config: AppConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(health, "HEALTH_CHECK_TIMEOUT_SECONDS", 0.2)
+
+    async with _client(_app(test_config, _SessionTracker(_HangingSession()))) as client:
+        started = time.perf_counter()
+        responses = await asyncio.gather(*(client.get("/api/v1/health") for _ in range(10)))
+        elapsed = time.perf_counter() - started
+
+    assert [r.status_code for r in responses] == [503] * 10
+    assert len({r.json()["request_id"] for r in responses}) == 10
+    assert elapsed < 5

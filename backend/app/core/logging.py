@@ -14,6 +14,8 @@ from typing import Any
 from weakref import WeakKeyDictionary
 
 import asyncpg  # type: ignore[import-untyped]
+from fastapi.exceptions import ValidationException
+from pydantic import ValidationError
 from sqlalchemy.exc import DBAPIError
 from starlette.datastructures import Headers
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
@@ -131,6 +133,11 @@ def _redact_value(value: Any) -> Any:
     return value
 
 
+def _redacted_str(value: object) -> str:
+    """JSON fallback for values ``_redact_value`` does not walk (sets, bytes, objects)."""
+    return _redact_string(str(value))
+
+
 class RedactionFilter(logging.Filter):
     """Mask sensitive extra keys and JWT-like tokens before formatting."""
 
@@ -148,14 +155,25 @@ class RedactionFilter(logging.Filter):
 # Errors whose text can carry row values: asyncpg's "DETAIL: Key (email)=(...)" and SQLAlchemy's
 # "[SQL: ...]" / "[parameters: ...]" sections.
 _DATABASE_ERRORS: tuple[type[BaseException], ...] = (DBAPIError, asyncpg.PostgresError)
+# Errors whose text quotes the validated input: Pydantic's "input_value=..." and FastAPI's
+# 'input': ... (a ResponseValidationError holds the whole response body).
+_VALIDATION_ERRORS: tuple[type[BaseException], ...] = (ValidationError, ValidationException)
+_HIDDEN_MESSAGE_ERRORS = _DATABASE_ERRORS + _VALIDATION_ERRORS
+# A validation error's location is kept only where each part is an index or a plain field name:
+# an unexpected key is part of the location too, and it is client input.
+_PLAIN_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]{0,63}")
+_MAX_LOGGED_VALIDATION_ERRORS = 10
 _CAUSE_SEPARATOR = "\nThe above exception was the direct cause of the following exception:\n\n"
 _CONTEXT_SEPARATOR = "\nDuring handling of the above exception, another exception occurred:\n\n"
 
 
-def _exception_chain(exc: BaseException) -> list[BaseException]:
-    """``exc`` and the causes / contexts Python would print with it, outermost first."""
+def _exception_chain(exc: BaseException, seen: set[int] | None = None) -> list[BaseException]:
+    """``exc`` and the causes / contexts Python would print with it, outermost first.
+
+    ``seen`` (ids already printed) is shared across exception-group members to stop cycles.
+    """
     chain: list[BaseException] = []
-    seen: set[int] = set()
+    seen = set() if seen is None else seen
     current: BaseException | None = exc
     while current is not None and id(current) not in seen:
         seen.add(id(current))
@@ -190,11 +208,63 @@ def _safe_database_summary(exc: BaseException) -> str:
     return " ".join(parts)
 
 
-def _format_without_messages(chain: list[BaseException]) -> str:
+def _plain(part: object) -> str:
+    if isinstance(part, int) and not isinstance(part, bool):
+        return str(part)
+    return part if isinstance(part, str) and _PLAIN_NAME.fullmatch(part) else "?"
+
+
+def _validation_error_items(exc: BaseException) -> list[Any]:
+    try:
+        if isinstance(exc, ValidationError):
+            return list(exc.errors(include_url=False, include_context=False, include_input=False))
+        if isinstance(exc, ValidationException):
+            return list(exc.errors())
+    except Exception:  # noqa: S110 - a broken error object still gets its type logged
+        pass
+    return []
+
+
+def _safe_validation_summary(exc: BaseException) -> str:
+    """``module.Type: [message hidden] errors=N loc (type), ...``; never the input values."""
+    items = _validation_error_items(exc)
+    described = []
+    for item in items[:_MAX_LOGGED_VALIDATION_ERRORS]:
+        loc = item.get("loc", ()) if isinstance(item, dict) else ()
+        error_type = item.get("type") if isinstance(item, dict) else None
+        location = ".".join(_plain(part) for part in loc) if isinstance(loc, (list, tuple)) else "?"
+        described.append(f"{location or '?'} ({_plain(error_type)})")
+    if len(items) > _MAX_LOGGED_VALIDATION_ERRORS:
+        described.append("...")
+    exc_type = type(exc)
+    summary = f"{exc_type.__module__}.{exc_type.__qualname__}: [message hidden] errors={len(items)}"
+    return f"{summary} {', '.join(described)}" if described else summary
+
+
+def _safe_summary(exc: BaseException) -> str:
+    if isinstance(exc, _VALIDATION_ERRORS):
+        return _safe_validation_summary(exc)
+    return _safe_database_summary(exc)
+
+
+def _exception_tree(exc: BaseException, seen: set[int]) -> list[BaseException]:
+    """Every exception Python would print with ``exc``: its chain and, for an exception group,
+    each member with its own chain (recursively)."""
+    found: list[BaseException] = []
+    for link in _exception_chain(exc, seen):
+        found.append(link)
+        if isinstance(link, BaseExceptionGroup):
+            for member in link.exceptions:
+                found.extend(_exception_tree(member, seen))
+    return found
+
+
+def _format_without_messages(chain: list[BaseException], seen: set[int]) -> str:
     """Traceback frames for every exception in ``chain``, with each message replaced.
 
-    Frames show file, line, function and source code, never values. Once a database error is in
-    the chain, every message is dropped, because wrappers often repeat the database text.
+    Frames show file, line, function and source code, never values. Once a database or validation
+    error is in the chain, every message is dropped, because wrappers often repeat its text. The
+    members of an exception group follow the group, each formatted the same way.
     """
     parts: list[str] = []
     for exc in reversed(chain):  # root cause first, as Python prints it
@@ -203,7 +273,14 @@ def _format_without_messages(chain: list[BaseException]) -> str:
         if exc.__traceback__ is not None:
             parts.append("Traceback (most recent call last):\n")
             parts.extend(traceback.format_tb(exc.__traceback__))
-        parts.append(_safe_database_summary(exc) + "\n")
+        parts.append(_safe_summary(exc) + "\n")
+        if isinstance(exc, BaseExceptionGroup):
+            members = exc.exceptions
+            for index, member in enumerate(members, start=1):
+                member_chain = _exception_chain(member, seen)
+                if member_chain:
+                    parts.append(f"\n+ sub-exception {index} of {len(members)}:\n")
+                    parts.append(_format_without_messages(member_chain, seen) + "\n")
     return "".join(parts).rstrip("\n")
 
 
@@ -215,17 +292,21 @@ class JsonFormatter(logging.Formatter):
         ei: tuple[type[BaseException], BaseException, TracebackType | None]
         | tuple[None, None, None],
     ) -> str:
-        """Format a logged exception; if a database error is in its chain, drop every message.
+        """Format a logged exception; if a database or validation error is in its chain or in any
+        member of an exception group (Python prints those too), drop every message.
 
         A database error's text can quote row values (``DETAIL: Key (email)=(...)``, bound
-        ``[parameters: ...]``), so only its type, SQLSTATE and constraint name are kept, plus the
-        traceback frames (logging.md "No PII").
+        ``[parameters: ...]``), so only its type, SQLSTATE and constraint name are kept; a
+        validation error's text quotes its input (a request or response body), so only the error
+        count and each error's location and type are kept. The traceback frames are kept too
+        (logging.md "No PII").
         """
         exc = ei[1]
-        if exc is not None:
-            chain = _exception_chain(exc)
-            if any(isinstance(link, _DATABASE_ERRORS) for link in chain):
-                return _format_without_messages(chain)
+        if exc is not None and any(
+            isinstance(found, _HIDDEN_MESSAGE_ERRORS) for found in _exception_tree(exc, set())
+        ):
+            seen: set[int] = set()
+            return _format_without_messages(_exception_chain(exc, seen), seen)
         return super().formatException(ei)
 
     def format(self, record: logging.LogRecord) -> str:
@@ -253,7 +334,7 @@ class JsonFormatter(logging.Formatter):
         if record.stack_info:
             payload["stack"] = _redact_string(self.formatStack(record.stack_info))
 
-        return json.dumps(payload, default=str, ensure_ascii=False)
+        return json.dumps(payload, default=_redacted_str, ensure_ascii=False)
 
 
 def configure_logging(level: str = "INFO") -> None:

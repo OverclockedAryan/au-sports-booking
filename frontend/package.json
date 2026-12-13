@@ -9,8 +9,11 @@
   },
   "scripts": {
     "dev": "vite",
+    "dev:mocks": "vite --mode mocks",
+    "dev:api": "vite --mode api",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "check:dist": "node scripts/check-dist.mjs",
     "typecheck": "tsc -b",
     "lint": "eslint . --max-warnings=0",
     "test": "vitest run",
@@ -21,6 +24,7 @@
   "dependencies": {
     "@fontsource/playfair-display": "^5.3.1",
     "@fontsource/source-sans-3": "^5.3.2",
+    "@react-oauth/google": "^0.13.5",
     "@tanstack/react-query": "^5.108.7",
     "browser-image-compression": "^2.0.2",
     "clsx": "^2.1.1",

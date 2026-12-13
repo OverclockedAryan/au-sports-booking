@@ -1,12 +1,15 @@
-import { screen, within } from '@testing-library/react';
+import { act, configure, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
+import { QueryClient } from '@tanstack/react-query';
+import { http, HttpResponse } from 'msw';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import { queryKeys } from '@/lib/api';
 import type { Me } from '@/lib/api/types';
 import { mockToday } from '@/mocks/clock';
 import { resetDb } from '@/mocks/db';
 import { server } from '@/mocks/node';
 import { setSimulateRace } from '@/mocks/personas';
-import { ensureMockCsrfCookie } from '@/mocks/utils';
+import { api, apiError, ensureMockCsrfCookie } from '@/mocks/utils';
 import { createTestQueryClient, makeMe, makeSession, renderRoutes } from '@/test/utils';
 import BookPage from './BookPage';
 
@@ -14,6 +17,9 @@ import BookPage from './BookPage';
  * Runs against the real mock backend (MSW): persona "Student – approved" (Ananya), mock clock
  * 2:20 PM IST. Badminton Court 1 today: 2 PM 1 left · 3 PM Full · 4 PM 3 left · 6 PM Practice.
  */
+// Multi-step flows against the mock backend; give them room when the whole suite runs in parallel.
+vi.setConfig({ testTimeout: 20_000 });
+configure({ asyncUtilTimeout: 4_000 });
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
@@ -24,14 +30,15 @@ beforeEach(() => {
 
 function renderBook(path = '/book', me: Me = makeMe()) {
   const user = userEvent.setup();
+  const queryClient = createTestQueryClient();
   const view = renderRoutes(
     [
       { path: '/book', element: <BookPage /> },
       { path: '/my-bookings', element: <p>My bookings page</p> },
     ],
-    { initialPath: path, session: makeSession(me), queryClient: createTestQueryClient() },
+    { initialPath: path, session: makeSession(me), queryClient },
   );
-  return { user, ...view };
+  return { user, queryClient, ...view };
 }
 
 const slotButton = (name: string) => screen.findByRole('button', { name });
@@ -142,7 +149,7 @@ describe('BookPage — someone took the last spot (S08)', () => {
     const before = slotRequests.mock.calls.length;
     await user.click(within(dialog).getByRole('button', { name: 'Book my spot' }));
 
-    expect(await screen.findByText('Sorry, that spot just went')).toBeInTheDocument();
+    expect(await screen.findByText('Sorry, that spot just went.')).toBeInTheDocument();
     expect(screen.getByText(/Someone booked the last 2:00 PM spot on Court 1/)).toBeInTheDocument();
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
     expect(await slotButton('2:00 PM, Court 1, Full, all 4 spots booked')).toBeDisabled();
@@ -152,20 +159,102 @@ describe('BookPage — someone took the last spot (S08)', () => {
   });
 });
 
+describe('BookPage — other booking errors keep the student on the grid', () => {
+  async function bookFourPm(code: string, status: number, details?: unknown) {
+    server.use(http.post(api('/bookings'), () => apiError(status, code, 'x', details)));
+    const view = renderBook();
+    await view.user.click(await slotButton('4:00 PM, Court 1, 3 left, 1 of 4 spots booked'));
+    const dialog = await screen.findByRole('dialog', { name: 'Book your spot?' });
+    await view.user.click(within(dialog).getByRole('button', { name: 'Book my spot' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+    expect(screen.getByRole('heading', { name: 'Book a court' })).toBeInTheDocument();
+    return view;
+  }
+
+  it('ALREADY_BOOKED_THIS_SLOT offers My bookings', async () => {
+    await bookFourPm('ALREADY_BOOKED_THIS_SLOT', 409);
+    expect(screen.getByText('You already have a spot at this time.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'See my bookings' })).toHaveAttribute(
+      'href',
+      '/my-bookings',
+    );
+  });
+
+  it('QUOTA_EXCEEDED says the day is used up', async () => {
+    await bookFourPm('QUOTA_EXCEEDED', 409);
+    expect(screen.getByText("You've used all your bookings for today.")).toBeInTheDocument();
+  });
+
+  it('SLOT_UNAVAILABLE adds the block reason', async () => {
+    await bookFourPm('SLOT_UNAVAILABLE', 409, { block_reason: 'Net repair' });
+    expect(screen.getByText('This time is closed now.')).toBeInTheDocument();
+    expect(screen.getByText(/“Net repair”/)).toBeInTheDocument();
+  });
+
+  it('INVALID_WINDOW says the time can no longer be booked', async () => {
+    await bookFourPm('INVALID_WINDOW', 400);
+    expect(screen.getByText('That time can no longer be booked.')).toBeInTheDocument();
+  });
+
+  it('ACCOUNT_UNVERIFIED refetches /me so the guard can move the student', async () => {
+    const invalidate = vi.spyOn(QueryClient.prototype, 'invalidateQueries');
+    await bookFourPm('ACCOUNT_UNVERIFIED', 403);
+    expect(invalidate).toHaveBeenCalledWith({ queryKey: queryKeys.me });
+    invalidate.mockRestore();
+  });
+});
+
+describe('BookPage — states', () => {
+  it('keeps the grid and offers Try again when a poll fails', async () => {
+    const { user, queryClient } = renderBook();
+    await slotButton('2:00 PM, Court 1, 1 left, last spot');
+    server.use(http.get(api('/slots'), () => apiError(500, 'SERVER_ERROR', 'x')));
+    await act(() => queryClient.refetchQueries({ queryKey: queryKeys.slots.all }));
+
+    expect(
+      await screen.findByText(/Couldn't refresh — showing times from 2:20 PM/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole('button', { name: '2:00 PM, Court 1, 1 left, last spot' }),
+    ).toBeEnabled();
+    server.resetHandlers();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    await waitFor(() => expect(screen.queryByText(/Couldn't refresh/)).not.toBeInTheDocument());
+  });
+
+  it('shows a read-only grid and a status banner for a student who is not approved', async () => {
+    renderBook('/book', makeMe({ verification_status: 'PENDING' }));
+    const slot = await slotButton('4:00 PM, Court 1, 3 left, 1 of 4 spots booked');
+    expect(slot).toBeDisabled();
+    expect(screen.getByRole('link', { name: 'See my status' })).toHaveAttribute('href', '/pending');
+  });
+
+  it('says no courts are open when there are none', async () => {
+    server.use(http.get(api('/sports'), () => HttpResponse.json([])));
+    renderBook();
+    expect(await screen.findByText('No courts are open for booking today.')).toBeInTheDocument();
+  });
+});
+
 describe('BookPage — Invite friends deep link', () => {
-  it('selects the sport, highlights the slot and opens the confirm sheet when bookable', async () => {
+  it('selects the sport, highlights and focuses the slot, and never books by itself', async () => {
     // A raw "+" in the offset (as pasted from a chat app) still works.
     renderBook(`/book?sport=1&venue=4&start=${mockToday()}T17:00:00+05:30`);
 
-    const dialog = await screen.findByRole('dialog', { name: 'Book your spot?' });
-    expect(within(dialog).getByText('Badminton · Court 4')).toBeInTheDocument();
-    expect(within(dialog).getByText('Today, 5:00 – 6:00 PM')).toBeInTheDocument();
-    expect(within(dialog).getByText('3 of 4 booked')).toBeInTheDocument();
-    expect(within(dialog).getByText("You'll take the last spot.")).toBeInTheDocument();
-
-    const linked = screen.getByRole('button', { name: /^5:00 PM, Court 4, 1 left/ });
+    const linked = await screen.findByRole('button', { name: /^5:00 PM, Court 4, 1 left/ });
+    await waitFor(() => expect(linked).toHaveFocus());
     expect(linked.closest('[data-highlighted]')).not.toBeNull();
-    expect(linked).toHaveAttribute('data-state', 'selected');
+    expect(linked).toHaveAccessibleDescription("Your friend's game");
+    expect(linked).toHaveAttribute('data-state', 'last');
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+  });
+
+  it('says so when the linked time is not in the grid', async () => {
+    renderBook(`/book?sport=1&venue=4&start=${at('03:00')}`);
+    expect(
+      await screen.findByText("That time isn't available any more — here are today's times."),
+    ).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('explains why a linked slot cannot be booked (closed by the office)', async () => {
@@ -196,7 +285,9 @@ describe('BookPage — Invite friends deep link', () => {
 
   it('unfolds earlier times for a game that is over', async () => {
     renderBook(`/book?sport=1&venue=3&start=${at('10:00')}`);
-    expect(await screen.findByText('That game is over')).toBeInTheDocument();
+    expect(
+      await screen.findByText("That time isn't available any more — here are today's times."),
+    ).toBeInTheDocument();
     const linked = screen.getByRole('button', { name: '10:00 AM, Court 3, Over' });
     expect(linked.closest('[data-highlighted]')).not.toBeNull();
   });

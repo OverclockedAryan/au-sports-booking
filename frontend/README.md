@@ -14,7 +14,10 @@ pnpm dev          # http://localhost:5173 with the mock backend (VITE_USE_MOCKS=
 
 | Script                         | What it does                                                             |
 | ------------------------------ | ------------------------------------------------------------------------ |
-| `pnpm dev`                     | Vite dev server (mocks on by default)                                    |
+| `pnpm dev`                     | Vite dev server (mock areas from `.env.development`, all by default)     |
+| `pnpm dev:mocks`               | Dev server with every area mocked (demos, design reviews, personas)      |
+| `pnpm dev:api`                 | Dev server with no mocks: everything goes to the real API                |
+| `pnpm check:dist`              | After `pnpm build`: fails if `dist/` has MSW code or the mock worker     |
 | `pnpm build`                   | Type-check + production build into `dist/` (mock code is not included)   |
 | `pnpm preview`                 | Serve `dist/`                                                            |
 | `pnpm typecheck`               | `tsc -b`                                                                 |
@@ -24,10 +27,60 @@ pnpm dev          # http://localhost:5173 with the mock backend (VITE_USE_MOCKS=
 
 Environment (see `.env.example`; put overrides in `.env.local` / `.env.development.local`):
 
-| Variable            | Default       | Meaning                                                                                                                          |
-| ------------------- | ------------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| `VITE_API_BASE_URL` | `/api/v1`     | Base of the versioned API. The client calls `${VITE_API_BASE_URL}/me` etc.                                                       |
-| `VITE_USE_MOCKS`    | `true` in dev | `'true'` starts MSW. Anything else uses the real API (`/api` is proxied to `API_PROXY_TARGET`, default `http://localhost:8000`). |
+| Variable                | Default       | Meaning                                                                                                                                                                             |
+| ----------------------- | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `VITE_API_BASE_URL`     | `/api/v1`     | Base of the versioned API. The client calls `${VITE_API_BASE_URL}/me` etc.                                                                                                          |
+| `VITE_USE_MOCKS`        | `true` in dev | `'true'` starts MSW. Anything else uses the real API (`/api` is proxied to `API_PROXY_TARGET`, default `http://localhost:8000`).                                                    |
+| `VITE_GOOGLE_CLIENT_ID` | (empty)       | Google OAuth client ID for /login (same value as the backend's `GOOGLE_CLIENT_ID`). Unset = /login says sign-in isn't set up. Not needed while `auth` is mocked (`pnpm dev:mocks`). |
+| `VITE_MOCK_AREAS`       | see below     | Comma-separated areas MSW serves when `VITE_USE_MOCKS=true` (table below). Empty = MSW does not start.                                                                              |
+
+### Per-area mocks and the real API
+
+With `VITE_USE_MOCKS=true` the mock worker registers only the handlers whose path belongs to a
+listed area and bypasses everything else, so the other `/api/v1/*` requests go through Vite's
+proxy to the real backend (`API_PROXY_TARGET`, default `http://localhost:8000`; the compose
+nginx is `http://localhost:8080`). Example, student pages real and Block courts mocked:
+`VITE_MOCK_AREAS=staffSetup pnpm dev` (put it in `.env.development.local`).
+
+| Area           | Endpoints                                                                                                    | Switched off by |
+| -------------- | ------------------------------------------------------------------------------------------------------------ | --------------- |
+| `auth`         | `/auth/*`, `GET /me`                                                                                         | #83             |
+| `onboarding`   | `/programs`, `/me/onboarding`                                                                                | #85 (done)      |
+| `booking`      | `/sports`, `/slots`, `POST /bookings`                                                                        | #86 (done)      |
+| `myBookings`   | `POST /bookings/{id}/cancel`, `/me/bookings`, `/me/quota/*`                                                  | #52, #53        |
+| `staffToday`   | `/admin/home`, `/admin/bookings/today`, `/admin/bookings/roster`, `/admin/bookings/*/override`               | #87             |
+| `idChecks`     | `/admin/users`, `/admin/users/{id}`, `/admin/users/{id}/status`, `/admin/users/{id}/id-card/{side}`          | #88 (done)      |
+| `idCheckTools` | `POST /admin/users/bulk-approve`, `PATCH /admin/users/{id}/verification`, `DELETE /admin/users/{id}/id-card` | #41, #42, #44   |
+| `staffSetup`   | `/admin/blocks*`, `/admin/sports*`, `/admin/venues*`, `/admin/programs*`, `/admin/staff*`, `/admin/settings` | #89             |
+| `staffReports` | `/admin/bookings/history`, `/admin/analytics`, `/admin/audit-logs`, `/admin/email-outbox*`                   | #90             |
+
+"Stop access" for an approved student (#42) uses the built `PATCH /admin/users/{id}/status`, so with
+`idChecks` on the real API it gets the API's `409 INVALID_STATUS_TRANSITION` until #42 lands; use
+`pnpm dev:mocks` to demo it.
+
+Area names are case-sensitive and unknown names are ignored, so a typo can leave an area (or, if
+nothing valid is left, MSW itself) off. When a feature moves to the real API, remove its area from `VITE_MOCK_AREAS` in `.env.development`
+and `.env.mocks`. The Mock persona button only shows while `auth` is mocked.
+
+**Running against the Docker stack:** `docker compose up`, then
+`API_PROXY_TARGET=http://localhost:8080 pnpm dev:api`. The API checks `Origin` on every mutation
+(POST/PATCH/DELETE), so `CORS_ORIGINS` must include `http://localhost:5173` (Vite) and
+`http://localhost:8080` (compose nginx) in development, or mutations fail with `CSRF_FAILED`.
+
+Production builds never start MSW (dev-only dynamic `import()`), and the build removes
+`public/mockServiceWorker.js` from `dist/`; CI runs `pnpm check:dist` to verify both. A
+`VITE_USE_MOCKS=true` left in `.env` or `.env.local` (which `vite build` also reads) is ignored
+outside the dev server, so a production build always talks to the real API.
+
+### API client behaviour
+
+`apiFetch` copies the `csrf_token` cookie into `X-CSRF-Token` on mutations (a value that can't be a
+header is left out); on `403 CSRF_FAILED` it refetches `GET /me` and retries once. No other failure is
+retried, so a mutation the server may already have applied is never sent twice. A 401 clears the cache and goes to `/login?next=<path>` with
+one toast; 403 `FORBIDDEN` / `FORBIDDEN_ROLE` / `ACCOUNT_UNVERIFIED` refetch `/me` and send the user
+home (guards handle unverified students). 429 errors carry `retryAfterSeconds` (see
+`useRetryAfter`); requests time out after 20 s (60 s uploads) as `TIMEOUT`; `ApiError.requestId`
+comes from `X-Request-ID`. Error copy is `messageForCode` / `getErrorMessage` (error-handling.md).
 
 CI: `.github/workflows/frontend.yml` runs lint, typecheck, test and build on every PR touching
 `frontend/**` (pnpm + Node 24, `pnpm install --frozen-lockfile`).
@@ -39,8 +92,8 @@ CI: `.github/workflows/frontend.yml` runs lint, typecheck, test and build on eve
   a recurring "Practice" block 6–7 PM on Badminton Courts 1–2; a tennis tournament block tomorrow;
   7 students waiting for an ID check; staff Sonia Mehta (Super admin), Ravi Kumar and Pooja Desai
   (Reception admins), Amit Trivedi (View only) and kunal.shah@ (View only, not signed in yet);
-  programmes BTech/BSc/BA/BBA/BCom (4 yrs), IMBA/IMBTech/Life Sciences (5 yrs); verification
-  expiry settings left `null` ("Not set yet"); activity-log and 7 days of history rows.
+  programmes BTech/BSc/BA/BBA/BCom/IMBA/IMBTech/Life Sciences (names only); approved access lasts
+  6 months (`verification_validity_months`, ADR-012); activity-log and 7 days of history rows.
 - The seed is rebuilt on every page load. Requests take ~300 ms (0 in tests).
 - **Mock persona** button (bottom right, dev only): New student (not onboarded) · Student – waiting ·
   Student – photos rejected · Student – approved · Student – access expired · Super admin ·

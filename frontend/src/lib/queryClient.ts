@@ -14,6 +14,9 @@ export function createQueryClient(): QueryClient {
         retry: shouldRetry,
         staleTime: 15_000,
         refetchOnWindowFocus: true,
+        // Polling pauses in hidden tabs and refetches on focus. A failed poll keeps the last good
+        // data (TanStack default); pages read `couldntRefresh(query)` to show a notice.
+        refetchIntervalInBackground: false,
       },
       mutations: {
         retry: false,

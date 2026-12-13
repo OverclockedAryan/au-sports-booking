@@ -208,3 +208,146 @@ async def test_default_privileges_cover_tables_from_later_migrations(
 
     assert note == "updated"
     assert remaining == 0
+
+
+# --- Attacks on the append-only audit log and the schema, as the app role ---------------------
+
+AUDIT_INSERT = (
+    "INSERT INTO audit_logs (action_type, target_type, target_id) "
+    "VALUES ('SETTINGS_UPDATED', 'system_settings', '1') RETURNING id"
+)
+
+
+async def _audit_attack_sqlstate(app: AsyncEngine, attack: str) -> str | None:
+    """Insert a system audit row as the app role, then run ``attack``; always rolled back."""
+    async with app.connect() as conn:
+        try:
+            row_id = (await conn.execute(text(AUDIT_INSERT))).scalar_one()
+            await conn.execute(text(attack), {"id": row_id})
+        except DBAPIError as exc:
+            sqlstate = getattr(exc.orig, "sqlstate", None)
+            return sqlstate if isinstance(sqlstate, str) else "unknown"
+        finally:
+            await conn.rollback()
+    return None
+
+
+@pytest.mark.parametrize(
+    "attack",
+    [
+        "UPDATE audit_logs SET details = '{\"tampered\": true}' WHERE id = :id",
+        "UPDATE audit_logs SET actor_id = NULL WHERE id = :id",
+        "DELETE FROM audit_logs WHERE id = :id",
+        "DELETE FROM audit_logs",
+        "TRUNCATE audit_logs",
+        "ALTER TABLE audit_logs DISABLE TRIGGER trg_audit_logs_append_only",
+        "ALTER TABLE audit_logs DISABLE TRIGGER ALL",
+        "DROP TRIGGER trg_audit_logs_append_only ON audit_logs",
+        "SET session_replication_role = replica",
+        "CREATE OR REPLACE FUNCTION audit_logs_append_only() RETURNS trigger "
+        "LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END; $$",
+        "DROP FUNCTION audit_logs_append_only() CASCADE",
+    ],
+)
+async def test_app_role_can_insert_but_never_change_or_erase_audit_rows(
+    app_url: str, attack: str
+) -> None:
+    async with _engine(app_url) as app:
+        assert await _audit_attack_sqlstate(app, attack) == INSUFFICIENT_PRIVILEGE, attack
+
+
+async def test_app_role_can_insert_an_audit_row(app_url: str) -> None:
+    async with _engine(app_url) as app:
+        assert await _audit_attack_sqlstate(app, "SELECT 1") is None
+
+
+async def test_app_role_has_no_trigger_references_or_truncate_privilege(app_url: str) -> None:
+    async with _engine(app_url) as app, app.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT tablename, "
+                    "has_table_privilege(current_user, format('public.%I', tablename), "
+                    "'TRIGGER, REFERENCES, TRUNCATE') AS extra "
+                    "FROM pg_catalog.pg_tables WHERE schemaname = 'public'"
+                )
+            )
+        ).all()
+
+    assert rows
+    assert [row.tablename for row in rows if row.extra] == []
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "CREATE FUNCTION privilege_probe() RETURNS int LANGUAGE sql AS 'SELECT 1'",
+        "CREATE VIEW privilege_probe AS SELECT 1 AS x",
+        "CREATE SEQUENCE privilege_probe",
+        "CREATE EXTENSION IF NOT EXISTS pg_trgm",
+        "DROP EXTENSION btree_gist",
+        "CREATE INDEX privilege_probe ON bookings (created_at)",
+        "ALTER TABLE bookings DROP CONSTRAINT uq_bookings_venue_start_spot",
+        "DROP INDEX uq_bookings_venue_start_spot",
+        "ALTER TABLE admin_blocks DROP CONSTRAINT ex_admin_blocks_no_overlap",
+        "ALTER TABLE users DROP CONSTRAINT ck_users_staff_always_approved",
+        "ALTER TABLE users DISABLE ROW LEVEL SECURITY",
+        "COMMENT ON TABLE users IS 'probe'",
+        "SET ROLE postgres",
+        "CREATE ROLE privilege_probe",
+    ],
+)
+async def test_app_role_cannot_change_schema_roles_or_constraints(app_url: str, sql: str) -> None:
+    async with _engine(app_url) as app:
+        assert await _failure_sqlstate(app, sql) == INSUFFICIENT_PRIVILEGE, sql
+
+
+async def test_app_role_can_use_sequences_but_not_reset_them(app_url: str) -> None:
+    async with _engine(app_url) as app:
+        # nextval needs USAGE (an INSERT into programs, sports or venues); setval needs UPDATE.
+        assert await _failure_sqlstate(app, "SELECT nextval('programs_id_seq')") is None
+        assert (
+            await _failure_sqlstate(app, "SELECT setval('programs_id_seq', 1)")
+            == INSUFFICIENT_PRIVILEGE
+        )
+
+
+async def test_app_role_cannot_hand_its_row_access_to_anyone(app_url: str) -> None:
+    # Without GRANT OPTION, PostgreSQL only warns ("no privileges were granted") and grants nothing.
+    async with _engine(app_url) as app, app.connect() as conn:
+        await conn.execute(text("GRANT SELECT, DELETE ON users, audit_logs TO PUBLIC"))
+        granted = await conn.scalar(
+            text(
+                "SELECT count(*) FROM information_schema.role_table_grants "
+                "WHERE grantee = 'PUBLIC' AND table_schema = 'public'"
+            )
+        )
+        await conn.rollback()
+
+    assert granted == 0
+
+
+async def test_app_role_cannot_rewrite_the_migration_version(app_url: str) -> None:
+    """Migration 0011 revokes writes on alembic_version, and a re-run of 01-roles.sh (CI runs it
+    again after migrating) keeps them revoked: a compromised API cannot make the next
+    `alembic upgrade` skip or repeat migrations."""
+    async with _engine(app_url) as app:
+        for sql in (
+            "UPDATE alembic_version SET version_num = '0001'",
+            "DELETE FROM alembic_version",
+            "INSERT INTO alembic_version (version_num) VALUES ('9999')",
+            "TRUNCATE alembic_version",
+        ):
+            assert await _failure_sqlstate(app, sql) == INSUFFICIENT_PRIVILEGE, sql
+
+
+async def test_app_role_can_still_read_the_migration_version(app_url: str) -> None:
+    async with _engine(app_url) as app, app.connect() as conn:
+        version = (await conn.execute(text("SELECT version_num FROM alembic_version"))).scalar()
+    assert version
+
+
+async def test_owner_role_can_still_move_the_migration_version(owner_url: str) -> None:
+    async with _engine(owner_url) as owner, owner.connect() as conn:
+        await conn.execute(text("UPDATE alembic_version SET version_num = version_num"))
+        await conn.rollback()

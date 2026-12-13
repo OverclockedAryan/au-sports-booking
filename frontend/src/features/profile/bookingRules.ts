@@ -3,7 +3,7 @@
  * numbers. Sources: `me.settings` (GET /me), the daily limits from GET /me/quota/today and the
  * courts' `capacity` from GET /sports.
  */
-import type { PublicSettings, Quota, Sport } from '@/lib/api/types';
+import type { BookableSport, PublicSettings, Quota } from '@/lib/api/types';
 import { formatTime, istDateTime } from '@/lib/time';
 
 export type RuleId =
@@ -39,7 +39,7 @@ function quotaRule(settings: PublicSettings, quota: Quota | undefined): BookingR
   return { key: 'quota', id: 'quota', text };
 }
 
-function durationRule(settings: PublicSettings, sports: Sport[] | undefined): BookingRule {
+function durationRule(settings: PublicSettings, sports: BookableSport[] | undefined): BookingRule {
   const base = settings.slot_duration_mins;
   const different = (sports ?? []).filter(
     (s) => s.slot_duration_override !== null && s.slot_duration_override !== base,
@@ -77,7 +77,7 @@ function arriveRule(settings: PublicSettings): BookingRule {
   };
 }
 
-function capacityRules(sports: Sport[] | undefined): BookingRule[] {
+function capacityRules(sports: BookableSport[] | undefined): BookingRule[] {
   return (sports ?? [])
     .filter((sport) => sport.venues.length > 0)
     .map((sport): BookingRule => {
@@ -106,7 +106,7 @@ export function bookingRules({
 }: {
   settings: PublicSettings;
   quota?: Quota;
-  sports?: Sport[];
+  sports?: BookableSport[];
 }): BookingRule[] {
   const rules: Array<BookingRule | null> = [
     quotaRule(settings, quota),

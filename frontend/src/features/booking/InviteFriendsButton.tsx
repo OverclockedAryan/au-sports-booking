@@ -8,7 +8,6 @@ export interface InviteFriendsButtonProps {
   sportId: number;
   venueId: number;
   start: string;
-  end: string;
   sportName: string;
   courtName: string;
   variant?: ButtonVariant;
@@ -25,7 +24,6 @@ export function InviteFriendsButton({
   sportId,
   venueId,
   start,
-  end,
   sportName,
   courtName,
   variant = 'soft',
@@ -41,7 +39,7 @@ export function InviteFriendsButton({
     setBusy(true);
     const result = await shareOrCopy({
       title: `${sportName} · ${courtName}`,
-      text: inviteText(sportName, courtName, start, end),
+      text: inviteText(courtName, start),
       url,
     });
     setBusy(false);
@@ -51,10 +49,16 @@ export function InviteFriendsButton({
       toast.show({
         id: 'invite-link',
         message: (
-          <>
-            We couldn&apos;t copy the link. Copy it from here:{' '}
-            <span className="font-semibold break-all">{url}</span>
-          </>
+          <span className="flex flex-col gap-2">
+            <label htmlFor="invite-link-field">We couldn&apos;t copy the link. Copy it here:</label>
+            <input
+              id="invite-link-field"
+              readOnly
+              value={url}
+              onFocus={(event) => event.currentTarget.select()}
+              className="w-full min-w-0 rounded-md border border-line bg-white px-2 py-2 text-ink"
+            />
+          </span>
         ),
         icon: Link2,
         duration: 20_000,

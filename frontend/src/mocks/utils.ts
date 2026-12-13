@@ -35,6 +35,18 @@ export function apiError(status: number, code: ApiErrorCode, message: string, de
   );
 }
 
+/** One entry of a `422 VALIDATION_ERROR`'s `details.errors` (only `loc`, `msg`, `type`, as the API). */
+export interface ValidationIssue {
+  loc: (string | number)[];
+  msg: string;
+  type: string;
+}
+
+/** FastAPI's request validation failure in the documented envelope (error-handling.md). */
+export function validationError(errors: ValidationIssue[]) {
+  return apiError(422, 'VALIDATION_ERROR', 'Some details are not valid.', { errors });
+}
+
 /** The user for the active mock persona (null when "Signed out"). */
 export function currentUser(): DbUser | null {
   const { userId } = personaById(getPersonaId());
@@ -69,9 +81,18 @@ export function requireStaff(permission?: Permission): DbUser | Response {
 
 /** Double-submit CSRF check for mutations (mirrors the real API). Returns an error or null. */
 export function checkCsrf(request: Request): Response | null {
-  return request.headers.get('X-CSRF-Token') === MOCK_CSRF_TOKEN
+  const token = request.headers.get('X-CSRF-Token');
+  // With a real sign-in (auth area not mocked) the cookie holds the API's token, not ours.
+  const matchesCookie = !!token && typeof document !== 'undefined' && readCsrfCookie() === token;
+  return token === MOCK_CSRF_TOKEN || matchesCookie
     ? null
     : apiError(403, 'CSRF_FAILED', 'Missing or invalid CSRF token.');
+}
+
+/** The raw cookie value, as the real API compares it (no percent-decoding, so nothing throws). */
+function readCsrfCookie(): string | null {
+  const match = /(?:^|;\s*)csrf_token=([^;]*)/.exec(document.cookie);
+  return match ? match[1] : null;
 }
 
 /** Make sure the (non-HttpOnly) csrf_token cookie exists, as the real login would set it. */

@@ -129,6 +129,14 @@ jobs:
             uv run alembic upgrade head
             uv run python -m app.seed
           done
+      - name: Re-run 01-roles.sh on the migrated database (it must keep migration 0011's REVOKE)
+        env:
+          PGHOST: localhost
+          PGPORT: "5432"
+          PGPASSWORD: postgres
+          POSTGRES_USER: postgres
+          POSTGRES_DB: au_sports
+        run: ../deploy/postgres/init/01-roles.sh
       - name: Run the development seed twice as the owner role (#20)
         env:
           MIGRATION_DATABASE_URL: postgresql+asyncpg://au_sports_owner:ci-owner-not-a-secret@localhost:5432/au_sports

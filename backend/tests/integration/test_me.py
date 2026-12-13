@@ -37,6 +37,7 @@ DEFAULT_SETTINGS = {
     "no_show_after_mins": 10,
     "default_daily_quota": 1,
     "walk_in_cutoff_mins": 15,
+    "verification_validity_months": 6,
 }
 
 # permissions.md §4, effective matrix with the default id_approver_roles; sorted, as sent.
@@ -76,7 +77,7 @@ async def _default_settings(db_session: AsyncSession) -> None:
 
 @pytest.fixture
 async def program(db_session: AsyncSession) -> Program:
-    program = Program(name="BTech", duration_years=4)
+    program = Program(name="BTech")
     db_session.add(program)
     await db_session.flush()
     return program
@@ -135,7 +136,7 @@ async def test_pending_student_who_finished_onboarding(
 
     assert body["verification_status"] == "PENDING"
     assert body["verified_until"] is None
-    assert body["program"] == {"id": program.id, "name": "BTech", "duration_years": 4}
+    assert body["program"] == {"id": program.id, "name": "BTech"}
     assert body["admission_year"] == 2024
     assert body["onboarding_complete"] is True
     assert body["permissions"] == []
@@ -158,7 +159,7 @@ async def test_approved_student(make_user: MakeUser, client_as: ClientAs, progra
         "role": "student",
         "verification_status": "APPROVED",
         "verified_until": VERIFIED_UNTIL.isoformat(),
-        "program": {"id": program.id, "name": "BTech", "duration_years": 4},
+        "program": {"id": program.id, "name": "BTech"},
         "admission_year": 2024,
         "onboarding_complete": True,
         # 04:30 UTC is 10:00 in IST.
@@ -216,7 +217,7 @@ async def test_a_deactivated_programme_is_still_shown(
 
     body = await _get_me(client_as(user))
 
-    assert body["program"] == {"id": program.id, "name": "BTech", "duration_years": 4}
+    assert body["program"] == {"id": program.id, "name": "BTech"}
 
 
 async def test_a_programme_change_shows_on_the_next_call(
@@ -227,15 +228,11 @@ async def test_a_programme_change_shows_on_the_next_call(
 
     # The session already holds the Program row; the next call must still read the new values.
     await db_session.execute(
-        text("UPDATE programs SET name = 'B.Tech', duration_years = 5 WHERE id = :id"),
+        text("UPDATE programs SET name = 'B.Tech' WHERE id = :id"),
         {"id": program.id},
     )
 
-    assert (await _get_me(client))["program"] == {
-        "id": program.id,
-        "name": "B.Tech",
-        "duration_years": 5,
-    }
+    assert (await _get_me(client))["program"] == {"id": program.id, "name": "B.Tech"}
 
 
 @pytest.mark.parametrize("role", [Role.SUPER_ADMIN, Role.RECEPTION_ADMIN, Role.VIEW_ONLY])
@@ -276,7 +273,7 @@ async def test_a_promoted_student_keeps_programme_and_year_as_stored(
     assert resp.status_code == 200
     body = resp.json()
     assert body["role"] == "reception_admin"
-    assert body["program"] == {"id": program.id, "name": "BTech", "duration_years": 4}
+    assert body["program"] == {"id": program.id, "name": "BTech"}
     assert body["admission_year"] == 2024
     assert body["verified_until"] is None
     assert body["onboarding_complete"] is True
@@ -322,7 +319,8 @@ async def test_a_settings_change_shows_on_the_next_call(
             "slot_duration_mins = 45, block_granularity_mins = 30, max_block_series_days = 90, "
             "quota_scope = 'per_court', max_courts_per_day = 2, enable_self_cancellation = false, "
             "self_cancel_cutoff_mins = 0, advance_booking_days = 1, no_show_after_mins = 5, "
-            "default_daily_quota = 3, walk_in_cutoff_mins = 20 WHERE id = 1"
+            "default_daily_quota = 3, walk_in_cutoff_mins = 20, "
+            "verification_validity_months = 12 WHERE id = 1"
         )
     )
 
@@ -340,6 +338,7 @@ async def test_a_settings_change_shows_on_the_next_call(
         "no_show_after_mins": 5,
         "default_daily_quota": 3,
         "walk_in_cutoff_mins": 20,
+        "verification_validity_months": 12,
     }
 
 
@@ -476,3 +475,21 @@ async def test_verified_until_today_is_still_approved(
     )
 
     assert (await _get_me(client_as(student)))["verification_status"] == "APPROVED"
+
+
+@pytest.mark.parametrize("months", [1, 60])
+@pytest.mark.parametrize(
+    "role", [Role.STUDENT, Role.SUPER_ADMIN, Role.RECEPTION_ADMIN, Role.VIEW_ONLY]
+)
+async def test_every_role_reads_the_renewal_period(
+    db_session: AsyncSession, make_user: MakeUser, client_as: ClientAs, role: Role, months: int
+) -> None:
+    """Student copy ("renew every N months") follows Booking rules (#148, PR #185 decision 1)."""
+    await db_session.execute(
+        text("UPDATE system_settings SET verification_validity_months = :m WHERE id = 1"),
+        {"m": months},
+    )
+
+    body = await _get_me(client_as(await make_user(role=role)))
+
+    assert body["settings"]["verification_validity_months"] == months

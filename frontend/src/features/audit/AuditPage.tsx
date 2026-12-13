@@ -129,7 +129,12 @@ export default function AuditPage() {
                     key={row.id}
                     className="flex gap-3 border-t border-line px-4 py-4 first:border-t-0 md:px-5"
                   >
-                    <Avatar name={row.actor_name} tone="gold" size="sm" className="mt-0.5" />
+                    <Avatar
+                      name={row.actor_name ?? 'System'}
+                      tone="gold"
+                      size="sm"
+                      className="mt-0.5"
+                    />
                     <div className="min-w-0 flex-1">
                       <p className="text-ink">{row.summary}</p>
                       <p className="mt-0.5 text-[0.9375rem] text-slate">

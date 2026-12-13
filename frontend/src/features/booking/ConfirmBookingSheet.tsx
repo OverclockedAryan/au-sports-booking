@@ -18,6 +18,10 @@ export interface ConfirmBookingSheetProps {
   submitting: boolean;
   /** Errors that keep the sheet open (network, server…), shown inline so the student can retry. */
   error: unknown;
+  /** The slot stopped being bookable while the sheet was open (e.g. the last spot went). */
+  unavailableText?: string;
+  /** A 429 is cooling down: "Book my spot" waits for Retry-After (default 5 s). */
+  coolingDown?: boolean;
   onConfirm: () => void;
   onClose: () => void;
 }
@@ -37,6 +41,8 @@ export function ConfirmBookingSheet({
   quota,
   submitting,
   error,
+  unavailableText,
+  coolingDown = false,
   onConfirm,
   onClose,
 }: ConfirmBookingSheetProps) {
@@ -51,7 +57,12 @@ export function ConfirmBookingSheet({
       title={<span className="font-display text-2xl md:text-[1.75rem]">Book your spot?</span>}
       footer={
         <>
-          <Button leadingIcon={Check} loading={submitting} onClick={onConfirm}>
+          <Button
+            leadingIcon={Check}
+            loading={submitting}
+            disabled={Boolean(unavailableText) || coolingDown}
+            onClick={onConfirm}
+          >
             Book my spot
           </Button>
           <Button
@@ -99,6 +110,11 @@ export function ConfirmBookingSheet({
           </li>
         )}
       </ul>
+      {unavailableText ? (
+        <p role="status" className="mt-4 font-semibold text-amber">
+          {unavailableText}
+        </p>
+      ) : null}
       {error ? <Banner tone="danger" className="mt-4" text={getErrorMessage(error)} /> : null}
     </Sheet>
   );

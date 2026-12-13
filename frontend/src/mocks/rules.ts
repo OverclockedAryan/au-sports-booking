@@ -12,6 +12,7 @@ import type {
   Slot,
   SlotGrid,
   SlotState,
+  BookableSport,
   ProposedUntilSource,
   Sport,
   StaffHomeSummary,
@@ -24,12 +25,14 @@ import { initialsOf } from '@/lib/initials';
 import {
   addDays,
   addMinutes,
+  addMonths,
   hhmmToMinutes,
   istDateTime,
   minutesBetween,
   minutesToHhmm,
   toIstDateString,
   toIstTimeString,
+  IST_OFFSET_MINUTES,
 } from '@/lib/time';
 import { mockNow, mockToday } from './clock';
 import { db, type DbBlock, type DbBooking, type DbSport, type DbUser } from './db';
@@ -43,6 +46,20 @@ export const findVenue = (id: number) => db.venues.find((v) => v.id === id);
 export const findSport = (id: number) => db.sports.find((s) => s.id === id);
 export const findProgram = (id: number | null) =>
   id === null ? null : (db.programs.find((p) => p.id === id) ?? null);
+
+/** `GET /sports` item exactly as #50 sends it: active sports with active `{ id, name, capacity }` courts. */
+export function bookableSport(sport: DbSport): BookableSport {
+  return {
+    id: sport.id,
+    name: sport.name,
+    daily_quota_override: sport.daily_quota_override,
+    slot_duration_override: sport.slot_duration_override,
+    venues: db.venues
+      .filter((v) => v.sport_id === sport.id && v.is_active)
+      .sort((a, b) => a.name.localeCompare(b.name))
+      .map((v) => ({ id: v.id, name: v.name, capacity: v.capacity })),
+  };
+}
 
 export function sportWithVenues(sport: DbSport, includeInactive = false): Sport {
   return {
@@ -189,16 +206,30 @@ export function isLimitReached(user: DbUser, venueId: number, date: string): boo
  * Server-side state derivation (brief §1): mine → past → blocked → full → limit → last → open.
  * A slot is "past" once fewer than walk_in_cutoff_mins remain (business rule 3).
  */
+/**
+ * An instant as the API (Pydantic) writes it: ISO 8601 in IST with the `+05:30` offset, with
+ * microseconds only when there are any ("2026-12-12T16:00:00+05:30", "…T14:20:05.123000+05:30").
+ */
+export function toIstIso(value: string | Date): string {
+  const ms = typeof value === 'string' ? Date.parse(value) : value.getTime();
+  const shifted = new Date(ms + IST_OFFSET_MINUTES * 60_000).toISOString(); // …T14:20:05.123Z
+  const fraction = shifted.slice(20, 23) === '000' ? '' : `.${shifted.slice(20, 23)}000`;
+  return `${shifted.slice(0, 19)}${fraction}+05:30`;
+}
+
 export function buildSlotGrid(user: DbUser | null, sportId: number, date: string): SlotGrid | null {
   const sport = findSport(sportId);
   if (!sport || !sport.is_active) return null;
   const now = mockNow();
   const isStudent = user?.role === 'student';
-  const venues = db.venues.filter((v) => v.sport_id === sportId && v.is_active);
+  // Courts by name, then id, like the API (#165).
+  const venues = db.venues
+    .filter((v) => v.sport_id === sportId && v.is_active)
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id - b.id);
 
   return {
     date,
-    server_time: now.toISOString(),
+    server_time: toIstIso(now),
     sport_id: sportId,
     venues: venues.map((venue) => ({
       venue_id: venue.id,
@@ -212,10 +243,12 @@ export function buildSlotGrid(user: DbUser | null, sportId: number, date: string
         const spotsLeft = Math.max(0, venue.capacity - bookedCount);
         const minutesLeft = minutesBetween(now, end);
 
+        // The API's order (booking-engine.md §1, #165): blocked > mine > past > full > limit >
+        // last > open.
         let state: SlotState;
-        if (myBooking && minutesLeft > 0) state = 'mine';
+        if (block) state = 'blocked';
+        else if (myBooking) state = 'mine';
         else if (minutesLeft < db.settings.walk_in_cutoff_mins) state = 'past';
-        else if (block) state = 'blocked';
         else if (spotsLeft === 0) state = 'full';
         else if (isStudent && isLimitReached(user, venue.id, date)) state = 'limit';
         else if (spotsLeft === 1 && venue.capacity > 1) state = 'last';
@@ -335,10 +368,8 @@ export function toMe(user: DbUser): Me {
     // The effective status: an approval past verified_until reads EXPIRED before the sweep runs.
     verification_status: staff ? user.verification_status : effectiveStatus(user),
     verified_until: staff ? null : user.verified_until,
-    // Only these three keys: GET /me does not send `is_active`.
-    program: program
-      ? { id: program.id, name: program.name, duration_years: program.duration_years }
-      : null,
+    // Only these two keys: GET /me does not send `is_active`.
+    program: program ? { id: program.id, name: program.name } : null,
     admission_year: user.admission_year,
     onboarding_complete: staff ? true : user.onboarding_complete,
     settings: {
@@ -355,6 +386,7 @@ export function toMe(user: DbUser): Me {
       no_show_after_mins: s.no_show_after_mins,
       default_daily_quota: s.default_daily_quota,
       walk_in_cutoff_mins: s.walk_in_cutoff_mins,
+      verification_validity_months: s.verification_validity_months,
     },
     // Every key is always present (MeResponse); students get [] and null for staff-only values.
     permissions: permissionsFor(user),
@@ -374,38 +406,36 @@ export function toMe(user: DbUser): Me {
 export function toBooking(booking: DbBooking): Booking {
   const venue = findVenue(booking.venue_id)!;
   const sport = findSport(booking.sport_id)!;
-  const { cancelUntil, undoUntil } = cancelWindow(booking);
+  // Exactly the fields of the real `BookingOut` (#169), times in IST: no `cancel_until` /
+  // `undo_until` / `no_show_at`.
   return {
     id: booking.id,
     user_id: booking.user_id,
     venue_id: venue.id,
+    venue_name: venue.name,
     sport_id: sport.id,
+    sport_name: sport.name,
     booking_date: booking.booking_date,
-    start_time: booking.start_time,
-    end_time: booking.end_time,
+    start_time: toIstIso(booking.start_time),
+    end_time: toIstIso(booking.end_time),
     status: booking.status,
+    spot_no: booking.spot_no,
     cancellation_reason: booking.cancellation_reason,
-    no_show_at: booking.no_show_at,
-    created_at: booking.created_at,
+    created_at: toIstIso(booking.created_at),
     booked_count: confirmedInSlot(venue.id, booking.start_time).length,
     capacity: venue.capacity,
-    venue_name: venue.name,
-    sport_name: sport.name,
-    cancel_until: cancelUntil?.toISOString() ?? null,
-    undo_until: undoUntil.toISOString(),
   };
 }
 
-/** What approving today would store (ADR-012): today + `verification_validity_months`, or null. */
-export function proposedVerifiedUntil(): {
-  date: string | null;
-  source: ProposedUntilSource | null;
-} {
-  const months = db.settings.verification_validity_months;
-  if (months === null) return { date: null, source: null };
-  const d = new Date(`${mockToday()}T00:00:00Z`);
-  d.setUTCMonth(d.getUTCMonth() + months);
-  return { date: d.toISOString().slice(0, 10), source: 'validity_months' };
+/** The API's month rule (`lib/time`), re-exported for the mock handlers and their tests. */
+export { addMonths };
+
+/** What approving today would store (ADR-012): today + `verification_validity_months`. */
+export function proposedVerifiedUntil(): { date: string; source: ProposedUntilSource } {
+  return {
+    date: addMonths(mockToday(), db.settings.verification_validity_months),
+    source: 'validity_months',
+  };
 }
 
 /** The effective status: an approval past `verified_until` reads `EXPIRED` (api-design.md). */
@@ -440,9 +470,7 @@ export function toAdminStudent(user: DbUser): AdminStudent {
     id: user.id,
     email: user.email,
     full_name: user.full_name,
-    program: program
-      ? { id: program.id, name: program.name, duration_years: program.duration_years }
-      : null,
+    program: program ? { id: program.id, name: program.name } : null,
     admission_year: user.admission_year,
     verification_status: status,
     verified_until: user.verified_until,

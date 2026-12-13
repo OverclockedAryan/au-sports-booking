@@ -1,4 +1,4 @@
-"""Student verification rules in one place (business-rules.md Rule 5; ADR-002, ADR-003).
+"""Student verification rules in one place (business-rules.md Rule 5; ADR-002, ADR-003, ADR-012).
 
 This module owns four things and nothing else owns them:
 
@@ -34,10 +34,10 @@ from app.schemas.admin_users import ProposedUntilSource
 __all__ = [
     "ACCOUNT_UNVERIFIED_MESSAGE",
     "DEFAULT_REJECTION_MESSAGES",
+    "EXPIRY_OUT_OF_RANGE_MESSAGE",
     "INVALID_STATUS_TRANSITION_MESSAGE",
     "MANUAL_SOURCE",
     "MAX_VERIFIED_UNTIL_YEARS",
-    "NO_LIMIT_CONFIGURED",
     "TRANSITIONS",
     "ResolvedVerifiedUntil",
     "VerifiedUntilProposal",
@@ -215,19 +215,16 @@ def assert_can_book(user: User, booking_date: date, today: date | None = None) -
         )
 
 
-NO_LIMIT_CONFIGURED: Final = "NO_LIMIT_CONFIGURED"
 MANUAL_SOURCE: Final = "manual"
 MAX_VERIFIED_UNTIL_YEARS: Final = 10
-NO_LIMIT_MESSAGE: Final = "No expiry rule is set yet — enter an expiry date."
-EXPIRY_OUT_OF_RANGE_MESSAGE: Final = "Pick an expiry date from today onwards."
+EXPIRY_OUT_OF_RANGE_MESSAGE: Final = "Pick an expiry date from today to 10 years ahead."
 
 
 class VerifiedUntilProposal(NamedTuple):
-    """What ``compute_verified_until`` found: ``verified_until`` and its source, or a reason."""
+    """The ``verified_until`` an approval with no typed date stores, and where it comes from."""
 
-    verified_until: date | None
-    source: ProposedUntilSource | None
-    reason: str | None
+    verified_until: date
+    source: ProposedUntilSource
 
 
 class ResolvedVerifiedUntil(NamedTuple):
@@ -249,18 +246,16 @@ def add_months(start: date, months: int) -> date:
 
 
 def compute_verified_until(settings: SystemSettings, today: date) -> VerifiedUntilProposal:
-    """The ``verified_until`` an approval on ``today`` (IST) gets by default (ADR-012; #46).
+    """The ``verified_until`` an approval on ``today`` (IST) gets by default (ADR-012; #46, #148).
 
     Pure: no database access. It is ``today`` plus ``settings.verification_validity_months``
-    calendar months (end-of-month clamp). Programme length and the academic year end are no
-    longer used (team decision on #46). While the setting is ``NULL`` it returns
-    ``(None, None, "NO_LIMIT_CONFIGURED")`` and the approver must type a date.
+    (1..60, 6 by default, never ``NULL``) calendar months with the end-of-month clamp, so an
+    approval on 31 Aug lasts until 28 Feb (29 Feb in a leap year). Programme length and an
+    academic year end are never used.
     """
-    months = settings.verification_validity_months
-    if months is None:
-        return VerifiedUntilProposal(None, None, NO_LIMIT_CONFIGURED)
     return VerifiedUntilProposal(
-        add_months(today, months), ProposedUntilSource.VALIDITY_MONTHS, None
+        add_months(today, settings.verification_validity_months),
+        ProposedUntilSource.VALIDITY_MONTHS,
     )
 
 
@@ -269,13 +264,13 @@ def resolve_verified_until(
 ) -> ResolvedVerifiedUntil:
     """The date to store: the approver's ``requested`` date, else the computed ``proposal``.
 
-    A requested date must be from ``today`` to ten years ahead; anything else, or no date at all
-    while no rule is configured, raises ``400 VERIFICATION_EXPIRY_REQUIRED``.
+    A requested date must be from ``today`` to ten years ahead (end-of-month clamp, so from
+    29 Feb the last day is 28 Feb ten years on); anything else raises
+    ``400 VERIFICATION_EXPIRY_REQUIRED`` "Pick an expiry date from today to 10 years ahead.".
+    With no requested date the proposal is always used.
     """
     if requested is not None:
         if requested < today or requested > add_months(today, 12 * MAX_VERIFIED_UNTIL_YEARS):
             raise ApiError(400, ErrorCode.VERIFICATION_EXPIRY_REQUIRED, EXPIRY_OUT_OF_RANGE_MESSAGE)
         return ResolvedVerifiedUntil(requested, MANUAL_SOURCE)
-    if proposal.verified_until is None or proposal.source is None:
-        raise ApiError(400, ErrorCode.VERIFICATION_EXPIRY_REQUIRED, NO_LIMIT_MESSAGE)
     return ResolvedVerifiedUntil(proposal.verified_until, proposal.source.value)

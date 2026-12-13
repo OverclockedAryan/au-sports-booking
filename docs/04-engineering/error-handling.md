@@ -14,9 +14,9 @@ All API errors return `{ "error_code": "...", "message": "..." }`. Two standard 
 - `400 CANCELLATION_WINDOW_CLOSED` — Self-cancellation attempted on a non-`CONFIRMED` booking (including one already marked `NO_SHOW`), at/after `start_time` when outside the 3-minute `created_at` grace window (including when cutoff is `0`, and after `end_time`), `< self_cancel_cutoff_mins` before `start_time` outside that window, or when a concurrent staff `CANCEL`/`NO_SHOW` on the same booking won
 - `400 INVALID_OVERRIDE` — Invalid `NO_SHOW`, `UNDO_NO_SHOW`, or `CANCEL` transition for current booking status/time (e.g., undo after the slot has ended, a staff cancel with a missing or blank reason, or a concurrent self-cancel or staff action on the same booking won)
 - `400 NO_SHOW_TOO_EARLY` — No-show marked before `start_time + no_show_after_mins`
-- `400 INVALID_SETTINGS` — Invalid `system_settings` payload (e.g., `opening_time >= closing_time`, negative cutoffs, or `id_approver_roles` without `super_admin` or with a role other than `super_admin` / `reception_admin`)
+- `400 INVALID_SETTINGS` — Invalid `system_settings` payload (e.g., `opening_time >= closing_time`, negative cutoffs, `verification_validity_months` that is `null` or outside 1–60, or `id_approver_roles` without `super_admin` or with a role other than `super_admin` / `reception_admin`)
 - `400 INVALID_ONBOARDING` — User is already `APPROVED`, missing/inactive program, implausible admission year, or storage consent not given; also returned when staff try to approve a student (or extend an `EXPIRED` student back to `APPROVED`) who has no ID photos on file
-- `400 VERIFICATION_EXPIRY_REQUIRED` — **Obsolete after ADR-012** (the 6-month rule always yields an expiry date); remove with #148. Previously: approval attempted with no configured expiry limit and no `verified_until` provided
+- `400 VERIFICATION_EXPIRY_REQUIRED` — An approval (single, or bulk once #41 is built) gave a `verified_until` before today (IST) or more than 10 years ahead: "Pick an expiry date from today to 10 years ahead." Nothing is approved. An approval without a date never gets this: it always uses today + `verification_validity_months` (6 by default, ADR-012)
 - `400 INVALID_BLOCK_RANGE` — Recurring block span exceeds `max_block_series_days` or matches no dates
 - `400 INVALID_ID_CARD_FILE` — Missing, unsupported format (`JPEG`/`PNG`/`WebP`/`HEIC`/`HEIF` only, as detected by Pillow — never the client `Content-Type`), or oversized (`> 5 MB`) ID card photo, or a file that fails to decode or exceeds the pixel limit (decompression-bomb guard — [security.md](./security.md))
 - `409 QUOTA_EXCEEDED` — Daily booking quota (per sport or per court) or `max_courts_per_day` already reached
@@ -28,6 +28,7 @@ All API errors return `{ "error_code": "...", "message": "..." }`. Two standard 
 - `409 ALREADY_STAFF` — The email already belongs to a staff member
 - `409 LAST_SUPER_ADMIN` — The change would remove or demote the last Super admin (including demoting or removing yourself when you are the last one)
 - `409 INVALID_STATUS_TRANSITION` — The student's `verification_status` is not one the requested change can start from, usually because another staff member just changed it (two people acting on the same student at once, or a stale list). A student re-sending onboarding details while already `APPROVED` gets `400 INVALID_ONBOARDING` instead (`POST /me/onboarding`, #35); the transition table is in `app/services/verification.py` ("This student's status has just changed. Please refresh.")
+- `409 ID_PHOTOS_CHANGED` — The approver is approving photos the student has replaced since the approver opened them: the approval's `expected_id_card_uploaded_at` no longer matches the student's `id_card_uploaded_at` (`PATCH /admin/users/{id}/status`). Nothing is changed. In a bulk approval the student is listed in `skipped` with `reason: "PHOTOS_CHANGED"` instead, and the rest of the batch is approved ("This student has sent new photos since you opened them. Please look again.")
 - `429 RATE_LIMITED` — Too many requests in a short time (booking, cancellation, no-show, sign-in, or upload throttles), whether from the API or from Nginx (`limit_req_status 429`, returned as the same JSON body — see [security.md](./security.md))
 
 **Framework-level codes** (raised by the exception handlers rather than by business rules):
@@ -54,6 +55,8 @@ The UI never shows the raw `error_code`. It shows one plain sentence that says w
 | `FORBIDDEN` | "You don't have access to this page." | Sends the person back to their home screen (`/book` for students). |
 | `LAST_SUPER_ADMIN` | "You can't remove the last Super admin. Make someone else a Super admin first." | Keeps the Staff & roles page as it was. |
 | `INVALID_STATUS_TRANSITION` | "This student's status has just changed. Refreshing the list." | Refetches the ID checks list and opens the next student. |
+| `ID_PHOTOS_CHANGED` | "This student has sent new photos since you opened them. Please look again." | Refetches the student and shows the new photos; nothing was approved. |
+| `VERIFICATION_EXPIRY_REQUIRED` | "Pick an expiry date from today to 10 years ahead." (the server's message) | Keeps the review panel open with the typed date, shows the message at the date field and focuses it; nothing was approved. |
 | `ALREADY_STAFF` | "This person is already on the staff list." | Keeps the form open. |
 | `DUPLICATE_RESOURCE` | "That name is already used. Pick a different name." | Keeps the form open. |
 | `SPORT_INACTIVE` | "This sport is closed. Open the sport first, then add or reopen its courts." | Keeps Courts & spots as it was (the court stays closed or is not added). |

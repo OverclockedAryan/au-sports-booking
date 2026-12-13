@@ -5,11 +5,14 @@ import logging
 import runpy
 import sys
 from collections.abc import Callable
+from pathlib import Path
 
 import asyncpg  # type: ignore[import-untyped]
 import httpx
 import pytest
 from fastapi import Request
+from fastapi.exceptions import ResponseValidationError
+from pydantic import BaseModel, ValidationError
 from sqlalchemy.dialects.postgresql.asyncpg import (
     AsyncAdapt_asyncpg_connection,
     AsyncAdapt_asyncpg_dbapi,
@@ -366,3 +369,352 @@ def test_other_exceptions_keep_their_message() -> None:
     text = _logged_exception_text(raise_it)
 
     assert "ValueError: slot length must be positive" in text
+
+
+# --- Exception groups: the members are printed too, so they are searched too ---------------
+
+
+def test_a_database_error_inside_an_exception_group_is_hidden() -> None:
+    def raise_it() -> None:
+        try:
+            raise _duplicate_email_error()
+        except IntegrityError as exc:
+            # A TaskGroup / anyio task group re-raises its children's errors as a group.
+            raise ExceptionGroup("unhandled errors in a TaskGroup", [exc]) from None
+
+    text = _logged_exception_text(raise_it)
+
+    _assert_no_row_values(text)
+    assert "builtins.ExceptionGroup: [message hidden]" in text
+    assert "sub-exception 1 of 1" in text
+    assert (
+        "sqlalchemy.exc.IntegrityError: [message hidden] sqlstate=23505 constraint=uq_users_email"
+    ) in text
+    assert "in raise_it" in text  # frames of the member are kept
+
+
+_UNRELATED = "an unrelated failure"
+
+
+def test_a_database_error_in_a_nested_group_and_in_a_members_cause_is_hidden() -> None:
+    def failing_member() -> RuntimeError:
+        try:
+            raise _duplicate_email_error()
+        except IntegrityError as exc:
+            try:
+                raise RuntimeError(f"could not save {_NAME}") from exc
+            except RuntimeError as wrapper:
+                return wrapper
+
+    def raise_it() -> None:
+        inner = ExceptionGroup("inner", [failing_member()])
+        raise ExceptionGroup("outer", [ValueError(_UNRELATED), inner])
+
+    text = _logged_exception_text(raise_it)
+
+    _assert_no_row_values(text)
+    assert _UNRELATED not in text  # every message in the tree is dropped, as for chains
+    assert "builtins.RuntimeError: [message hidden]" in text
+    assert "asyncpg.exceptions.UniqueViolationError: [message hidden] sqlstate=23505" in text
+
+
+def test_a_group_without_a_database_or_validation_error_keeps_its_messages() -> None:
+    def raise_it() -> None:
+        raise ExceptionGroup("two failures", [ValueError("first"), KeyError("second")])
+
+    text = _logged_exception_text(raise_it)
+
+    assert "two failures" in text
+    assert "first" in text
+
+
+def test_a_self_referencing_group_does_not_loop_forever() -> None:
+    member = ValueError("member")
+    group = ExceptionGroup("loop", [member])
+    member.__context__ = group  # a cycle through the group
+    error = _duplicate_email_error()
+    group.__context__ = error
+
+    def raise_it() -> None:
+        raise group
+
+    text = _logged_exception_text(raise_it)
+
+    _assert_no_row_values(text)
+    assert "builtins.ValueError: [message hidden]" in text
+
+
+# --- Validation errors quote their input, which may be a request or response body -----------
+
+
+class _Payload(BaseModel):
+    phone: int
+    seats: int
+
+
+def _validation_error() -> ValidationError:
+    try:
+        _Payload.model_validate({"phone": _EMAIL, "seats": _NAME})
+    except ValidationError as exc:
+        return exc
+    raise AssertionError("validation passed")
+
+
+def test_a_pydantic_validation_error_is_logged_without_its_input() -> None:
+    error = _validation_error()
+    assert _NAME in str(error)  # what would leak without the formatter
+
+    def raise_it() -> None:
+        raise error
+
+    text = _logged_exception_text(raise_it)
+
+    assert _NAME not in text
+    assert _EMAIL not in text
+    assert "input_value" not in text
+    assert "pydantic_core._pydantic_core.ValidationError: [message hidden]" in text
+    assert "errors=2" in text
+    assert "phone (int_parsing), seats (int_parsing)" in text  # loc and type are kept
+    assert "in raise_it" in text
+
+
+def test_a_response_validation_error_is_logged_without_the_response_body() -> None:
+    # FastAPI raises this (logged as a 500) when an endpoint returns data its model rejects.
+    error = ResponseValidationError(
+        [
+            {
+                "type": "missing",
+                "loc": ("response", "full_name"),
+                "msg": "Field required",
+                "input": {"email": _EMAIL, "id_card_front_path": "ab/cd.webp"},
+            }
+        ]
+    )
+    assert _EMAIL in str(error)
+
+    def raise_it() -> None:
+        raise error
+
+    text = _logged_exception_text(raise_it)
+
+    assert _EMAIL not in text
+    assert "ab/cd.webp" not in text
+    assert "fastapi.exceptions.ResponseValidationError: [message hidden] errors=1" in text
+    assert "response.full_name (missing)" in text
+
+
+def test_a_wrapper_of_a_validation_error_loses_its_message_too() -> None:
+    def raise_it() -> None:
+        try:
+            raise _validation_error()
+        except ValidationError as exc:
+            raise RuntimeError(f"bad payload for {_NAME}") from exc
+
+    text = _logged_exception_text(raise_it)
+
+    assert _NAME not in text
+    assert "builtins.RuntimeError: [message hidden]" in text
+
+
+def test_validation_error_locations_drop_keys_that_are_not_plain_names() -> None:
+    # An unexpected key is part of the location, and it is client input (here an email).
+    error = ResponseValidationError(
+        [
+            {"type": "extra_forbidden", "loc": ("body", _EMAIL), "msg": "Extra inputs"},
+            {"type": "int_parsing", "loc": ("body", "items", 3, "seats"), "msg": "Not int"},
+        ]
+    )
+
+    def raise_it() -> None:
+        raise error
+
+    text = _logged_exception_text(raise_it)
+
+    assert _EMAIL not in text
+    assert "body.? (extra_forbidden)" in text
+    assert "body.items.3.seats (int_parsing)" in text
+
+
+def test_only_the_first_ten_validation_errors_are_described() -> None:
+    error = ResponseValidationError(
+        [{"type": "missing", "loc": ("response", f"f{i}"), "msg": "x"} for i in range(12)]
+    )
+
+    def raise_it() -> None:
+        raise error
+
+    text = _logged_exception_text(raise_it)
+
+    assert "errors=12" in text
+    assert "response.f9 (missing), ..." in text
+    assert "f10" not in text
+
+
+class _BrokenValidationError(ResponseValidationError):
+    def errors(self) -> list[object]:
+        raise RuntimeError(_EMAIL)
+
+
+def test_a_validation_error_that_cannot_list_its_errors_still_hides_its_message() -> None:
+    def raise_it() -> None:
+        raise _BrokenValidationError([{"input": _EMAIL}])
+
+    text = _logged_exception_text(raise_it)
+
+    assert _EMAIL not in text
+    assert "_BrokenValidationError: [message hidden] errors=0" in text
+
+
+# --- Attacks: log injection, values the redactor cannot walk, spoofed client IPs --------------
+
+_FAKE_JWT = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTYifQ.c2lnbmF0dXJlX3BhcnQ"
+
+
+class _Holder:
+    """A value json.dumps cannot encode, whose str() quotes a JWT."""
+
+    def __str__(self) -> str:
+        return f"holder({_FAKE_JWT})"
+
+
+def test_a_jwt_inside_a_value_the_redactor_cannot_walk_is_still_masked(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    configure_logging("INFO")
+
+    logging.getLogger("tests.redaction").warning(
+        "odd values",
+        extra={
+            "seen": {_FAKE_JWT},
+            "frozen": frozenset({_FAKE_JWT}),
+            "raw": _FAKE_JWT.encode(),
+            "obj": _Holder(),
+            "nested": {"items": [{"deep": (_Holder(),)}]},
+        },
+    )
+
+    out = capsys.readouterr().out
+    assert _FAKE_JWT not in out
+    [entry] = _parse_json_lines(out)
+    assert "[REDACTED_JWT]" in str(entry["seen"])
+    assert "[REDACTED_JWT]" in str(entry["obj"])
+
+
+@pytest.mark.parametrize(
+    "injected",
+    [
+        'x\n{"level": "CRITICAL", "msg": "forged"}',
+        "x\r\nINFO forged line",
+        "x\u2028forged",
+        "x\x1b[31mred",
+        "x\x00null",
+    ],
+)
+def test_newlines_and_control_characters_never_split_a_log_line(
+    capsys: pytest.CaptureFixture[str], injected: str
+) -> None:
+    configure_logging("INFO")
+
+    logging.getLogger("tests.injection").warning(
+        "value %s", injected, extra={"reason": injected, "nested": {"why": injected}}
+    )
+
+    out = capsys.readouterr().out
+    lines = [line for line in out.split("\n") if line.strip()]
+    assert len(lines) == 1
+    entry = json.loads(lines[0])
+    assert entry["level"] == "WARNING"
+    assert entry["reason"] == injected  # kept, but escaped inside one JSON string
+
+
+@pytest.mark.parametrize(
+    "key", ["Email", "USER_EMAIL", "x_csrf", "refresh_Token", "jwtClaims", "db_PASSWORD"]
+)
+def test_sensitive_extra_keys_are_masked_whatever_their_case(
+    capsys: pytest.CaptureFixture[str], key: str
+) -> None:
+    configure_logging("INFO")
+
+    logging.getLogger("tests.redaction").info("keys", extra={key: "visible-value-123"})
+
+    out = capsys.readouterr().out
+    assert "visible-value-123" not in out
+    assert _parse_json_lines(out)[0][key] == "[REDACTED]"
+
+
+async def test_access_log_survives_odd_methods_and_paths(
+    test_config: AppConfig, capsys: pytest.CaptureFixture[str]
+) -> None:
+    app = create_app(test_config)
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://testserver"
+    ) as client:
+        resp = await client.request("PROPFIND", "/api/v1/%0a%22forged%22/../x?q=a@ahduni.edu.in")
+
+    assert resp.status_code in {403, 404, 405}
+    out = capsys.readouterr().out
+    [access] = [e for e in _parse_json_lines(out) if e.get("logger") == "app.access"]
+    assert access["method"] == "PROPFIND"
+    assert access["route"] == "unmatched"
+    # The app's own lines only (httpx, the test client, logs the URL it requested).
+    app_lines = json.dumps(
+        [e for e in _parse_json_lines(out) if str(e["logger"]).startswith("app.")]
+    )
+    assert "a@ahduni.edu.in" not in app_lines
+    assert "forged" not in app_lines
+
+
+@pytest.mark.parametrize(
+    "forwarded_for",
+    ["2001:db8::1, 10.0.0.1", "  203.0.113.10  ", "203.0.113.10:4444, 10.0.0.1", "", ","],
+)
+async def test_access_log_client_ip_is_always_an_ip_or_the_socket_peer(
+    test_config: AppConfig, capsys: pytest.CaptureFixture[str], forwarded_for: str
+) -> None:
+    app = create_app(test_config)
+
+    @app.get("/api/v1/_test/ip")
+    async def _ip() -> dict[str, bool]:
+        return {"ok": True}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=("198.51.100.7", 1234)),
+        base_url="http://testserver",
+    ) as client:
+        await client.get("/api/v1/_test/ip", headers={"X-Forwarded-For": forwarded_for})
+
+    out = capsys.readouterr().out
+    [access] = [e for e in _parse_json_lines(out) if e.get("logger") == "app.access"]
+    expected = {"2001:db8::1, 10.0.0.1": "2001:db8::1", "  203.0.113.10  ": "203.0.113.10"}
+    assert access["client_ip"] == expected.get(forwarded_for, "198.51.100.7")
+
+
+_NGINX_CONF = Path(__file__).resolve().parents[3] / "deploy" / "nginx" / "conf.d" / "default.conf"
+
+
+async def test_a_client_cannot_choose_the_logged_client_ip_through_nginx(
+    test_config: AppConfig, capsys: pytest.CaptureFixture[str]
+) -> None:
+    conf = _NGINX_CONF.read_text(encoding="utf-8")
+    real_client, nginx_peer = "192.0.2.44", "172.18.0.5"
+    # What nginx forwards for a client that sent "X-Forwarded-For: 203.0.113.99".
+    if "$proxy_add_x_forwarded_for" in conf:
+        forwarded = f"203.0.113.99, {real_client}"
+    else:
+        forwarded = real_client
+    app = create_app(test_config)
+
+    @app.get("/api/v1/_test/spoof")
+    async def _spoof() -> dict[str, bool]:
+        return {"ok": True}
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app, client=(nginx_peer, 1234)),
+        base_url="http://testserver",
+    ) as client:
+        await client.get("/api/v1/_test/spoof", headers={"X-Forwarded-For": forwarded})
+
+    out = capsys.readouterr().out
+    [access] = [e for e in _parse_json_lines(out) if e.get("logger") == "app.access"]
+    assert access["client_ip"] == real_client

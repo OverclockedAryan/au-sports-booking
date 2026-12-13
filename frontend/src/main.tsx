@@ -7,10 +7,13 @@ import './styles/index.css';
 import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { App } from './App';
+import { env } from './lib/env';
 
 async function enableMocking() {
-  // Inline env check (not `env.useMocks`) so production builds drop the mock code entirely.
-  if (import.meta.env.VITE_USE_MOCKS !== 'true') return;
+  // Inline env check (not `env.useMocks`, which the bundler cannot fold) so production builds drop
+  // the mock code entirely. Dev only; VITE_MOCK_AREAS may still turn it off (empty list).
+  if (!import.meta.env.DEV || import.meta.env.VITE_USE_MOCKS !== 'true') return;
+  if (!env.useMocks) return;
   const { startMockWorker } = await import('./mocks/browser');
   await startMockWorker();
 }

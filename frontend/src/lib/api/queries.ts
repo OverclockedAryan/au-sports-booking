@@ -7,6 +7,7 @@ import {
   queryOptions,
   useMutation,
   useQuery,
+  keepPreviousData,
   useQueryClient,
   type QueryClient,
 } from '@tanstack/react-query';
@@ -23,8 +24,23 @@ import {
   getSports,
   getStaffHome,
 } from './endpoints';
+import { isApiError } from './client';
 import { queryKeys } from './queryKeys';
-import type { CancelBookingInput, CreateBookingInput, IsoDate, Sport, Venue } from './types';
+import type {
+  BookableSport,
+  BookableVenue,
+  CancelBookingInput,
+  CreateBookingInput,
+  IsoDate,
+} from './types';
+
+/**
+ * True when a background refresh failed but the last good data is still shown: pages show a
+ * "Couldn't refresh" notice next to it instead of an error screen.
+ */
+export function couldntRefresh(query: { isRefetchError: boolean }): boolean {
+  return query.isRefetchError;
+}
 
 /* ───────────────────────────── Session ───────────────────────────── */
 
@@ -58,7 +74,7 @@ export function useSports() {
 export function useVenues(sportId?: number) {
   return useQuery({
     ...sportsQueryOptions(),
-    select: (sports: Sport[]): Venue[] =>
+    select: (sports: BookableSport[]): BookableVenue[] =>
       sportId === undefined
         ? sports.flatMap((sport) => sport.venues)
         : (sports.find((sport) => sport.id === sportId)?.venues ?? []),
@@ -82,6 +98,8 @@ export function useSlots(sportId: number | undefined, date?: IsoDate) {
     queryKey: queryKeys.slots.grid(sportId, date),
     queryFn: ({ signal }) => getSlots(sportId!, date, { signal }),
     enabled: sportId !== undefined,
+    // Switching sport keeps the old grid on screen until the new one arrives.
+    placeholderData: keepPreviousData,
     refetchInterval: POLL_SLOTS_MS,
     staleTime: 5_000,
   });
@@ -115,6 +133,17 @@ export function invalidateBookingData(queryClient: QueryClient) {
 }
 
 /**
+ * Errors that mean the student's account or the office's settings changed: refetch `/me` so the
+ * route guard moves them to their status page (`ACCOUNT_UNVERIFIED`) or Cancel disappears
+ * (`FEATURE_DISABLED`).
+ */
+function refreshSessionOnError(queryClient: QueryClient, error: unknown) {
+  if (isApiError(error, 'ACCOUNT_UNVERIFIED') || isApiError(error, 'FEATURE_DISABLED')) {
+    void queryClient.invalidateQueries({ queryKey: queryKeys.me });
+  }
+}
+
+/**
  * Book one spot. Always refreshes slots/quota/my bookings afterwards — including on
  * `409 SLOT_FULL`, so the grid shows the slot as Full while the student stays on the screen.
  */
@@ -122,6 +151,7 @@ export function useCreateBooking() {
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (input: CreateBookingInput) => createBooking(input),
+    onError: (error) => refreshSessionOnError(queryClient, error),
     onSettled: () => invalidateBookingData(queryClient),
   });
 }
@@ -132,6 +162,7 @@ export function useCancelBooking() {
   return useMutation({
     mutationFn: ({ bookingId, ...input }: CancelBookingInput & { bookingId: string }) =>
       cancelBooking(bookingId, input),
+    onError: (error) => refreshSessionOnError(queryClient, error),
     onSettled: () => invalidateBookingData(queryClient),
   });
 }

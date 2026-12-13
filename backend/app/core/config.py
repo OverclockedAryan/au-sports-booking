@@ -70,6 +70,9 @@ def _has_shared_or_missing_db_role(db_raw: str, mig_raw: str) -> bool:
     return db_role == mig_role
 
 
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
+
 def _validate_origin(origin: str, *, require_https: bool) -> None:
     if origin == "*" or "*" in origin:
         raise ValueError("CORS_ORIGINS must not contain wildcards ('*').")
@@ -95,6 +98,9 @@ def _validate_origin(origin: str, *, require_https: bool) -> None:
     # Browsers always send a lowercase Origin, so a mixed-case entry would silently never match.
     if origin != origin.lower():
         raise ValueError("CORS_ORIGINS entries must be lowercase.")
+    # Browsers also leave the scheme's default port out of Origin, so ":443" / ":80" never matches.
+    if parsed.port == _DEFAULT_PORTS[parsed.scheme]:
+        raise ValueError("CORS_ORIGINS entries must leave out the default port (:443 or :80).")
 
 
 def _is_valid_email_address(address: str) -> bool:

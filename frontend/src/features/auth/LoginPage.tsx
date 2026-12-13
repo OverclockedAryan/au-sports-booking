@@ -1,9 +1,25 @@
-import { CalendarCheck, IdCard, LogIn, ShieldCheck, type LucideIcon } from 'lucide-react';
+import { lazy, Suspense, useState } from 'react';
+import {
+  CalendarCheck,
+  IdCard,
+  LogIn,
+  ShieldCheck,
+  TriangleAlert,
+  type LucideIcon,
+} from 'lucide-react';
 import { Logo } from '@/components/brand/Logo';
 import { Banner, Button } from '@/components/ui';
-import { getErrorMessage } from '@/lib/api/errors';
 import { AU_EMAIL_DOMAIN } from '@/lib/constants';
-import { useGoogleSignIn } from './useGoogleSignIn';
+import { env } from '@/lib/env';
+import {
+  GOOGLE_ERROR_COPY,
+  GOOGLE_NOT_CONFIGURED_COPY,
+  GOOGLE_NOT_LOADED_COPY,
+  signInErrorMessage,
+  useGoogleSignIn,
+} from './useGoogleSignIn';
+
+const GoogleSignInButton = lazy(() => import('./GoogleSignInButton'));
 
 const HOW_IT_WORKS: Array<{ icon: LucideIcon; text: string }> = [
   { icon: LogIn, text: 'Sign in with your AU Google account' },
@@ -14,6 +30,8 @@ const HOW_IT_WORKS: Array<{ icon: LucideIcon; text: string }> = [
 /** S01 — Sign in: one action (Google, AU accounts only) and how the app works in 3 steps. */
 export default function LoginPage() {
   const signIn = useGoogleSignIn();
+  const [notice, setNotice] = useState<string | null>(null);
+  const message = signIn.isError ? signInErrorMessage(signIn.error) : notice;
 
   return (
     <main id="main" className="min-h-dvh bg-canvas">
@@ -31,36 +49,46 @@ export default function LoginPage() {
 
       <div className="mx-auto -mt-20 max-w-lg px-4 pb-12">
         <div className="rounded-3xl bg-white p-6 shadow-xl md:p-8">
-          {signIn.isError && (
+          {env.authMocked ? (
+            <Button
+              variant="secondary"
+              fullWidth
+              loading={signIn.isPending}
+              onClick={() => signIn.mutate('mock-google-id-token')}
+              className="min-h-14 rounded-xl border-2 px-3 text-[1.0625rem] sm:text-lg"
+            >
+              {signIn.isPending ? 'Signing you in…' : 'Continue with AU Google account (mock)'}
+            </Button>
+          ) : env.googleClientId ? (
+            <Suspense fallback={<p className="text-center text-slate">Loading Google sign-in…</p>}>
+              <GoogleSignInButton
+                clientId={env.googleClientId}
+                disabled={signIn.isPending}
+                onCredential={(credential) => {
+                  setNotice(null);
+                  signIn.mutate(credential);
+                }}
+                onError={() => setNotice(GOOGLE_ERROR_COPY)}
+                onLoadTimeout={() => setNotice(GOOGLE_NOT_LOADED_COPY)}
+              />
+            </Suspense>
+          ) : (
             <Banner
               tone="danger"
-              className="mb-4"
-              title="You're not signed in"
-              text={getErrorMessage(signIn.error)}
+              title="Sign-in isn't available"
+              text={GOOGLE_NOT_CONFIGURED_COPY}
             />
           )}
 
-          <Button
-            variant="secondary"
-            fullWidth
-            loading={signIn.isPending}
-            onClick={() => signIn.mutate()}
-            className="min-h-14 rounded-xl border-2 px-3 text-[1.0625rem] sm:text-lg"
-          >
-            {signIn.isPending ? (
-              'Signing you in…'
-            ) : (
-              <span className="flex items-center gap-3">
-                <span
-                  aria-hidden="true"
-                  className="flex size-8 shrink-0 items-center justify-center rounded-full border border-line font-bold text-blue"
-                >
-                  G
-                </span>
-                Continue with AU Google account
-              </span>
+          <div role="status" aria-live="polite" className="mt-3 text-center">
+            {signIn.isPending && <p className="text-slate">Signing you in…</p>}
+            {message && !signIn.isPending && (
+              <p className="flex items-start justify-center gap-2 text-left font-semibold text-danger">
+                <TriangleAlert aria-hidden="true" size={20} className="mt-0.5 shrink-0" />
+                {message}
+              </p>
             )}
-          </Button>
+          </div>
 
           <p className="mt-4 flex items-center gap-2.5 text-[0.9375rem] text-slate">
             <ShieldCheck

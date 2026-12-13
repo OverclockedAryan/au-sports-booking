@@ -4,6 +4,8 @@
 !.env.example
 # frontend/ commits safe Vite defaults for `pnpm dev` (no secrets; see frontend/.gitignore)
 !frontend/.env.development
+!frontend/.env.mocks
+!frontend/.env.api
 *.pem
 *.key
 *.p12
