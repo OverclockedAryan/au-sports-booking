@@ -91,6 +91,46 @@ describe('renewalLabel (ADR-012: approval date + verification_validity_months)',
   });
 });
 
+describe('renewalLabel — calendar edges and bad dates', () => {
+  it.each([
+    // 29 Feb: a leap day plus 12 months clamps to 28 Feb; 31 Aug + 6 lands on 29 Feb in a leap year.
+    ['2029-02-28', '2028-02-29', '12 months from today'],
+    ['2028-02-29', '2027-08-31', '6 months from today'],
+    ['2028-08-29', '2028-02-29', '6 months from today'],
+    // 31-day months into 30-day ones, and across year ends.
+    ['2027-04-30', '2026-10-31', '6 months from today'],
+    ['2027-06-30', '2026-12-31', '6 months from today'],
+    ['2027-01-31', '2026-07-31', '6 months from today'],
+    ['2027-01-01', '2026-12-01', '1 month from today'],
+    // The whole 1-60 range of verification_validity_months.
+    ['2031-12-11', '2026-12-11', '60 months from today'],
+  ])('%s from %s is "%s"', (until, today, label) => {
+    expect(renewalLabel(until, today)).toBe(label);
+  });
+
+  it('never claims "N months from today" for a date that is not exactly that', () => {
+    // Day of month off (a proposal computed before IST midnight, read after it).
+    expect(renewalLabel('2027-06-13', '2026-12-14')).toBe('the usual renewal');
+    expect(renewalLabel('2027-06-01', '2026-12-13')).toBe('the usual renewal');
+    // 31 Aug + 5 months is 31 Jan, so 30 Jan is not "5 months from today".
+    expect(renewalLabel('2027-01-30', '2026-08-31')).toBe('the usual renewal');
+  });
+
+  it('stays general for today, a past date, or a date out of all proportion', () => {
+    expect(renewalLabel('2026-12-11', '2026-12-11')).toBe('the usual renewal');
+    expect(renewalLabel('2026-06-11', '2026-12-11')).toBe('the usual renewal');
+    expect(renewalLabel('9999-12-31', '2026-12-11')).toBe('the usual renewal');
+  });
+
+  it.each([[''], ['garbage'], ['2027-13-01'], ['2027-02-30'], ['2027-6-1'], ['2027-06-13T00:00']])(
+    'does not write "NaN months" for a malformed date %j',
+    (until) => {
+      expect(renewalLabel(until, '2026-12-11')).toBe('the usual renewal');
+      expect(renewalLabel('2027-06-11', until || undefined)).toBe('the usual renewal');
+    },
+  );
+});
+
 describe('addMonths (mock server, same rule as the API)', () => {
   it('clamps to the last day of a shorter month', () => {
     expect(addMonths('2026-08-31', 6)).toBe('2027-02-28');

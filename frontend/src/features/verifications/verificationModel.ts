@@ -1,5 +1,5 @@
 import type { AdminStudent, RejectionCode, UserListParams } from '@/lib/api/types';
-import { formatDate, formatTime, minutesBetween, toIstDateString } from '@/lib/time';
+import { addMonths, formatDate, formatTime, minutesBetween, toIstDateString } from '@/lib/time';
 
 /** "Expiring soon" window. TODO(contract): could default to the expiry_reminder_days setting. */
 export const EXPIRING_SOON_DAYS = 30;
@@ -122,16 +122,21 @@ export function sentLine(iso: string | null, nowMs: number | null): string {
   return `sent ${day} ${formatTime(iso)}`;
 }
 
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+
 /**
  * Where the suggested end date comes from, in words: "6 months from today" (approval date +
- * `verification_validity_months`, ADR-012). Counted from the dates so it follows Booking rules.
+ * `verification_validity_months`, ADR-012). Counted from the dates so it follows Booking rules,
+ * and only said when `until` is exactly that many months on (with the API's end-of-month clamp);
+ * otherwise — server date not loaded yet, a proposal from before IST midnight, a date that is not
+ * a real one — the general "the usual renewal".
  */
 export function renewalLabel(until: string, today: string | undefined): string {
-  const months = today
-    ? (Number(until.slice(0, 4)) - Number(today.slice(0, 4))) * 12 +
-      (Number(until.slice(5, 7)) - Number(today.slice(5, 7)))
-    : 0;
-  if (months < 1) return 'the usual renewal';
+  if (!today || !ISO_DATE.test(today) || !ISO_DATE.test(until)) return 'the usual renewal';
+  const months =
+    (Number(until.slice(0, 4)) - Number(today.slice(0, 4))) * 12 +
+    (Number(until.slice(5, 7)) - Number(today.slice(5, 7)));
+  if (months < 1 || addMonths(today, months) !== until) return 'the usual renewal';
   return `${months} ${months === 1 ? 'month' : 'months'} from today`;
 }
 

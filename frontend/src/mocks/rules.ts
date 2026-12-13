@@ -25,6 +25,7 @@ import { initialsOf } from '@/lib/initials';
 import {
   addDays,
   addMinutes,
+  addMonths,
   hhmmToMinutes,
   istDateTime,
   minutesBetween,
@@ -426,16 +427,8 @@ export function toBooking(booking: DbBooking): Booking {
   };
 }
 
-/** `YYYY-MM-DD` plus whole calendar months, clamped to the month's last day (31 Aug + 6 = 28 Feb). */
-export function addMonths(date: string, months: number): string {
-  const [year, month, day] = date.split('-').map(Number);
-  const index = month - 1 + months;
-  const y = year + Math.floor(index / 12);
-  const m = (((index % 12) + 12) % 12) + 1;
-  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
-  const pad = (n: number) => String(n).padStart(2, '0');
-  return `${y}-${pad(m)}-${pad(Math.min(day, lastDay))}`;
-}
+/** The API's month rule (`lib/time`), re-exported for the mock handlers and their tests. */
+export { addMonths };
 
 /** What approving today would store (ADR-012): today + `verification_validity_months`. */
 export function proposedVerifiedUntil(): { date: string; source: ProposedUntilSource } {
