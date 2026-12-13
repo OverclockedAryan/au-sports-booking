@@ -1,5 +1,5 @@
 import { Check, Plus } from 'lucide-react';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Banner, Button, Input, Sheet, useToast } from '@/components/ui';
 import { isApiError } from '@/lib/api/client';
 import { getErrorMessage } from '@/lib/api/errors';
@@ -14,6 +14,10 @@ export function ProgramSheet({ program, onClose }: { program?: Program; onClose:
   const create = useCreateProgram();
   const update = useUpdatePrograms();
   const error = create.error ?? update.error;
+  // Set from the first Save / Enter until the request settles. The form has no submit button of
+  // its own, so the disabled footer button does not stop a second Enter, and a second POST of the
+  // same name would come back as a duplicate after the first one was added.
+  const saving = useRef(false);
   const duplicate = isApiError(error, 'DUPLICATE_RESOURCE');
   const nameError =
     tried && !name.trim()
@@ -24,7 +28,11 @@ export function ProgramSheet({ program, onClose }: { program?: Program; onClose:
 
   function save() {
     setTried(true);
-    if (!name.trim()) return;
+    if (!name.trim() || saving.current) return;
+    saving.current = true;
+    const onSettled = () => {
+      saving.current = false;
+    };
     const onSuccess = () => {
       toast.show({
         tone: 'success',
@@ -35,8 +43,9 @@ export function ProgramSheet({ program, onClose }: { program?: Program; onClose:
       });
       onClose();
     };
-    if (program) update.mutate([{ id: program.id, input: { name: name.trim() } }], { onSuccess });
-    else create.mutate({ name: name.trim() }, { onSuccess });
+    if (program) {
+      update.mutate([{ id: program.id, input: { name: name.trim() } }], { onSuccess, onSettled });
+    } else create.mutate({ name: name.trim() }, { onSuccess, onSettled });
   }
 
   return (
