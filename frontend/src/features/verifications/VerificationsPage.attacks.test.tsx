@@ -42,6 +42,7 @@ async function openFirst() {
   const app = renderApp('/admin/verifications', { persona: 'reception_admin' });
   expect(await screen.findByRole('heading', { level: 2, name: 'Riya Shah' })).toBeInTheDocument();
   // Approving needs no date: the server proposes today + 6 months (ADR-012).
+  expect(screen.queryByLabelText(/Access lasts until/)).not.toBeInTheDocument();
   return app;
 }
 

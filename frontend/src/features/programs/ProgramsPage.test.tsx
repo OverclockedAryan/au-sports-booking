@@ -81,6 +81,35 @@ describe('Programmes', () => {
     });
   });
 
+  it('says a programme does not change how long access lasts, and adds with the CSRF header', async () => {
+    const seen = mutations();
+    const { user } = await open();
+    expect(screen.getByText(/A programme doesn't change how long access lasts/)).toBeVisible();
+    await user.click(screen.getByRole('button', { name: 'Add a programme' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Add a programme' });
+    // Only the name: no length field of any kind.
+    expect(within(sheet).getAllByRole('textbox')).toHaveLength(1);
+    expect(within(sheet).queryByRole('spinbutton')).not.toBeInTheDocument();
+    await user.type(within(sheet).getByLabelText(/Programme name/), 'BDes');
+    await user.click(within(sheet).getByRole('button', { name: 'Add programme' }));
+    expect(await screen.findByText('BDes added. Students can pick it now.')).toBeVisible();
+    expect(seen).toEqual([
+      { method: 'POST', path: '/api/v1/admin/programs', csrf: 'mock-csrf-token' },
+    ]);
+  });
+
+  it('"Cancel" on the rename sheet sends nothing', async () => {
+    const seen = mutations();
+    const { user } = await open();
+    await user.click(screen.getByRole('button', { name: 'Rename BSc' }));
+    const sheet = await screen.findByRole('dialog', { name: 'Rename BSc' });
+    await user.type(within(sheet).getByLabelText(/Programme name/), ' (Hons)');
+    await user.click(within(sheet).getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
+    expect(seen).toEqual([]);
+    expect(db.programs.find((p) => p.name === 'BSc')).toBeDefined();
+  });
+
   it('hides a programme from sign-up and says students on it are not affected', async () => {
     const { user } = await open();
     await user.click(screen.getByRole('switch', { name: 'IMBA shown at sign-up' }));
