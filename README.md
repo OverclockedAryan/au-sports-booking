@@ -154,6 +154,7 @@ docker compose run --rm migrate alembic current
 docker compose exec db psql -U postgres -c '\du'   # list the database roles
 docker compose down                   # stop; keeps the database and ID photos
 docker compose down -v                # stop and DELETE the database AND uploaded ID photos
+./deploy/nginx/smoke-test.sh          # verify Nginx SPA routing, caching, upload limits, and rate limits against http://localhost:8080
 ```
 
 Frontend-only work against the dockerised API (Vite proxies `/api` to `localhost:8000`):
