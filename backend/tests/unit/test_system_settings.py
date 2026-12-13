@@ -36,12 +36,9 @@ _PG = postgresql.dialect()  # type: ignore[no-untyped-call]
 
 # Row bookkeeping, not settings: not in SETTINGS_DEFAULTS.
 BOOKKEEPING = {"id", "updated_by", "updated_at"}
-NO_DEFAULT = {
-    "max_courts_per_day",
-    "verification_validity_months",
-    "academic_year_end_month",
-    "academic_year_end_day",
-}
+# NULL = unlimited. ADR-012 (#148) gave verification_validity_months a default of 6 and removed
+# the academic year end, so nothing else is left undecided.
+NO_DEFAULT = {"max_courts_per_day"}
 CHECK_NAMES = {
     f"ck_system_settings_{suffix}"
     for suffix in (
@@ -52,9 +49,7 @@ CHECK_NAMES = {
         "positive_durations",
         "non_negative",
         "quota_positive",
-        "validity_positive",
-        "year_end_pair",
-        "year_end_range",
+        "validity_months_range",
     )
 }
 # frontend/src/lib/api/types.ts: `export type QuotaScope = 'per_sport' | 'per_court';`
@@ -111,7 +106,7 @@ def test_server_default_is_the_documented_default(name: str, value: object) -> N
 
 
 def test_undecided_values_have_no_default() -> None:
-    """Open item #46 and max_courts_per_day (NULL = unlimited): never invent a default."""
+    """Only max_courts_per_day (NULL = unlimited) has no default: never invent one."""
     assert {name for name, value in SETTINGS_DEFAULTS.items() if value is None} == NO_DEFAULT
 
 
@@ -121,6 +116,15 @@ def test_documented_values() -> None:
     assert SETTINGS_DEFAULTS["quota_scope"] == "per_sport"
     assert SETTINGS_DEFAULTS["opening_time"] == time(8, 0)
     assert SETTINGS_DEFAULTS["closing_time"] == time(20, 0)
+    assert SETTINGS_DEFAULTS["verification_validity_months"] == 6  # ADR-012
+
+
+def test_expiry_settings_are_only_the_renewal_period_and_the_reminder() -> None:
+    """ADR-012 / #148: no academic year end; a programme is a name and an active flag."""
+    assert {name for name in SETTINGS_DEFAULTS if "verification" in name or "year" in name} == {
+        "verification_validity_months"
+    }
+    assert set(Base.metadata.tables["programs"].c.keys()) == {"id", "name", "is_active"}
 
 
 def test_settings_defaults_mapping_is_read_only() -> None:
@@ -174,7 +178,8 @@ def test_ddl() -> None:
     assert "opening_time TIME WITHOUT TIME ZONE DEFAULT '08:00' NOT NULL" in ddl
     assert "quota_scope VARCHAR(10) DEFAULT 'per_sport' NOT NULL" in ddl
     assert "id_approver_roles TEXT[] DEFAULT '{super_admin,reception_admin}' NOT NULL" in ddl
-    assert "academic_year_end_month SMALLINT," in ddl
+    assert "verification_validity_months INTEGER DEFAULT 6 NOT NULL" in ddl
+    assert "year" not in ddl
     assert "updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL" in ddl
     assert (
         "CONSTRAINT fk_system_settings_updated_by_users FOREIGN KEY(updated_by) "
@@ -194,11 +199,11 @@ def test_approver_roles_check_allows_only_the_frontend_roles() -> None:
     assert allowed == {Role.SUPER_ADMIN.value, Role.RECEPTION_ADMIN.value}
 
 
-def test_approver_roles_check_matches_migration_0012() -> None:
+def test_approver_roles_check_matches_migration_0013() -> None:
     """Autogenerate (``alembic check``) never compares CHECK text, so pin the model's CHECK to the
-    one migration 0012 creates."""
+    one migration 0013 creates."""
     script = ScriptDirectory.from_config(make_alembic_config("postgresql+asyncpg://unused/x_test"))
-    revision = script.get_revision("0012")
+    revision = script.get_revision("0013")
     assert revision is not None
     assert _check_sql("id_approver_roles_valid") == revision.module.NEW_CHECK
 
@@ -219,13 +224,8 @@ def test_approver_roles(stored: list[str], expected: set[Role]) -> None:
     assert Role.VIEW_ONLY not in settings.approver_roles
 
 
-@pytest.mark.parametrize(
-    ("month", "day", "expected"),
-    [(None, None, None), (6, 30, (6, 30)), (6, None, None), (None, 30, None)],
-)
-def test_academic_year_end(month: int | None, day: int | None, expected: Any) -> None:
-    settings = SystemSettings(academic_year_end_month=month, academic_year_end_day=day)
-    assert settings.academic_year_end == expected
+def test_validity_months_check_is_one_to_sixty() -> None:
+    assert _check_sql("validity_months_range") == "verification_validity_months BETWEEN 1 AND 60"
 
 
 # --- Repository and get_settings ----------------------------------------------------------

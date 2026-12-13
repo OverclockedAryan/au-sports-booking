@@ -22,8 +22,7 @@ function invalidate(queryClient: QueryClient) {
 export function useCreateProgram() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (input: { name: string; duration_years: number }) =>
-      createProgram({ ...input, is_active: true }),
+    mutationFn: (input: { name: string }) => createProgram({ ...input, is_active: true }),
     onSuccess: () => invalidate(queryClient),
   });
 }

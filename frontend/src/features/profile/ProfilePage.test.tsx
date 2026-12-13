@@ -47,7 +47,7 @@ const quota = (limits: number[]): Quota => ({
 const ME = makeMe({
   full_name: 'Aarav Patel',
   email: 'aarav.patel@ahduni.edu.in',
-  program: { id: 1, name: 'BTech', duration_years: 4 },
+  program: { id: 1, name: 'BTech' },
   admission_year: 2024,
   verified_until: '2027-06-30',
   settings: {
@@ -75,6 +75,12 @@ describe('ProfilePage (S12)', () => {
     expect(screen.getByText('ID approved')).toBeInTheDocument();
     expect(screen.getByText('30 June 2027')).toBeInTheDocument();
     expect(screen.getByText('BTech · joined 2024')).toBeInTheDocument();
+    // ADR-012: the same 6-month renewal for everyone, not the end of the programme.
+    expect(
+      screen.getByText(
+        "Everyone renews their ID check every 6 months. We'll email you a reminder before yours ends.",
+      ),
+    ).toBeInTheDocument();
 
     const rules = within(screen.getByRole('region', { name: 'How booking works' }))
       .getAllByRole('listitem')
@@ -91,6 +97,56 @@ describe('ProfilePage (S12)', () => {
 
     await user.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(signOut).toHaveBeenCalledOnce();
+  });
+});
+
+describe('ProfilePage — renewal period from GET /me (ADR-012)', () => {
+  function renderWithPeriod(months: unknown, verifiedUntil: string | null = '2027-06-30') {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(queryKeys.quota.byDate(), quota([2, 2]));
+    queryClient.setQueryData(queryKeys.sports, SPORTS);
+    const me = makeMe({
+      verified_until: verifiedUntil,
+      settings: { ...makeMe().settings, verification_validity_months: months as number },
+    });
+    return renderRoutes([{ path: '/profile', element: <ProfilePage /> }], {
+      initialPath: '/profile',
+      session: makeSession(me),
+      queryClient,
+    });
+  }
+  const card = () => within(screen.getByRole('region', { name: 'Your ID check' }));
+
+  it.each([
+    [12, 'every 12 months'],
+    [1, 'every 1 month'],
+    [60, 'every 60 months'],
+  ])('follows Booking rules: %s -> "%s"', (months, words) => {
+    renderWithPeriod(months);
+    expect(
+      card().getByText(
+        `Everyone renews their ID check ${words}. We'll email you a reminder before yours ends.`,
+      ),
+    ).toBeInTheDocument();
+  });
+
+  it.each([
+    ['missing', undefined],
+    ['null', null],
+    ['0', 0],
+    ['61', 61],
+    ['a float', 6.5],
+    ['a string', '12'],
+    ['huge', 1e12],
+  ])('says 6 months when the period is %s', (_label, months) => {
+    renderWithPeriod(months);
+    expect(card().getByText(/Everyone renews their ID check every 6 months\./)).toBeInTheDocument();
+  });
+
+  it('leaves out the reminder when there is no end date', () => {
+    renderWithPeriod(3, null);
+    expect(card().getByText('Everyone renews their ID check every 3 months.')).toBeInTheDocument();
+    expect(card().queryByText(/reminder/)).not.toBeInTheDocument();
   });
 });
 
