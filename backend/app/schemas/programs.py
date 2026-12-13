@@ -4,10 +4,9 @@ from pydantic import BaseModel, ConfigDict
 
 
 class ProgramOut(BaseModel):
-    """One programme in the onboarding dropdown: only what the frontend needs."""
+    """One programme in the onboarding dropdown: a name to pick (no length, ADR-012)."""
 
     model_config = ConfigDict(from_attributes=True)
 
     id: int
     name: str
-    duration_years: int
