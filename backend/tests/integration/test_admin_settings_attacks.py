@@ -21,7 +21,7 @@ from app.models import AuditLog, User
 from app.models.enums import Role
 from app.services.settings_rules import INT_RULES, SETTING_MESSAGES, UNKNOWN_FIELD_MESSAGE
 from tests.conftest import ClientAs, FreezeTime, FrozenClock
-from tests.factories import make_settings, make_staff, make_student, make_venue
+from tests.factories import make_booking, make_settings, make_staff, make_student, make_venue
 
 pytestmark = pytest.mark.db
 
@@ -560,6 +560,43 @@ async def test_a_higher_daily_quota_applies_to_the_next_booking(
     assert (await admin.patch(SETTINGS, json={"default_daily_quota": 2})).status_code == 200
 
     assert (await student.post(BOOKINGS, json=window(17))).status_code == 201
+
+
+# --- Time edges of the "bookings keep their original times" warning ------------------------------
+
+
+async def test_a_booking_that_ends_this_second_no_longer_counts(
+    admin: httpx.AsyncClient, db_session: AsyncSession, clock: FrozenClock
+) -> None:
+    venue = await make_venue(db_session, capacity=1)
+    await make_booking(db_session, await make_student(db_session), venue, at(15))  # ends 16:00
+    await make_booking(db_session, await make_student(db_session), venue, at(16))  # 16:00-17:00
+    clock.move_to(at(15, 59) + timedelta(seconds=59))
+    warned = await admin.patch(SETTINGS, json={"closing_time": "21:00"})
+    assert warned.status_code == 200, warned.text
+    assert warned.json()["warnings"] == ["2 bookings later today keep their original times."]
+
+    clock.move_to(at(16))
+    resp = await admin.patch(SETTINGS, json={"closing_time": "20:00"})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["warnings"] == ["1 booking later today keeps its original times."]
+
+
+async def test_later_today_is_the_ist_date_not_the_utc_one(
+    admin: httpx.AsyncClient, db_session: AsyncSession, clock: FrozenClock
+) -> None:
+    """01:30 IST on 15 Dec is still 14 Dec in UTC: a 10:00 booking that day is "later today"."""
+    await admin.patch(SETTINGS, json={"advance_booking_days": 1})
+    venue = await make_venue(db_session, capacity=1)
+    tomorrow_ten = datetime(2026, 12, 15, 10, tzinfo=IST)
+    await make_booking(db_session, await make_student(db_session), venue, tomorrow_ten)
+    clock.move_to(datetime(2026, 12, 15, 1, 30, tzinfo=IST))
+
+    resp = await admin.patch(SETTINGS, json={"opening_time": "08:30"})
+
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["warnings"] == ["1 booking later today keeps its original times."]
 
 
 # --- Who may call it, and how ------------------------------------------------------------------
