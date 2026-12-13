@@ -97,6 +97,11 @@ Browser
 
 - [Pending Decisions](docs/06-open-items.md)
 
+### Operations
+
+- [Security Scanning](docs/07-operations/security-scanning.md) — dependency, secret and image scanning in CI, Dependabot, repository security settings
+- [Security Policy](SECURITY.md) — how to report a vulnerability privately
+
 ## Key Defaults
 
 | Setting | Default |
