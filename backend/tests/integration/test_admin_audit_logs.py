@@ -754,3 +754,78 @@ async def test_id_checks_appear_with_summaries_and_no_copied_names(
     assert len(stored) == 2
     assert not any("Riya" in str(row.details) or "Aarav" in str(row.details) for row in stored)
     assert not any("target_label" in row.details for row in stored)
+
+
+# --- Decisions pinned, and product questions ------------------------------------------------
+
+
+async def test_a_deleted_student_disappears_from_labels_and_search(
+    db_session: AsyncSession, client_as: ClientAs, admin: User
+) -> None:
+    # Decision 1: names are resolved when the log is read, so deleting a student's personal data
+    # (ADR-011) also removes their name from every older entry; the immutable row keeps only ids.
+    riya = await make_student(db_session, full_name="Riya Shah", email="riya.s@ahduni.edu.in")
+    riya_id = riya.id
+    await _log(
+        db_session,
+        actor=admin,
+        action=AuditAction.ID_REJECTED,
+        target_type="user",
+        target_id=riya_id,
+        details={"reason_code": "PHOTO_UNCLEAR"},
+    )
+    client = client_as(admin)
+    assert (await _get(client, q="riya")).json()["total"] == 1
+
+    await db_session.delete(riya)
+    await db_session.flush()
+
+    item = (await _get(client)).json()["items"][0]
+    assert item["target_label"] == f"user {riya_id}"
+    assert item["summary"] == f"Sonia Mehta rejected user {riya_id}'s ID: photo blurry or dark"
+    assert (await _get(client, q="riya")).json()["total"] == 0
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Product question (Decision 3): actor_role is the actor's current role because audit_logs "
+        "does not record the role at the time of the action, so a demoted staff member's past "
+        "actions read as done by a 'student'. Showing the role at the time needs it stored on "
+        "each row (record_audit) and a decision for the rows already written."
+    ),
+)
+async def test_actor_role_is_the_role_at_the_time_of_the_action(
+    db_session: AsyncSession, client_as: ClientAs, admin: User
+) -> None:
+    former = await make_staff(db_session, role=Role.RECEPTION_ADMIN, full_name="Pooja Desai")
+    await _log(db_session, actor=former)
+    former.role = Role.STUDENT
+    former.verification_status = VerificationStatus.PENDING
+    await db_session.flush()
+
+    item = (await _get(client_as(admin))).json()["items"][0]
+
+    assert item["actor_role"] == "reception_admin"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "Product/contract question for #90: issue #71 specifies one action_type (the last of "
+        "repeated values wins), but the frontend mock handler filters by several repeated "
+        "action_type values (a multi-select). Decide which the Activity log UI needs."
+    ),
+)
+async def test_repeated_action_types_filter_by_any_of_them(
+    db_session: AsyncSession, client_as: ClientAs, admin: User
+) -> None:
+    created = await _log(db_session, actor=admin, action=AuditAction.SPORT_CREATED)
+    updated = await _log(db_session, actor=admin, action=AuditAction.SPORT_UPDATED)
+    await _log(db_session, actor=admin, action=AuditAction.VENUE_CREATED)
+
+    response = await client_as(admin).get(
+        PATH, params=[("action_type", "SPORT_CREATED"), ("action_type", "SPORT_UPDATED")]
+    )
+
+    assert sorted(_ids(response)) == sorted([str(created.id), str(updated.id)])
