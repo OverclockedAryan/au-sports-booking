@@ -283,6 +283,9 @@ def _sentence(actor: str, clauses: list[str], default: str) -> str:
 
 
 def _id_approved(ctx: SummaryContext) -> str:
+    # Bulk approval (#41) writes ``ID_APPROVED`` per student with ``details.bulk = true``.
+    if ctx.details.get("bulk") is True:
+        return _id_bulk_approved(ctx)
     until = _date_words(ctx.after.get("verified_until"))
     suffix = f" (can book until {until})" if until else ""
     return f"{ctx.actor} approved {_possessive(ctx.target.subject)} ID{suffix}"
@@ -419,7 +422,9 @@ def _venue_updated(ctx: SummaryContext) -> str:
 
 
 def _program_created(ctx: SummaryContext) -> str:
-    return f"{ctx.actor} added the programme {ctx.target.subject}"
+    # A programme added switched off is not offered at sign-up (the Programmes page's words).
+    hidden = " (hidden from sign-up)" if ctx.after.get("is_active") is False else ""
+    return f"{ctx.actor} added the programme {ctx.target.subject}{hidden}"
 
 
 def _program_updated(ctx: SummaryContext) -> str:

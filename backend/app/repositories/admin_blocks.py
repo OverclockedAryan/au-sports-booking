@@ -3,11 +3,13 @@
 import uuid
 from collections.abc import Collection
 from datetime import date, datetime
+from typing import NamedTuple
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.admin_block import AdminBlock
+from app.models.sport import Sport, Venue
 
 
 def _require_aware(*values: datetime) -> None:
@@ -74,3 +76,53 @@ async def list_series(session: AsyncSession, recurrence_group_id: uuid.UUID) -> 
         .order_by(AdminBlock.block_date, AdminBlock.venue_id, AdminBlock.start_time)
     )
     return list((await session.scalars(stmt)).all())
+
+
+class UpcomingBlock(NamedTuple):
+    """One ``admin_blocks`` row with its court and sport names, for the staff Home (#62)."""
+
+    id: uuid.UUID
+    recurrence_group_id: uuid.UUID | None
+    block_date: date
+    start_time: datetime
+    end_time: datetime
+    reason: str
+    venue_id: int
+    venue_name: str
+    sport_name: str
+
+
+async def list_upcoming_with_courts(
+    session: AsyncSession, *, now: datetime, horizon: datetime
+) -> list[UpcomingBlock]:
+    """Blocks that have not ended at ``now`` (``end_time > now``) and start before ``horizon``.
+
+    Every court and sport, open or closed. Ordered by start, end and reason (so the rows of one
+    multi-court block are next to each other), then sport name, court name and court id.
+    """
+    _require_aware(now, horizon)
+    stmt = (
+        select(
+            AdminBlock.id,
+            AdminBlock.recurrence_group_id,
+            AdminBlock.block_date,
+            AdminBlock.start_time,
+            AdminBlock.end_time,
+            AdminBlock.reason,
+            Venue.id,
+            Venue.name,
+            Sport.name,
+        )
+        .join(Venue, Venue.id == AdminBlock.venue_id)
+        .join(Sport, Sport.id == Venue.sport_id)
+        .where(AdminBlock.end_time > now, AdminBlock.start_time < horizon)
+        .order_by(
+            AdminBlock.start_time,
+            AdminBlock.end_time,
+            AdminBlock.reason,
+            Sport.name,
+            Venue.name,
+            Venue.id,
+        )
+    )
+    return [UpcomingBlock(*row) for row in await session.execute(stmt)]

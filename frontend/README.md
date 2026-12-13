@@ -42,17 +42,17 @@ proxy to the real backend (`API_PROXY_TARGET`, default `http://localhost:8000`; 
 nginx is `http://localhost:8080`). Example, student pages real and Block courts mocked:
 `VITE_MOCK_AREAS=staffSetup pnpm dev` (put it in `.env.development.local`).
 
-| Area           | Endpoints                                                                                                    | Switched off by |
-| -------------- | ------------------------------------------------------------------------------------------------------------ | --------------- |
-| `auth`         | `/auth/*`, `GET /me`                                                                                         | #83             |
-| `onboarding`   | `/programs`, `/me/onboarding`                                                                                | #85 (done)      |
-| `booking`      | `/sports`, `/slots`, `POST /bookings`                                                                        | #86 (done)      |
-| `myBookings`   | `POST /bookings/{id}/cancel`, `/me/bookings`, `/me/quota/*`                                                  | #52, #53        |
-| `staffToday`   | `/admin/home`, `/admin/bookings/today`, `/admin/bookings/roster`, `/admin/bookings/*/override`               | #87             |
-| `idChecks`     | `/admin/users`, `/admin/users/{id}`, `/admin/users/{id}/status`, `/admin/users/{id}/id-card/{side}`          | #88 (done)      |
-| `idCheckTools` | `POST /admin/users/bulk-approve`, `PATCH /admin/users/{id}/verification`, `DELETE /admin/users/{id}/id-card` | #41, #42, #44   |
-| `staffSetup`   | `/admin/blocks*`, `/admin/sports*`, `/admin/venues*`, `/admin/programs*`, `/admin/staff*`, `/admin/settings` | #89             |
-| `staffReports` | `/admin/bookings/history`, `/admin/analytics`, `/admin/audit-logs`, `/admin/email-outbox*`                   | #90             |
+| Area           | Endpoints                                                                                                                             | Switched off by |
+| -------------- | ------------------------------------------------------------------------------------------------------------------------------------- | --------------- |
+| `auth`         | `/auth/*`, `GET /me`                                                                                                                  | #83             |
+| `onboarding`   | `/programs`, `/me/onboarding`                                                                                                         | #85 (done)      |
+| `booking`      | `/sports`, `/slots`, `POST /bookings`                                                                                                 | #86 (done)      |
+| `myBookings`   | `POST /bookings/{id}/cancel`, `/me/bookings`, `/me/quota/*`                                                                           | #52, #53        |
+| `staffToday`   | `/admin/home`, `/admin/bookings/today`, `/admin/bookings/roster`, `/admin/bookings/*/override`                                        | #87             |
+| `idChecks`     | `/admin/users`, `/admin/users/{id}`, `/admin/users/{id}/status`, `/admin/users/{id}/id-card/{side}`, `POST /admin/users/bulk-approve` | #88, #41 (done) |
+| `idCheckTools` | `PATCH /admin/users/{id}/verification`, `DELETE /admin/users/{id}/id-card`                                                            | #42, #44        |
+| `staffSetup`   | `/admin/blocks*`, `/admin/sports*`, `/admin/venues*`, `/admin/programs*`, `/admin/staff*`, `/admin/settings`                          | #89             |
+| `staffReports` | `/admin/bookings/history`, `/admin/analytics`, `/admin/audit-logs`, `/admin/email-outbox*`                                            | #90             |
 
 "Stop access" for an approved student (#42) uses the built `PATCH /admin/users/{id}/status`, so with
 `idChecks` on the real API it gets the API's `409 INVALID_STATUS_TRANSITION` until #42 lands; use
@@ -87,8 +87,10 @@ CI: `.github/workflows/frontend.yml` runs lint, typecheck, test and build on eve
 
 ## Mock backend and personas
 
-- `src/mocks/db.ts` seeds **today** (IST): Badminton Courts 1–4 (4 spots each, Court 5 closed),
-  Table tennis Tables 1–2 (2 spots), Tennis Court 1 (whole court); 8 AM–8 PM, 60-min slots;
+- `src/mocks/db.ts` seeds **today** (IST) with sample courts, not AU's (real courts are whole
+  courts a Super admin adds, #61; production starts with none, #152): Badminton Courts 1–4 (4 spots
+  each, Court 5 closed) and Table tennis Tables 1–2 (2 spots) keep the shared-spots screens covered
+  until #153, Tennis Court 1 is a whole court; 8 AM–8 PM, 60-min slots;
   a recurring "Practice" block 6–7 PM on Badminton Courts 1–2; a tennis tournament block tomorrow;
   7 students waiting for an ID check; staff Sonia Mehta (Super admin), Ravi Kumar and Pooja Desai
   (Reception admins), Amit Trivedi (View only) and kunal.shah@ (View only, not signed in yet);

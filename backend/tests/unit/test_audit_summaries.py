@@ -500,6 +500,28 @@ def test_time_and_date_words() -> None:
             {"after": {"verified_until": "end of term"}},
             "Sonia Mehta approved Riya Shah's ID (can book until end of term)",
         ),
+        # Bulk approval (#41) writes ID_APPROVED with details.bulk = true and a batch_id.
+        (
+            AuditAction.ID_APPROVED,
+            {"after": {"verified_until": "2027-06-11"}, "bulk": True, "batch_id": "b"},
+            "Sonia Mehta approved Riya Shah's ID (bulk approval, can book until 11 Jun 2027)",
+        ),
+        (
+            AuditAction.ID_APPROVED,
+            {"bulk": True},
+            "Sonia Mehta approved Riya Shah's ID (bulk approval)",
+        ),
+        # Only a real JSON true counts; anything else reads as a single approval.
+        (
+            AuditAction.ID_APPROVED,
+            {"after": {"verified_until": "2027-06-11"}, "bulk": "true"},
+            "Sonia Mehta approved Riya Shah's ID (can book until 11 Jun 2027)",
+        ),
+        (
+            AuditAction.ID_APPROVED,
+            {"after": {"verified_until": "2027-06-11"}, "bulk": 1},
+            "Sonia Mehta approved Riya Shah's ID (can book until 11 Jun 2027)",
+        ),
         # Only the new name or role known (an old row without "before").
         (
             AuditAction.SPORT_UPDATED,
@@ -533,6 +555,23 @@ def test_time_and_date_words() -> None:
             "Sonia Mehta renamed it to B.Tech and turned on the programme BTech",
         ),
         (AuditAction.PROGRAM_UPDATED, {}, "Sonia Mehta changed the programme BTech"),
+        # #67: a programme added switched off is not offered at sign-up; an old row without
+        # is_active (or with an odd value) reads as a plain add.
+        (
+            AuditAction.PROGRAM_CREATED,
+            {"after": {"name": "BTech", "is_active": False}},
+            "Sonia Mehta added the programme BTech (hidden from sign-up)",
+        ),
+        (
+            AuditAction.PROGRAM_CREATED,
+            {"after": {"name": "BTech", "is_active": True}},
+            "Sonia Mehta added the programme BTech",
+        ),
+        (
+            AuditAction.PROGRAM_CREATED,
+            {"after": {"name": "BTech", "is_active": "false"}},
+            "Sonia Mehta added the programme BTech",
+        ),
         # An unknown role value is humanised rather than dropped.
         (
             AuditAction.STAFF_ADDED,

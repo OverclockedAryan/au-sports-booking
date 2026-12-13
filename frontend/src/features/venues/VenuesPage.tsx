@@ -1,4 +1,4 @@
-import { Check, LandPlot, Pencil, Plus } from 'lucide-react';
+import { LandPlot, Pencil, Plus } from 'lucide-react';
 import { useState } from 'react';
 import {
   Banner,
@@ -10,7 +10,6 @@ import {
   Toggle,
   useToast,
 } from '@/components/ui';
-import { StickySaveBar } from '@/features/settings/StickySaveBar';
 import { getErrorMessage } from '@/lib/api/errors';
 import { useSettings } from '@/lib/api/queries';
 import type { Sport } from '@/lib/api/types';
@@ -21,9 +20,9 @@ import { useAdminSports, useUpdateSport, useUpdateVenues } from './queries';
 import { SportSheet } from './SportSheet';
 
 /**
- * AD07, AM11 — Courts & spots (Super admin). Players per time slot are changed in place and saved
- * together from the sticky bar; opening / closing a court or sport saves straight away (closing
- * asks first, because it cancels future bookings and emails those students).
+ * AD07, AM11 — Courts & spots (Super admin). Opening / closing a court or sport saves straight away
+ * (closing asks first, because it cancels future bookings and emails those students). Every court
+ * is a whole court for now (decision #61): the players-per-slot control is hidden (#152).
  */
 export default function VenuesPage() {
   const toast = useToast();
@@ -31,30 +30,11 @@ export default function VenuesPage() {
   const { data: settings } = useSettings();
   const updateVenues = useUpdateVenues();
   const updateSport = useUpdateSport();
-  const [draft, setDraft] = useState<Record<number, number>>({});
   const [closeTarget, setCloseTarget] = useState<CloseTarget | null>(null);
   const [courtSheet, setCourtSheet] = useState<CourtSheetMode | null>(null);
   const [sportSheet, setSportSheet] = useState<{ sport?: Sport } | null>(null);
 
   const list = sports.data ?? [];
-  const venues = list.flatMap((s) => s.venues);
-  const changes = venues
-    .filter((v) => draft[v.id] !== undefined && draft[v.id] !== v.capacity)
-    .map((v) => ({ id: v.id, input: { capacity: draft[v.id] } }));
-
-  function saveCapacities() {
-    updateVenues.mutate(changes, {
-      onSuccess: () => {
-        setDraft({});
-        toast.show({
-          tone: 'success',
-          icon: Check,
-          message:
-            'Saved. New bookings use the new numbers; students who already booked keep their spot.',
-        });
-      },
-    });
-  }
 
   function openCourt(sport: Sport, venueId: number, name: string) {
     updateVenues.mutate([{ id: venueId, input: { is_active: true, maintenance_note: null } }], {
@@ -73,13 +53,13 @@ export default function VenuesPage() {
     );
   }
 
-  const quickError = (!changes.length && updateVenues.error) || updateSport.error;
+  const quickError = updateVenues.error ?? updateSport.error;
 
   return (
     <div>
       <PageHeader
         title="Courts & spots"
-        subtitle="Set how many players can book each court at the same time."
+        subtitle="Add sports and courts, and open or close them. One booking takes a whole court."
         actions={
           list.length > 0 ? (
             <>
@@ -96,12 +76,6 @@ export default function VenuesPage() {
             </>
           ) : undefined
         }
-      />
-
-      <Banner
-        tone="info"
-        className="mb-5"
-        text="Changes apply to new bookings only. Students who already booked keep their spot."
       />
 
       {quickError ? (
@@ -193,10 +167,6 @@ export default function VenuesPage() {
                       key={venue.id}
                       venue={venue}
                       sportName={sport.name}
-                      capacity={draft[venue.id] ?? venue.capacity}
-                      changed={draft[venue.id] !== undefined && draft[venue.id] !== venue.capacity}
-                      sharedFallback={venue.capacity > 1 ? venue.capacity : 4}
-                      onCapacity={(capacity) => setDraft((d) => ({ ...d, [venue.id]: capacity }))}
                       onToggleOpen={(open) =>
                         open
                           ? openCourt(sport, venue.id, venue.name)
@@ -225,26 +195,6 @@ export default function VenuesPage() {
           ))}
         </div>
       )}
-
-      {changes.length > 0 && updateVenues.error ? (
-        <Banner
-          tone="danger"
-          className="mt-5"
-          title="Not saved"
-          text={getErrorMessage(updateVenues.error)}
-        />
-      ) : null}
-
-      <StickySaveBar
-        count={changes.length}
-        noun="court"
-        saving={updateVenues.isPending}
-        onDiscard={() => {
-          updateVenues.reset();
-          setDraft({});
-        }}
-        onSave={saveCapacities}
-      />
 
       {closeTarget && (
         <CloseConfirmSheet target={closeTarget} onClose={() => setCloseTarget(null)} />

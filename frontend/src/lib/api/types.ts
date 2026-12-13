@@ -375,8 +375,11 @@ export interface SportInput {
 export interface VenueInput {
   sport_id: number;
   name: string;
-  /** Integer >= 1; 1 = whole court. Applies to new bookings only. */
-  capacity: number;
+  /**
+   * Integer >= 1; 1 = whole court. Applies to new bookings only. Optional: a court created without
+   * one gets 1, and the UI never sends it while every court is a whole court (#61, #152).
+   */
+  capacity?: number;
   is_active?: boolean;
   maintenance_note?: string | null; // TODO(contract): not in api-design.md
 }
