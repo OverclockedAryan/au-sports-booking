@@ -1,0 +1,316 @@
+"""``/api/v1/admin/programs`` under attack (#67): refused callers, forged requests, bad input.
+
+Every refusal must leave ``programs`` and ``audit_logs`` exactly as they were.
+"""
+
+from typing import Any
+
+import httpx
+import pytest
+from sqlalchemy import func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core.config import AppConfig
+from app.models import AuditLog, Program
+from app.models.enums import Role
+from tests.conftest import ClientAs
+from tests.factories import make_program, make_settings, make_staff, make_student
+
+pytestmark = pytest.mark.db
+
+PATH = "/api/v1/admin/programs"
+JSON = {"Content-Type": "application/json"}
+
+
+def _url(program: Program | int | str) -> str:
+    return f"{PATH}/{program.id if isinstance(program, Program) else program}"
+
+
+async def _rows(db: AsyncSession) -> list[tuple[int, str, bool]]:
+    """Every programme as stored now (a column query, so no stale ORM state is read)."""
+    stmt = select(Program.id, Program.name, Program.is_active).order_by(Program.id)
+    return [(row.id, row.name, row.is_active) for row in await db.execute(stmt)]
+
+
+async def _audit_count(db: AsyncSession) -> int:
+    return (await db.scalar(select(func.count()).select_from(AuditLog))) or 0
+
+
+@pytest.fixture(autouse=True)
+async def _settings(db_session: AsyncSession) -> None:
+    await make_settings(db_session)
+
+
+# --- Refused callers ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("role", "code"),
+    [
+        (Role.RECEPTION_ADMIN, "FORBIDDEN_ROLE"),
+        (Role.VIEW_ONLY, "FORBIDDEN_ROLE"),
+        (Role.STUDENT, "FORBIDDEN"),
+    ],
+)
+async def test_only_super_admins_can_list_add_or_change_programmes(
+    db_session: AsyncSession, client_as: ClientAs, role: Role, code: str
+) -> None:
+    program = await make_program(db_session, name="BTech")
+    caller = (
+        await make_student(db_session, program=program)
+        if role == Role.STUDENT
+        else await make_staff(db_session, role=role)
+    )
+    before = await _rows(db_session)
+    client = client_as(caller)
+
+    attempts = [
+        await client.get(PATH),
+        await client.post(PATH, json={"name": "BDes"}),
+        await client.patch(_url(program), json={"name": "Hacked"}),
+        await client.patch(_url(program), json={"is_active": False}),
+        await client.patch(_url(program.id + 1), json={"is_active": False}),
+    ]
+
+    for resp in attempts:
+        assert (resp.status_code, resp.json()["error_code"]) == (403, code), resp.text
+        assert "BTech" not in resp.text
+    assert await _rows(db_session) == before
+    assert await _audit_count(db_session) == 0
+
+
+async def test_without_a_session_every_route_is_401(
+    db_session: AsyncSession, client: httpx.AsyncClient, test_config: AppConfig
+) -> None:
+    program = await make_program(db_session, name="BTech")
+    before = await _rows(db_session)
+    origin = {"Origin": test_config.CORS_ORIGINS[0]}
+
+    attempts = [
+        await client.get(PATH),
+        await client.post(PATH, json={"name": "BDes"}, headers=origin),
+        await client.patch(_url(program), json={"is_active": False}, headers=origin),
+    ]
+
+    for resp in attempts:
+        assert (resp.status_code, resp.json()["error_code"]) == (401, "UNAUTHENTICATED")
+        assert "BTech" not in resp.text
+    assert await _rows(db_session) == before
+
+
+async def test_a_super_admin_demoted_since_their_last_request_is_refused(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    """The role is read from the database on every request, never from the session cookie."""
+    admin = await make_staff(db_session)
+    program = await make_program(db_session, name="BTech")
+    client = client_as(admin)
+    admin.role = Role.VIEW_ONLY
+    await db_session.flush()
+
+    resp = await client.patch(_url(program), json={"is_active": False})
+
+    assert (resp.status_code, resp.json()["error_code"]) == (403, "FORBIDDEN_ROLE")
+    assert await _rows(db_session) == [(program.id, "BTech", True)]
+
+
+# --- Forged requests (CSRF + Origin) -----------------------------------------------------------
+
+
+async def test_a_mutation_without_a_valid_csrf_token_or_origin_is_refused(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    admin = await make_staff(db_session)
+    program = await make_program(db_session, name="BTech")
+    other_token = client_as(await make_staff(db_session)).headers["X-CSRF-Token"]
+    client = client_as(admin)
+    before = await _rows(db_session)
+
+    for headers in (
+        {"X-CSRF-Token": ""},
+        {"X-CSRF-Token": other_token},
+        {"X-CSRF-Token": "forged.token"},
+        {"Origin": "https://evil.example"},
+        {"Origin": "null"},
+    ):
+        for resp in (
+            await client.post(PATH, json={"name": "BDes"}, headers=headers),
+            await client.patch(_url(program), json={"is_active": False}, headers=headers),
+        ):
+            assert (resp.status_code, resp.json()["error_code"]) == (403, "CSRF_FAILED")
+    del client.headers["X-CSRF-Token"]
+    resp = await client.post(PATH, json={"name": "BDes"})
+    assert (resp.status_code, resp.json()["error_code"]) == (403, "CSRF_FAILED")
+    assert await _rows(db_session) == before
+    assert await _audit_count(db_session) == 0
+
+
+# --- Malformed input ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"name": None},
+        {"name": 123},
+        {"name": True},
+        {"name": ["BTech"]},
+        {"name": {"en": "BTech"}},
+        {"name": ""},
+        {"name": " \t\n "},
+        {"name": "B" * 81},
+        {"name": "B" * 100_000},
+        {"name": "BTech\x00"},
+        {"name": "B\x07Tech"},
+        {"name": "B\x1bTech"},
+        {"name": "BTech", "is_active": None},
+        {"name": "BTech", "is_active": "true"},
+        {"name": "BTech", "is_active": 1},
+        {"name": "BTech", "is_active": "yes"},
+        {"name": "BTech", "duration_years": 4},
+        {"name": "BTech", "id": 99},
+        {"name": "BTech", "students_count": 0},
+    ],
+)
+async def test_a_malformed_add_is_a_validation_error_and_writes_nothing(
+    db_session: AsyncSession, client_as: ClientAs, body: dict[str, Any]
+) -> None:
+    admin = await make_staff(db_session)
+
+    resp = await client_as(admin).post(PATH, json=body)
+
+    assert (resp.status_code, resp.json()["error_code"]) == (422, "VALIDATION_ERROR"), resp.text
+    assert "BTech" not in resp.text  # field errors never echo the input
+    assert await _rows(db_session) == []
+    assert await _audit_count(db_session) == 0
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"name": None},
+        {"is_active": None},
+        {"name": None, "is_active": False},
+        {"name": 1},
+        {"name": ""},
+        {"name": "M" * 81},
+        {"name": "B\x00A"},
+        {"is_active": "false"},
+        {"is_active": 0},
+        {"id": 2},
+        {"is_active": False, "duration_years": 3},
+        {"is_active": False, "students_count": 0},
+    ],
+)
+async def test_a_malformed_change_is_a_validation_error_and_writes_nothing(
+    db_session: AsyncSession, client_as: ClientAs, body: dict[str, Any]
+) -> None:
+    admin = await make_staff(db_session)
+    program = await make_program(db_session, name="BA")
+
+    resp = await client_as(admin).patch(_url(program), json=body)
+
+    assert (resp.status_code, resp.json()["error_code"]) == (422, "VALIDATION_ERROR"), resp.text
+    assert await _rows(db_session) == [(program.id, "BA", True)]
+    assert await _audit_count(db_session) == 0
+
+
+@pytest.mark.parametrize("content", [b"", b"null", b"[]", b'"BTech"', b"{bad json", b"\xff\xfe{}"])
+async def test_a_body_that_is_not_an_object_is_a_validation_error(
+    db_session: AsyncSession, client_as: ClientAs, content: bytes
+) -> None:
+    admin = await make_staff(db_session)
+    program = await make_program(db_session, name="BA")
+    client = client_as(admin)
+
+    add = await client.post(PATH, content=content, headers=JSON)
+    change = await client.patch(_url(program), content=content, headers=JSON)
+
+    for resp in (add, change):
+        assert (resp.status_code, resp.json()["error_code"]) == (422, "VALIDATION_ERROR")
+    assert await _rows(db_session) == [(program.id, "BA", True)]
+    assert await _audit_count(db_session) == 0
+
+
+async def test_a_lone_surrogate_in_the_name_is_a_validation_error_not_a_500(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    admin = await make_staff(db_session)
+    program = await make_program(db_session, name="BA")
+    client = client_as(admin)
+
+    add = await client.post(PATH, content=b'{"name": "B\\ud800Tech"}', headers=JSON)
+    change = await client.patch(_url(program), content=b'{"name": "\\udfffBA"}', headers=JSON)
+
+    for resp in (add, change):
+        assert (resp.status_code, resp.json()["error_code"]) == (422, "VALIDATION_ERROR")
+    assert await _rows(db_session) == [(program.id, "BA", True)]
+
+
+@pytest.mark.parametrize(
+    ("path_id", "status"),
+    [
+        ("abc", 422),
+        ("1.5", 422),
+        ("1e3", 422),
+        ("' OR 1=1 --", 422),
+        ("%00", 422),
+        (str(2**31), 422),
+        (str(-(2**31) - 1), 422),
+        (str(10**30), 422),
+        (str(-(2**31)), 404),
+    ],
+)
+async def test_an_id_postgresql_cannot_hold_is_422_never_a_500(
+    db_session: AsyncSession, client_as: ClientAs, path_id: str, status: int
+) -> None:
+    admin = await make_staff(db_session)
+    program = await make_program(db_session, name="BA")
+
+    resp = await client_as(admin).patch(_url(path_id), json={"is_active": False})
+
+    assert resp.status_code == status, resp.text
+    assert await _rows(db_session) == [(program.id, "BA", True)]
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "'; DROP TABLE programs; --",
+        "B%",
+        "B_ech",
+        "<script>alert(1)</script>",
+        "Robert'); DELETE FROM users;--",
+        "Life Sciences (Integrated MSc)",
+    ],
+)
+async def test_names_are_stored_exactly_as_plain_text(
+    db_session: AsyncSession, client_as: ClientAs, name: str
+) -> None:
+    """Bound parameters, and ``lower(name) = lower(:name)`` is not a ``LIKE``: no wildcards."""
+    admin = await make_staff(db_session)
+    await make_program(db_session, name="BTech")
+    client = client_as(admin)
+
+    resp = await client.post(PATH, json={"name": name})
+
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["name"] == name
+    assert sorted(p["name"] for p in (await client.get(PATH)).json()) == sorted(["BTech", name])
+
+
+async def test_the_method_not_offered_is_405_and_there_is_no_delete(
+    db_session: AsyncSession, client_as: ClientAs
+) -> None:
+    admin = await make_staff(db_session)
+    program = await make_program(db_session, name="BA")
+    client = client_as(admin)
+
+    for resp in (
+        await client.delete(_url(program)),
+        await client.put(_url(program), json={"name": "BA", "is_active": False}),
+        await client.delete(PATH),
+    ):
+        assert (resp.status_code, resp.json()["error_code"]) == (405, "METHOD_NOT_ALLOWED")
+    assert await _rows(db_session) == [(program.id, "BA", True)]
