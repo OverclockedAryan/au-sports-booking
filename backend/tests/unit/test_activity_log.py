@@ -73,13 +73,17 @@ def test_court_label(venue: str, sport: str, label: str) -> None:
 
 
 def _filters(
-    *, q: str | None = None, from_date: date | None = None, to_date: date | None = None
+    *,
+    q: str | None = None,
+    target_id: str | None = None,
+    from_date: date | None = None,
+    to_date: date | None = None,
 ) -> AuditLogFilters:
     return activity_log._filters(
         actor_id=None,
         action_type=None,
         target_type=None,
-        target_id=None,
+        target_id=target_id,
         from_date=from_date,
         to_date=to_date,
         q=q,
@@ -92,6 +96,22 @@ def test_search_length_is_checked_after_trimming() -> None:
         _filters(q="x" * 101)
     assert exc_info.value.status_code == 422
     assert exc_info.value.message == "Search must be no more than 100 characters."
+
+
+@pytest.mark.parametrize(
+    ("q", "target_id", "message"),
+    [
+        ("ri\x00ya", None, activity_log.SEARCH_BAD_CHARACTER),
+        (" \x00\x00 ", None, activity_log.SEARCH_BAD_CHARACTER),
+        (None, "7\x00", activity_log.TARGET_ID_BAD_CHARACTER),
+    ],
+)
+def test_a_nul_in_a_text_filter_is_422(q: str | None, target_id: str | None, message: str) -> None:
+    # PostgreSQL text cannot hold NUL; letting it through would be a 500.
+    with pytest.raises(ApiError) as exc_info:
+        _filters(q=q, target_id=target_id)
+
+    assert (exc_info.value.status_code, exc_info.value.message) == (422, message)
 
 
 def test_maximum_date_keeps_an_inclusive_upper_bound_without_overflow() -> None:

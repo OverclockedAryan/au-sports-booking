@@ -60,6 +60,8 @@ SEARCH_MIN_LENGTH: Final = 2
 SEARCH_MAX_LENGTH: Final = 100
 SEARCH_TOO_SHORT: Final = "Search needs at least 2 characters."
 SEARCH_TOO_LONG: Final = "Search must be no more than 100 characters."
+SEARCH_BAD_CHARACTER: Final = "Search can't contain that character."
+TARGET_ID_BAD_CHARACTER: Final = "target_id can't contain that character."
 DATE_RANGE_INVALID: Final = "from_date must be on or before to_date."
 REDACTED: Final = "[REDACTED]"
 UNKNOWN_ACTOR: Final = "A former staff member"
@@ -270,6 +272,11 @@ def _filters(
         raise ApiError(422, ErrorCode.VALIDATION_ERROR, SEARCH_TOO_SHORT)
     if term is not None and len(term) > SEARCH_MAX_LENGTH:
         raise ApiError(422, ErrorCode.VALIDATION_ERROR, SEARCH_TOO_LONG)
+    # PostgreSQL text cannot hold NUL: the query would fail with a 500 (same rule as ID checks).
+    if term is not None and "\x00" in term:
+        raise ApiError(422, ErrorCode.VALIDATION_ERROR, SEARCH_BAD_CHARACTER)
+    if target_id is not None and "\x00" in target_id:
+        raise ApiError(422, ErrorCode.VALIDATION_ERROR, TARGET_ID_BAD_CHARACTER)
     # datetime.max + a day overflows. Preserve inclusive date semantics at the Python boundary
     # with an explicit inclusive timestamp instead of constructing the next midnight.
     created_before = None
@@ -309,8 +316,9 @@ async def list_activity(
     """One page of the Activity log, newest first.
 
     ``from_date`` / ``to_date`` are inclusive IST dates (``422 VALIDATION_ERROR`` if reversed);
-    ``q`` is trimmed and needs 2 characters (``422`` otherwise). The router bounds ``page`` and
-    ``page_size`` and validates ``action_type`` / ``target_type`` against the enums.
+    ``q`` is trimmed and needs 2-100 characters; ``q`` and ``target_id`` may not contain a NUL
+    (``422`` otherwise). The router bounds ``page`` and ``page_size`` and validates
+    ``action_type`` / ``target_type`` against the enums.
     """
     filters = _filters(
         actor_id=actor_id,

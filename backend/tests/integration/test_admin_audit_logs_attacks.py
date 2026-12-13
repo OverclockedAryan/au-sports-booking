@@ -103,6 +103,13 @@ async def admin(db_session: AsyncSession) -> User:
 # --- q: hostile search text ------------------------------------------------------------------
 
 
+@pytest.mark.parametrize("q", ["a\x00", "\x00\x00", "ab\x00cd", "  \x00riya  "])
+async def test_a_nul_in_the_search_is_a_validation_error_not_a_500(
+    client_as: ClientAs, admin: User, q: str
+) -> None:
+    _assert_422(await _get(client_as(admin), {"q": q}))
+
+
 async def test_like_wildcards_and_backslashes_match_only_themselves(
     db_session: AsyncSession, client_as: ClientAs, admin: User
 ) -> None:
@@ -322,6 +329,13 @@ async def test_target_types_outside_the_enum_are_422(
     client_as: ClientAs, admin: User, value: str
 ) -> None:
     _assert_422(await _get(client_as(admin), {"target_type": value}))
+
+
+@pytest.mark.parametrize("value", ["", "a\x00", "\x00"])
+async def test_an_empty_or_nul_target_id_is_422(
+    client_as: ClientAs, admin: User, value: str
+) -> None:
+    _assert_422(await _get(client_as(admin), {"target_id": value}))
 
 
 @pytest.mark.parametrize(
@@ -608,6 +622,44 @@ async def test_a_demoted_super_admin_loses_the_log_at_once(
     response = await _get(client)
 
     assert (response.status_code, response.json()["error_code"]) == (403, "FORBIDDEN_ROLE")
+
+
+# --- Logs ------------------------------------------------------------------------------------
+
+
+async def test_rejected_and_matched_search_text_and_details_never_reach_the_app_logs(
+    db_session: AsyncSession,
+    client_as: ClientAs,
+    admin: User,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    riya = await make_student(db_session, full_name="Riya Shah")
+    await _log(
+        db_session,
+        actor=admin,
+        action=AuditAction.ID_REJECTED,
+        target_type="user",
+        target_id=riya.id,
+        details={"reason_code": "OTHER", "reason": "Wrong card uploaded", "secret_note": "s3"},
+    )
+    client = client_as(admin)
+
+    with caplog.at_level(logging.DEBUG):
+        too_long = await _get(client, {"q": "Riya Shah " + "x" * 100})
+        with_nul = await _get(client, {"q": "Riya\x00Shah"})
+        ok = await _get(client, {"q": "Riya Shah", "target_id": "Wrong card"})
+        page = await _get(client)
+
+    assert (too_long.status_code, with_nul.status_code, ok.status_code) == (422, 422, 200)
+    assert "Wrong card uploaded" in page.text
+    logged = " ".join(
+        f"{record.getMessage()} {record.__dict__}"
+        for record in caplog.records
+        if record.name.startswith("app")
+    )
+    assert "Riya" not in logged
+    assert "Wrong card" not in logged
+    assert "s3" not in logged
 
 
 # --- Cost of one page ------------------------------------------------------------------------
