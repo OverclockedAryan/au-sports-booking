@@ -527,7 +527,7 @@ async def test_a_new_no_show_wait_applies_to_the_next_roster(
     admin: httpx.AsyncClient, db_session: AsyncSession
 ) -> None:
     venue = await make_venue(db_session, capacity=1)
-    params = {"venue_id": venue.id, "start": at(14).isoformat()}
+    params: dict[str, str | int] = {"venue_id": venue.id, "start": at(14).isoformat()}
 
     before = await admin.get(ROSTER, params=params)
     assert before.status_code == 200, before.text
