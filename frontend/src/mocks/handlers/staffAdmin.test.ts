@@ -16,6 +16,7 @@ import {
   removeStaff,
   updateAdminSettings,
   updateBlock,
+  updateProgram,
   updateSport,
   updateStaffRole,
   updateVenue,
@@ -299,6 +300,70 @@ describe('courts & spots', () => {
     const added = await createProgram({ name: 'BDes' });
     expect(added).toEqual({ id: expect.any(Number) as number, name: 'BDes', is_active: true });
     expect(db.audit[0].details.after).toEqual({ name: 'BDes' });
+  });
+
+  it.each([
+    ['1', 1],
+    ['60', 60],
+  ])('accepts a verification period of %s months', async (_l, months) => {
+    const saved = await updateAdminSettings({ verification_validity_months: months });
+    expect(saved.verification_validity_months).toBe(months);
+  });
+
+  it.each([
+    ['61', 61],
+    ['negative', -6],
+    ['a float', 6.5],
+    ['a numeric string', '6'],
+    ['huge', 1e12],
+    ['NaN as a string', 'NaN'],
+    ['a boolean', true],
+  ])('refuses a verification period that is %s and keeps 6', async (_l, months) => {
+    await expect(
+      errorOf(updateAdminSettings({ verification_validity_months: months as number })),
+    ).resolves.toEqual({ status: 400, code: 'INVALID_SETTINGS' });
+    expect(db.settings.verification_validity_months).toBe(6);
+  });
+
+  it('stores only name and is_active for a programme, ignoring any other field', async () => {
+    const added = await createProgram({ name: 'BDes', length_years: 4 } as never);
+    expect(added).toEqual({ id: expect.any(Number) as number, name: 'BDes', is_active: true });
+    const renamed = await updateProgram(added.id, { name: ' B.Des ', length_years: 5 } as never);
+    expect(renamed).toEqual({ id: added.id, name: 'B.Des', is_active: true });
+    expect(db.audit[0].details).toEqual({ before: { name: 'BDes' }, after: { name: 'B.Des' } });
+  });
+
+  it.each([
+    ['a number', 123],
+    ['null', null],
+    ['an array', ['BDes']],
+    ['an object', { name: 'BDes' }],
+  ])('refuses a programme name that is %s with 422 (never a 500)', async (_l, name) => {
+    await expect(errorOf(createProgram({ name } as never))).resolves.toEqual({
+      status: 422,
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(errorOf(updateProgram(1, { name } as never))).resolves.toEqual({
+      status: 422,
+      code: 'VALIDATION_ERROR',
+    });
+    expect(db.programs.find((p) => p.id === 1)!.name).toBe('BTech');
+  });
+
+  it.each([
+    ['a string', 'false'],
+    ['a number', 0],
+    ['null', null],
+  ])('refuses is_active that is %s with 422 and stores nothing', async (_l, isActive) => {
+    await expect(errorOf(updateProgram(1, { is_active: isActive } as never))).resolves.toEqual({
+      status: 422,
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(
+      errorOf(createProgram({ name: 'BDes', is_active: isActive } as never)),
+    ).resolves.toEqual({ status: 422, code: 'VALIDATION_ERROR' });
+    expect(db.programs.find((p) => p.id === 1)!.is_active).toBe(true);
+    expect(db.programs.some((p) => p.name === 'BDes')).toBe(false);
   });
 
   it('refuses duplicate programme names', async () => {

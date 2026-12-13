@@ -796,6 +796,13 @@ export const staffAdminHandlers = [
     const user = requireStaff('manage_setup');
     if (user instanceof Response) return user;
     const input = await readJson<Partial<Program>>(request);
+    // As the API's request model: a string name and, if sent, a true/false is_active (else 422).
+    if (input.name !== undefined && typeof input.name !== 'string') {
+      return validation('Give the programme a name.');
+    }
+    if (input.is_active !== undefined && typeof input.is_active !== 'boolean') {
+      return validation('Shown at sign-up must be true or false.');
+    }
     const name = input.name?.trim() ?? '';
     if (!name) return validation('Give the programme a name.');
     if (db.programs.some((p) => sameName(p.name, name))) {
@@ -828,6 +835,12 @@ export const staffAdminHandlers = [
     const program = findProgram(Number(params.id));
     if (!program) return apiError(404, 'NOT_FOUND', "We couldn't find that programme.");
     const input = await readJson<Partial<Program>>(request);
+    if (input.name !== undefined && typeof input.name !== 'string') {
+      return validation('Give the programme a name.');
+    }
+    if (input.is_active !== undefined && typeof input.is_active !== 'boolean') {
+      return validation('Shown at sign-up must be true or false.');
+    }
     const next: Program = { ...program };
     if (input.name !== undefined) {
       const name = input.name.trim();
