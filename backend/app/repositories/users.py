@@ -416,17 +416,14 @@ async def pending_queue(session: AsyncSession) -> PendingQueue:
 
 
 async def count_access_ending(session: AsyncSession, *, first_day: date, last_day: date) -> int:
-    """Students whose access ends soon: ``APPROVED`` with ``first_day <= verified_until <=
-    last_day`` (both inclusive). Students already past ``verified_until`` are not counted."""
+    """Students whose access ends soon: effectively ``APPROVED`` on ``first_day`` (today) with
+    ``verified_until <= last_day`` (both ends inclusive). The same students as the ID checks
+    list with ``status=APPROVED`` and ``expiring_within_days``; past ``verified_until`` they are
+    ``EXPIRED`` and not counted."""
     stmt = (
         select(func.count())
         .select_from(User)
-        .where(
-            _is_student(),
-            User.verification_status == VerificationStatus.APPROVED,
-            User.verified_until >= first_day,
-            User.verified_until <= last_day,
-        )
+        .where(_is_student(), _effectively_approved(first_day), User.verified_until <= last_day)
     )
     return (await session.execute(stmt)).scalar_one()
 
