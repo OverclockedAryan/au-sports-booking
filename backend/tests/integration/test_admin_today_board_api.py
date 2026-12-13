@@ -53,17 +53,21 @@ SLOT_KEYS = [
 ]
 # A board slot is the roster slot without these: its court and the response carry them once.
 ROSTER_ONLY_KEYS = {"venue_id", "venue_name", "sport_id", "sport_name", "server_time"}
-# A board player is the roster player trimmed to these; the roster panel fetches the rest.
+# A board player is the roster's player, every field (#63; #87 reads the roster panel from it).
 PLAYER_KEYS = [
     "booking_id",
     "user_id",
     "full_name",
     "initials",
+    "email",
+    "program",
+    "admission_year",
     "spot_no",
     "status",
     "no_show_at",
+    "no_show_by_name",
+    "created_at",
 ]
-ROSTER_ONLY_PLAYER_KEYS = {"email", "program", "admission_year", "no_show_by_name", "created_at"}
 HOURS = [f"2026-12-14T{h:02d}:00:00+05:30" for h in range(8, 20)]
 
 
@@ -197,15 +201,17 @@ async def test_one_court_with_players_no_show_and_cancelled_bookings(
         "user_id": str(aarav.id),
         "full_name": "Aarav Patel",
         "initials": "AP",
+        "email": "aarav.p@ahduni.edu.in",
+        "program": {"id": btech.id, "name": "B.Tech"},
+        "admission_year": 2024,
         "spot_no": 1,
         "status": "CONFIRMED",
         "no_show_at": None,
+        "no_show_by_name": None,
+        "created_at": "2026-12-14T09:12:00+05:30",
     }
     assert players[2]["status"] == "NO_SHOW"
     assert players[2]["no_show_at"] == "2026-12-14T16:12:00+05:30"
-    # The full details stay on the roster endpoint.
-    assert "aarav.p@ahduni.edu.in" not in resp.text
-    assert "B.Tech" not in resp.text
     assert str(cancelled.id) not in resp.text
     other_slots = [s for s in entry["slots"] if s["start"] != slot["start"]]
     assert all(s["players"] == [] and s["booked_count"] == 0 for s in other_slots)
@@ -273,10 +279,10 @@ async def test_every_slot_equals_the_roster_for_the_same_court_and_start(
             board_slot = dict(slot)
             board_players = board_slot.pop("players")
             assert {k: v for k, v in roster.items() if k not in ROSTER_ONLY_KEYS} == board_slot
-            # The same players in the same order, with the board's subset of the fields.
-            assert board_players == [{k: p[k] for k in PLAYER_KEYS} for p in roster_players]
-            full = set(PLAYER_KEYS) | ROSTER_ONLY_PLAYER_KEYS
-            assert all(set(p) == full for p in roster_players)
+            # The same players in the same order with every field: the roster panel reads them
+            # from this response, with no roster request (#87).
+            assert board_players == roster_players
+            assert all(list(p) == PLAYER_KEYS for p in board_players)
             compared += 1
     # 12 hourly slots on Court 1; Court 2 splits 17:00 into 17:00-17:15, WSP, 17:45-18:00;
     # Squash has eight 90-minute slots.
@@ -608,46 +614,74 @@ async def test_an_empty_board_skips_the_block_and_booking_queries(
     assert len(statements) == 3
 
 
-async def test_payload_of_ten_full_courts_of_four_players(
-    db_session: AsyncSession, client_as: ClientAs, staff: User
-) -> None:
-    """The issue's worst case, 10 courts x 12 slots x 4 players, stays under 150 KB.
+# --- Payload size: #63 asks for ~150 KB for 10 courts x 12 slots x 4 players ----------------
 
-    Realistic names, emails, programmes and microsecond ``created_at`` (only the roster sends
-    the last three): 126,606 bytes when written. A board player is ~200 bytes; in the full roster
-    shape it would be ~360 and the board ~200 KB. The per-player and per-slot bounds catch a field
-    creeping back in.
+
+async def _representative_board(session: AsyncSession, client: httpx.AsyncClient) -> bytes:
+    """10 courts x 12 slots x 4 ``CONFIRMED`` players with realistic names, emails, programme.
+
+    ``created_at`` has microseconds, as a real booking's does. Returns the response body.
     """
     sports = [
-        await make_sport(db_session, name="Badminton"),
-        await make_sport(db_session, name="Table Tennis"),
+        await make_sport(session, name="Badminton"),
+        await make_sport(session, name="Table Tennis"),
     ]
-    btech = await make_program(db_session, name="B.Tech")
+    btech = await make_program(session, name="B.Tech")
     created = datetime(2026, 12, 14, 8, 2, 31, 482913, tzinfo=IST)
     n = 0
     for index in range(10):
-        venue = await make_venue(db_session, sports[index % 2], name=f"Court {index + 1}")
+        venue = await make_venue(session, sports[index % 2], name=f"Court {index + 1}")
         for hour in range(8, 20):
             for _ in range(4):
                 n += 1
                 player = await make_student(
-                    db_session,
+                    session,
                     full_name=f"Aarav Patel{n:03d}",
                     email=f"aarav.p{n:03d}@ahduni.edu.in",
                     program=btech,
                     admission_year=2024,
                 )
-                await make_booking(db_session, player, venue, at(hour), created_at=created)
-
-    resp = await client_as(staff).get(TODAY)
-
-    assert resp.status_code == 200
+                await make_booking(session, player, venue, at(hour), created_at=created)
+    resp = await client.get(TODAY)
+    assert resp.status_code == 200, resp.text
     body = resp.json()
-    assert sum(len(s["players"]) for v in body["venues"] for s in v["slots"]) == 480
-    assert len(resp.content) < 150 * 1024, len(resp.content)
-    slot = dict(body["venues"][0]["slots"][0])
-    assert len(json.dumps(slot.pop("players")[0], separators=(",", ":"))) < 220
+    players = [p for v in body["venues"] for s in v["slots"] for p in s["players"]]
+    assert len(players) == 480
+    assert all(list(p) == PLAYER_KEYS for p in players)
+    return resp.content
+
+
+async def test_a_representative_board_of_ten_courts_of_four_players(
+    db_session: AsyncSession, client_as: ClientAs, staff: User
+) -> None:
+    """With the full roster player (#63): 205,345 bytes when measured, ~370 bytes a player.
+
+    Not a server-side limit (none exists): the bounds catch a field creeping into a player or a
+    slot, and keep api-design.md's figure honest.
+    """
+    content = await _representative_board(db_session, client_as(staff))
+
+    assert len(content) < 210 * 1024, len(content)
+    slot = dict(json.loads(content)["venues"][0]["slots"][0])
+    assert len(json.dumps(slot.pop("players")[0], separators=(",", ":"))) < 400
     assert len(json.dumps(slot, separators=(",", ":"))) < 260
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "#63 asks for both the full RosterPlayer shape on the board and ~150 KB for 10 courts x "
+        "12 slots x 4 players; with the full shape a representative board is ~200 KB (gzip is "
+        "off for /api, #183). Product decision: raise the target, compress, or trim players "
+        "after amending #63 and #87."
+    ),
+)
+async def test_a_representative_board_meets_the_issues_150_kb_target(
+    db_session: AsyncSession, client_as: ClientAs, staff: User
+) -> None:
+    content = await _representative_board(db_session, client_as(staff))
+
+    assert len(content) < 150 * 1024, len(content)
 
 
 # --- Time: date, Now marker ----------------------------------------------------------------

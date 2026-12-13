@@ -1,11 +1,11 @@
 """The staff Today board: ``GET /admin/bookings/today`` (#63, api-design.md "Today & Bookings").
 
 Every court and slot of one IST date with counts, block reasons, no-show timing and players, so
-the desktop board and the mobile Now / Next / Later list need no other call (polled every ~10 s,
-ADR-007). The slots and players are the roster's (#55,
+the desktop board, the roster panel and the mobile Now / Next / Later list need no other call
+(polled every ~10 s, ADR-007). The slots and players are the roster's (#55,
 ``app.services.roster``), so a board cell always equals ``GET /admin/bookings/roster`` for the
-same court and start; its players carry only what the board needs (``TodayPlayer``), and the
-roster panel calls the roster endpoint for email, programme and the rest.
+same court and start, players included with every field: the roster panel and the "Who's
+playing" sheet read them from the board, with no roster request (#87).
 
 A fixed number of SQL statements, however many courts, slots and bookings: the courts (with the
 ``sport_id`` check, ``rosters_repo.list_board_courts``), their blocks and their bookings with the
@@ -24,8 +24,8 @@ from app.core.errors import ApiError, ErrorCode
 from app.core.time import to_ist
 from app.models.system_settings import SystemSettings
 from app.repositories import rosters as rosters_repo
-from app.schemas.roster import RosterPlayer, RosterSlot
-from app.schemas.today_board import TodayBoard, TodayPlayer, TodaySlot, TodayVenue
+from app.schemas.roster import RosterSlot
+from app.schemas.today_board import TodayBoard, TodaySlot, TodayVenue
 from app.services.roster import build_rosters_for_courts
 
 __all__ = ["DATE_OUT_OF_RANGE_MESSAGE", "UNKNOWN_SPORT_MESSAGE", "get_today_board"]
@@ -34,21 +34,8 @@ UNKNOWN_SPORT_MESSAGE = "We couldn't find that sport."
 DATE_OUT_OF_RANGE_MESSAGE = "We can't show the board for that date. Pick an earlier date."
 
 
-def _today_player(player: RosterPlayer) -> TodayPlayer:
-    """What the board needs of a roster player; the roster panel fetches the rest."""
-    return TodayPlayer(
-        booking_id=player.booking_id,
-        user_id=player.user_id,
-        full_name=player.full_name,
-        initials=player.initials,
-        spot_no=player.spot_no,
-        status=player.status,
-        no_show_at=player.no_show_at,
-    )
-
-
 def _today_slot(slot: RosterSlot) -> TodaySlot:
-    """The roster slot without the court fields and ``server_time``, with trimmed players."""
+    """The roster slot without the court fields and ``server_time``; the players unchanged."""
     return TodaySlot(
         start=slot.start,
         end=slot.end,
@@ -60,7 +47,7 @@ def _today_slot(slot: RosterSlot) -> TodaySlot:
         no_show_allowed_from=slot.no_show_allowed_from,
         is_now=slot.is_now,
         is_past=slot.is_past,
-        players=[_today_player(player) for player in slot.players],
+        players=slot.players,
     )
 
 

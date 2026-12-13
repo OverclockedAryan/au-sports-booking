@@ -3,9 +3,9 @@
 The key lists are written by hand from api-design.md ("Today & Bookings"), and the ```json
 example under ``GET /admin/bookings/today`` is parsed and validated against the models, so a key
 added or renamed on one side only fails here. A board slot must stay the roster slot minus the
-court fields and ``server_time``, and a board player a subset of the roster player (the roster
-endpoint keeps the full details). The frontend ``TodayBoard`` / ``RosterCourt`` / ``RosterSlot``
-types are reconciled in #87.
+court fields and ``server_time``, and a board player is the roster's ``RosterPlayer`` with every
+field (#63), because the roster panel reads its players from the board (#87). The frontend
+``TodayBoard`` / ``RosterCourt`` / ``RosterSlot`` types are reconciled in #87.
 """
 
 import json
@@ -17,7 +17,7 @@ import pytest
 from pydantic import BaseModel, ValidationError
 
 from app.schemas.roster import RosterPlayer, RosterSlot
-from app.schemas.today_board import TodayBoard, TodayPlayer, TodaySlot, TodayVenue
+from app.schemas.today_board import TodayBoard, TodaySlot, TodayVenue
 
 BOARD_KEYS = ["date", "server_time", "now_slot_start", "venues"]
 VENUE_KEYS = ["venue_id", "venue_name", "sport_id", "sport_name", "capacity", "is_active", "slots"]
@@ -34,17 +34,27 @@ SLOT_KEYS = [
     "is_past",
     "players",
 ]
-PLAYER_KEYS = ["booking_id", "user_id", "full_name", "initials", "spot_no", "status", "no_show_at"]
+PLAYER_KEYS = [
+    "booking_id",
+    "user_id",
+    "full_name",
+    "initials",
+    "email",
+    "program",
+    "admission_year",
+    "spot_no",
+    "status",
+    "no_show_at",
+    "no_show_by_name",
+    "created_at",
+]
 # What the roster slot has and a board slot does not: the court and the response carry them.
 ROSTER_ONLY_KEYS = {"venue_id", "venue_name", "sport_id", "sport_name", "server_time"}
-# What only the roster's players carry; the roster panel calls the roster endpoint for them.
-ROSTER_ONLY_PLAYER_KEYS = {"email", "program", "admission_year", "no_show_by_name", "created_at"}
 
 MODELS = [
     pytest.param(TodayBoard, BOARD_KEYS, id="TodayBoard"),
     pytest.param(TodayVenue, VENUE_KEYS, id="TodayVenue"),
     pytest.param(TodaySlot, SLOT_KEYS, id="TodaySlot"),
-    pytest.param(TodayPlayer, PLAYER_KEYS, id="TodayPlayer"),
 ]
 
 
@@ -67,21 +77,17 @@ def test_a_board_slot_is_the_roster_slot_without_the_court_and_server_time() -> 
     for name, field in TodaySlot.model_fields.items():
         if name != "players":
             assert field.annotation == RosterSlot.model_fields[name].annotation, name
-    assert TodaySlot.model_fields["players"].annotation == list[TodayPlayer]
+    assert TodaySlot.model_fields["players"].annotation == list[RosterPlayer]
 
 
-def test_a_board_player_is_the_roster_player_without_the_details() -> None:
-    roster_keys = [key for key in RosterPlayer.model_fields if key not in ROSTER_ONLY_PLAYER_KEYS]
-
-    assert list(TodayPlayer.model_fields) == roster_keys
-    for name, field in TodayPlayer.model_fields.items():
-        assert field.annotation == RosterPlayer.model_fields[name].annotation, name
+def test_a_board_player_is_the_full_roster_player() -> None:
+    assert list(RosterPlayer.model_fields) == PLAYER_KEYS
 
 
 def test_no_id_card_photo_or_contact_field_exists() -> None:
     every_key = {*BOARD_KEYS, *VENUE_KEYS, *SLOT_KEYS, *PLAYER_KEYS}
     assert not {key for key in every_key if "card" in key or "photo" in key or "path" in key}
-    assert not every_key & ROSTER_ONLY_PLAYER_KEYS
+    assert not every_key & {"phone", "verification_status", "verified_until", "role"}
 
 
 # --- The api-design.md example --------------------------------------------------------------
@@ -140,4 +146,4 @@ def test_unknown_keys_are_refused() -> None:
     with pytest.raises(ValidationError):
         TodaySlot.model_validate({**slot, "server_time": example["server_time"]})
     with pytest.raises(ValidationError):
-        TodayPlayer.model_validate({**slot["players"][0], "email": "aarav.p@ahduni.edu.in"})
+        RosterPlayer.model_validate({**slot["players"][0], "id_card_back_path": "ab/cd.webp"})

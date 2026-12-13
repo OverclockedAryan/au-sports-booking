@@ -51,8 +51,8 @@ async def read_today_board(
 ) -> TodayBoard:
     """All staff (``VIEW_BOOKINGS``); View only gets the same data as the admins.
 
-    Each court's slots carry the counts and players of ``GET /admin/bookings/roster``; a player
-    here is trimmed to what the board needs (the roster panel calls the roster for the rest).
+    Each court's slots carry the counts and players (every field) of
+    ``GET /admin/bookings/roster``, so the roster panel needs no other request.
     Any date is allowed; there is no name search (the page filters ``players`` itself).
     """
     response.headers["Cache-Control"] = NO_STORE
