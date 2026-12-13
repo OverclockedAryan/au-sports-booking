@@ -53,6 +53,21 @@ def test_photo_paths_and_jwts_in_values_are_masked() -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("value", "masked"),
+    [
+        (f"deleted {PHOTO_PATH} and more", f"deleted {REDACTED} and more"),
+        (f"/data/id_cards/{PHOTO_PATH}", f"/data/id_cards/{REDACTED}"),
+        (f"{PHOTO_PATH}\n", f"{REDACTED}\n"),
+        (f"{PHOTO_PATH},{PHOTO_PATH}", f"{REDACTED},{REDACTED}"),
+        (PHOTO_PATH.upper(), REDACTED),
+        ("3f/3f9c0a1b.webp", "3f/3f9c0a1b.webp"),
+    ],
+)
+def test_photo_paths_inside_longer_strings_are_masked(value: str, masked: str) -> None:
+    assert redact_details({"note": value, "after": [value]}) == {"note": masked, "after": [masked]}
+
+
 @pytest.mark.parametrize("value", [None, [], "text", 3])
 def test_details_that_are_not_an_object_become_empty(value: object) -> None:
     assert redact_details(value) == {}

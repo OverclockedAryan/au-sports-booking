@@ -456,6 +456,27 @@ async def test_secrets_nested_in_lists_are_masked(
     }
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        f"deleted {PHOTO_PATH} and more",
+        f"/data/id_cards/{PHOTO_PATH}",
+        f"{PHOTO_PATH}\n",
+        f"{PHOTO_PATH},{PHOTO_PATH}",
+        f"file://{PHOTO_PATH}?x=1",
+    ],
+)
+async def test_an_id_photo_path_inside_a_longer_string_is_masked(
+    db_session: AsyncSession, client_as: ClientAs, admin: User, value: str
+) -> None:
+    await _log(db_session, actor=admin, details={"after": {"note": value}, "reason": value})
+
+    response = await _get(client_as(admin))
+
+    assert PHOTO_PATH not in response.text
+    assert "3f9c0a1b2c3d4e5f60718293a4b5c6d7" not in response.text
+
+
 async def test_a_stored_label_that_is_not_text_is_ignored(
     db_session: AsyncSession, client_as: ClientAs, admin: User
 ) -> None:

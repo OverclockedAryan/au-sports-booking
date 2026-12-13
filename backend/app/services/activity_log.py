@@ -45,7 +45,7 @@ from app.services.audit_summaries import (
     summarize,
     time_words,
 )
-from app.storage.id_cards import is_valid_relative_path
+from app.storage.id_cards import ID_CARD_PATH_PATTERN, is_valid_relative_path
 
 __all__ = [
     "DATE_RANGE_INVALID",
@@ -68,6 +68,9 @@ UNKNOWN_ACTOR: Final = "A former staff member"
 
 # Same shape as the logging redaction filter (app/core/logging.py).
 _JWT_RE: Final = re.compile(r"eyJ[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+){1,2}")
+# A stored ID photo path anywhere inside a string ("deleted 3f/3f9c….webp", "/data/3f/….webp"),
+# in any case: the storage format without its anchors.
+_PHOTO_PATH_RE: Final = re.compile(ID_CARD_PATH_PATTERN.removeprefix("^").removesuffix("$"), re.I)
 # Target types by id kind (database.md); venues, sports and programmes have SERIAL (int4) ids.
 _UUID_TARGETS: Final = frozenset(
     {AuditTarget.USER, AuditTarget.BOOKING, AuditTarget.ADMIN_BLOCK, AuditTarget.BLOCK_SERIES}
@@ -97,7 +100,7 @@ def _redact(value: Any) -> Any:
     if isinstance(value, str):
         if is_valid_relative_path(value):
             return REDACTED
-        return _JWT_RE.sub(REDACTED, value)
+        return _JWT_RE.sub(REDACTED, _PHOTO_PATH_RE.sub(REDACTED, value))
     return value
 
 
