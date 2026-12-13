@@ -118,8 +118,9 @@ class AuditLogFilters:
     """Filters of the Activity log; ``None`` means "any".
 
     ``created_from`` is inclusive and ``created_before`` exclusive (the service turns IST dates
-    into these). ``q`` is already trimmed; ``q_matches_settings`` says whether it also matches the
-    label of the ``system_settings`` target, which is fixed text rather than a column.
+    into these). ``created_through`` is the inclusive upper bound for Python's maximum date.
+    ``q`` is already trimmed; ``q_matches_settings`` says whether it also matches the label of the
+    ``system_settings`` target, which is fixed text rather than a column.
     """
 
     actor_id: uuid.UUID | None = None
@@ -128,6 +129,7 @@ class AuditLogFilters:
     target_id: str | None = None
     created_from: datetime | None = None
     created_before: datetime | None = None
+    created_through: datetime | None = None
     q: str | None = None
     q_matches_settings: bool = False
 
@@ -203,6 +205,16 @@ def _q_condition(q: str, *, matches_settings: bool) -> ColumnElement[bool]:
             .where(AdminBlock.recurrence_group_id.is_not(None), court_or_sport),
         ),
     ]
+    # A deleted target's visible label can be stored on a later audit row. Search every row for
+    # that target by the label shown in the Activity log, not only the deletion row itself.
+    stored_label_rows = aliased(AuditLog)
+    conditions.append(
+        tuple_(AuditLog.target_type, AuditLog.target_id).in_(
+            select(stored_label_rows.target_type, stored_label_rows.target_id).where(
+                stored_label_rows.details["target_label"].astext.ilike(pattern, escape=LIKE_ESCAPE)
+            )
+        )
+    )
     if matches_settings:
         conditions.append(AuditLog.target_type == AuditTarget.SYSTEM_SETTINGS.value)
     return or_(*conditions)
@@ -222,6 +234,8 @@ def _conditions(filters: AuditLogFilters) -> list[ColumnElement[bool]]:
         conditions.append(AuditLog.created_at >= filters.created_from)
     if filters.created_before is not None:
         conditions.append(AuditLog.created_at < filters.created_before)
+    if filters.created_through is not None:
+        conditions.append(AuditLog.created_at <= filters.created_through)
     if filters.q:
         conditions.append(_q_condition(filters.q, matches_settings=filters.q_matches_settings))
     return conditions
@@ -233,7 +247,8 @@ async def list_audit_logs(
     """One page of audit rows matching ``filters``, newest first (``created_at DESC, id DESC``).
 
     ``q`` is a case-insensitive substring of the actor's name or email, a stored
-    ``details.target_label``, or the current name of the target: a user's name or email, the
+    ``details.target_label`` (including a label stored on another row for the same target), or
+    the current name of the target: a user's name or email, the
     student of a booking, a court or its sport (courts, blocks, block series), a sport or a
     programme. ``total`` counts every matching row. The caller bounds ``page_size``.
     """

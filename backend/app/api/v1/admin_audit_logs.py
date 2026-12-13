@@ -41,7 +41,12 @@ async def list_audit_logs(
     target_id: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
     from_date: Annotated[date | None, Query()] = None,
     to_date: Annotated[date | None, Query()] = None,
-    q: Annotated[str | None, Query(min_length=2, max_length=100)] = None,
+    q: Annotated[
+        str | None,
+        Query(
+            description="Case-insensitive literal search; trimmed length must be 2-100 characters."
+        ),
+    ] = None,
     page: Annotated[int, Query(ge=1, le=100_000)] = 1,
     page_size: Annotated[int, Query(ge=1, le=MAX_PAGE_SIZE)] = 25,
 ) -> AuditLogList:

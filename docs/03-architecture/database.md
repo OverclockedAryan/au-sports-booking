@@ -68,7 +68,7 @@ Writes go through two repository functions that **flush but never commit**, so t
 - `idx_blocks_venue_date` on `(venue_id, block_date)` — a court's blocks on one IST date (slot grid, Today board, Block courts list)
 - `idx_blocks_recurrence_group` on `(recurrence_group_id)` where `recurrence_group_id IS NOT NULL` — editing or deleting a whole series
 - `idx_audit_logs_created` on `(created_at DESC)` — Activity log, newest first
-- `idx_audit_logs_actor_action` on `(actor_id, action_type)` — Activity log filtered by staff member and action (these two serve `GET /admin/audit-logs`; on 100k rows every filter, including the `q` search, answers in well under 200 ms without a further index, #71)
+- `idx_audit_logs_actor_action` on `(actor_id, action_type)` — Activity log filtered by staff member and action. The Activity log's `q` search uses case-insensitive substring matches over names and stored labels, including labels on another row for the same target; review query plans and add suitable indexes if audit volume makes those searches slow.
 - `idx_email_outbox_pending` on `(next_attempt_at)` where `status = 'PENDING'` — the worker's claim query
 - `idx_email_outbox_sent_at` on `(sent_at)` where `status = 'SENT'` — the worker's send-budget counts (sent in the last minute / 24 hours; migration `0010`, #74)
 - `email_outbox` CHECKs: `ck_email_outbox_template` (the four templates), `ck_email_outbox_status` (`PENDING` / `SENT` / `FAILED`), `ck_email_outbox_attempts_non_negative` (`attempts >= 0`) and `ck_email_outbox_to_email_lowercase` (`to_email = lower(to_email)`). `audit_logs` has no `CHECK` on `action_type` / `target_type` (see above).

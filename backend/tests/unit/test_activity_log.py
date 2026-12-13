@@ -1,8 +1,14 @@
 """Activity log helpers without a database: redaction and court labels (#71)."""
 
+from datetime import date, datetime, time
+
 import pytest
 
+from app.core.errors import ApiError
+from app.core.time import IST
+from app.repositories.audit_logs import AuditLogFilters
 from app.repositories.audit_targets import CourtName
+from app.services import activity_log
 from app.services.activity_log import REDACTED, court_label, redact_details
 
 PHOTO_PATH = "3f/3f9c0a1b2c3d4e5f60718293a4b5c6d7.webp"
@@ -64,3 +70,33 @@ def test_details_that_are_not_an_object_become_empty(value: object) -> None:
 )
 def test_court_label(venue: str, sport: str, label: str) -> None:
     assert court_label(CourtName(venue_name=venue, sport_name=sport)) == label
+
+
+def _filters(
+    *, q: str | None = None, from_date: date | None = None, to_date: date | None = None
+) -> AuditLogFilters:
+    return activity_log._filters(
+        actor_id=None,
+        action_type=None,
+        target_type=None,
+        target_id=None,
+        from_date=from_date,
+        to_date=to_date,
+        q=q,
+    )
+
+
+def test_search_length_is_checked_after_trimming() -> None:
+    assert _filters(q=f"  {'x' * 100}  ").q == "x" * 100
+    with pytest.raises(ApiError) as exc_info:
+        _filters(q="x" * 101)
+    assert exc_info.value.status_code == 422
+    assert exc_info.value.message == "Search must be no more than 100 characters."
+
+
+def test_maximum_date_keeps_an_inclusive_upper_bound_without_overflow() -> None:
+    filters = _filters(from_date=date.max, to_date=date.max)
+
+    assert filters.created_from == datetime.combine(date.max, time.min, tzinfo=IST)
+    assert filters.created_before is None
+    assert filters.created_through == datetime.combine(date.max, time.max, tzinfo=IST)

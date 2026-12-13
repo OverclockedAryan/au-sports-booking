@@ -57,7 +57,9 @@ __all__ = [
 ]
 
 SEARCH_MIN_LENGTH: Final = 2
+SEARCH_MAX_LENGTH: Final = 100
 SEARCH_TOO_SHORT: Final = "Search needs at least 2 characters."
+SEARCH_TOO_LONG: Final = "Search must be no more than 100 characters."
 DATE_RANGE_INVALID: Final = "from_date must be on or before to_date."
 REDACTED: Final = "[REDACTED]"
 UNKNOWN_ACTOR: Final = "A former staff member"
@@ -266,6 +268,17 @@ def _filters(
     term = q.strip() if q is not None else None
     if term is not None and len(term) < SEARCH_MIN_LENGTH:
         raise ApiError(422, ErrorCode.VALIDATION_ERROR, SEARCH_TOO_SHORT)
+    if term is not None and len(term) > SEARCH_MAX_LENGTH:
+        raise ApiError(422, ErrorCode.VALIDATION_ERROR, SEARCH_TOO_LONG)
+    # datetime.max + a day overflows. Preserve inclusive date semantics at the Python boundary
+    # with an explicit inclusive timestamp instead of constructing the next midnight.
+    created_before = None
+    created_through = None
+    if to_date is not None:
+        if to_date == date.max:
+            created_through = datetime.combine(to_date, time.max, tzinfo=IST)
+        else:
+            created_before = datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=IST)
     return AuditLogFilters(
         actor_id=actor_id,
         action_type=action_type.value if action_type is not None else None,
@@ -273,9 +286,8 @@ def _filters(
         target_id=target_id,
         # Dates are whole IST days, both ends inclusive.
         created_from=datetime.combine(from_date, time.min, tzinfo=IST) if from_date else None,
-        created_before=(
-            datetime.combine(to_date + timedelta(days=1), time.min, tzinfo=IST) if to_date else None
-        ),
+        created_before=created_before,
+        created_through=created_through,
         q=term or None,
         q_matches_settings=term is not None and term.casefold() in SETTINGS_LABEL.casefold(),
     )

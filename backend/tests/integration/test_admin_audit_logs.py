@@ -219,6 +219,7 @@ async def test_date_range_is_whole_ist_days_inclusive(
     assert _ids(one_day) == [str(last.id), str(first.id)]
     assert _ids(await _get(client, from_date="2026-12-12")) == [str(after.id)]
     assert _ids(await _get(client, to_date="2026-12-10")) == [str(before.id)]
+    assert len(_ids(await _get(client, to_date="9999-12-31"))) == 4
     assert len(_ids(await _get(client))) == 4
 
 
@@ -302,12 +303,20 @@ async def test_q_matches_actor_and_current_target_names(
         target_type="system_settings",
         target_id=1,
     )
+    deleted_block_id = uuid.uuid4()
+    about_deleted_block = await _log(
+        db_session,
+        actor=admin,
+        action=AuditAction.BLOCK_CREATED,
+        target_type="admin_block",
+        target_id=deleted_block_id,
+    )
     stored = await _log(
         db_session,
         actor=admin,
         action=AuditAction.BLOCK_DELETED,
         target_type="admin_block",
-        target_id=uuid.uuid4(),
+        target_id=deleted_block_id,
         details={"target_label": "Squash Court 9 · 1 Jan, 8:00 AM to 9:00 AM"},
     )
     client = client_as(admin)
@@ -329,7 +338,7 @@ async def test_q_matches_actor_and_current_target_names(
     }
     assert await found("integrated") == {str(about_programme.id)}
     assert await found("booking rules") == {str(about_settings.id)}
-    assert await found("squash") == {str(stored.id)}
+    assert await found("squash") == {str(about_deleted_block.id), str(stored.id)}
     assert await found("sonia") == {
         str(row.id)
         for row in (
@@ -356,6 +365,7 @@ async def test_q_is_trimmed_and_matched_literally(
     client = client_as(admin)
 
     assert _ids(await _get(client, q="  n_l ")) == [str(row.id)]
+    assert _ids(await _get(client, q=f"  n_l {' ' * 100}")) == [str(row.id)]
     assert _ids(await _get(client, q="0%")) == [str(row.id)]
     assert _ids(await _get(client, q="%%")) == []
 
