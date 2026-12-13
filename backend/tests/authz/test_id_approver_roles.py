@@ -8,8 +8,8 @@ The routes are the role-matrix rows marked ``depends_on_id_approver_roles``
 (tests/authz/role_matrix.py). A row whose route is not built yet (``PATCH
 /admin/users/{id}/verification``, #42) is left out until its route is registered and then runs
 here with no change to this file. ``GET /admin/home`` (#62) returns ``ids_waiting: null`` to
-staff outside the setting. One follow-up is skipped until its endpoint exists: ``PATCH
-/admin/settings`` writing ``SETTINGS_UPDATED`` (#69).
+staff outside the setting, and ``PATCH /admin/settings`` (#69) validates and audits a change of
+the setting.
 """
 
 import itertools
@@ -167,7 +167,7 @@ async def _access_problems(
 
 
 async def _set_approvers(session: AsyncSession, roles: list[str]) -> None:
-    """Save ``id_approver_roles`` the way the settings API (#69) will: validate, then assign.
+    """Save ``id_approver_roles`` the way the settings API (#69) does: validate, then assign.
 
     The commit only releases the test session's SAVEPOINT; the test still rolls everything back.
     """
@@ -457,7 +457,7 @@ async def test_admin_home_shows_ids_waiting_only_to_id_approvers(
     assert not await card_shown(VIEW_ONLY)
 
 
-# --- Follow-up: runs as soon as its endpoint exists -----------------------------------------
+# --- Through the Booking rules API (#69) ------------------------------------------------------
 
 
 @pytest.mark.db
@@ -477,8 +477,7 @@ async def test_changing_the_setting_through_the_api_is_validated_and_audited(
     each carrying ``id_approver_roles``.
     """
     patch_settings = _row("PATCH", "/admin/settings")
-    if not is_registered(test_app, patch_settings):
-        pytest.skip("PATCH /admin/settings is not built yet (#69)")
+    assert is_registered(test_app, patch_settings)
     super_admin = clients_by_role[SUPER_ADMIN]
 
     for bad in ([], [RECEPTION_ADMIN], [SUPER_ADMIN, VIEW_ONLY], [STUDENT], [SUPER_ADMIN] * 2):

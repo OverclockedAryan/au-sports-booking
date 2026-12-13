@@ -359,8 +359,26 @@ def _block_deleted(ctx: SummaryContext) -> str:
     return f"{ctx.actor} removed the block on {_block_place(ctx)}"
 
 
+def _settings_changed_keys(ctx: SummaryContext) -> list[str]:
+    """Changed settings in the order of the Booking rules page (unknown keys last), leaving out a
+    key whose value is the same before and after.
+
+    A schedule change keeps both operating hours in ``before`` / ``after`` even if only one
+    changed (so utilisation can rebuild each day, #69); the sentence names only the one that did.
+    JSONB does not keep key order, so the page order keeps the sentence stable.
+    """
+    before, after = ctx.before, ctx.after
+    changed = [
+        key
+        for key in ctx.changed_keys()
+        if key not in before or key not in after or before[key] != after[key]
+    ]
+    page_order = {key: index for index, key in enumerate(SETTING_WORDS)}
+    return sorted(changed, key=lambda key: page_order.get(key, len(page_order)))
+
+
 def _settings_updated(ctx: SummaryContext) -> str:
-    fields = _field_words(ctx.changed_keys(), SETTING_WORDS)
+    fields = _field_words(_settings_changed_keys(ctx), SETTING_WORDS)
     suffix = f": {fields}" if fields else ""
     return f"{ctx.actor} changed booking rules{suffix}"
 

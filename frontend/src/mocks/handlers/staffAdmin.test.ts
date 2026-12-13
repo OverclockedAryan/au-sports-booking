@@ -275,6 +275,13 @@ describe('courts & spots', () => {
     ).resolves.toEqual({ status: 409, code: 'SPORT_INACTIVE' });
   });
 
+  it('answers PATCH /admin/settings with the saved settings and warnings, like the API', async () => {
+    const result = await updateAdminSettings({ advance_booking_days: 1 });
+    expect(Object.keys(result).sort()).toEqual(['settings', 'warnings']);
+    expect(result.settings.advance_booking_days).toBe(1);
+    expect(result.warnings).toEqual([]);
+  });
+
   it('adds a court sent without a capacity as a whole court (#152)', async () => {
     const added = await createVenue({ sport_id: 3, name: 'Court 2' });
     expect(added).toMatchObject({ sport_id: 3, name: 'Court 2', capacity: 1, is_active: true });
@@ -316,7 +323,7 @@ describe('courts & spots', () => {
       errorOf(updateAdminSettings({ verification_validity_months: 0 })),
     ).resolves.toEqual({ status: 400, code: 'INVALID_SETTINGS' });
     const saved = await updateAdminSettings({ verification_validity_months: 12 });
-    expect(saved.verification_validity_months).toBe(12);
+    expect(saved.settings.verification_validity_months).toBe(12);
   });
 
   it('adds a programme by name only', async () => {
@@ -330,7 +337,7 @@ describe('courts & spots', () => {
     ['60', 60],
   ])('accepts a verification period of %s months', async (_l, months) => {
     const saved = await updateAdminSettings({ verification_validity_months: months });
-    expect(saved.verification_validity_months).toBe(months);
+    expect(saved.settings.verification_validity_months).toBe(months);
   });
 
   it.each([
