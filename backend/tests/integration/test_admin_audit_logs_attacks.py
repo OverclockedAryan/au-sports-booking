@@ -477,6 +477,22 @@ async def test_an_id_photo_path_inside_a_longer_string_is_masked(
     assert "3f9c0a1b2c3d4e5f60718293a4b5c6d7" not in response.text
 
 
+async def test_an_id_photo_path_or_jwt_used_as_a_key_is_masked(
+    db_session: AsyncSession, client_as: ClientAs, admin: User
+) -> None:
+    await _log(
+        db_session,
+        actor=admin,
+        details={"after": {"files": {PHOTO_PATH: "deleted"}}, JWT: "seen"},
+    )
+
+    response = await _get(client_as(admin))
+
+    assert PHOTO_PATH not in response.text
+    assert JWT not in response.text
+    assert _ok(response)["items"][0]["details"]["after"]["files"] == {REDACTED: REDACTED}
+
+
 async def test_a_stored_label_that_is_not_text_is_ignored(
     db_session: AsyncSession, client_as: ClientAs, admin: User
 ) -> None:

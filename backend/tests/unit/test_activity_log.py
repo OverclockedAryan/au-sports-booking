@@ -68,6 +68,22 @@ def test_photo_paths_inside_longer_strings_are_masked(value: str, masked: str) -
     assert redact_details({"note": value, "after": [value]}) == {"note": masked, "after": [masked]}
 
 
+def test_photo_paths_and_jwts_used_as_keys_are_masked_with_their_values() -> None:
+    details = {
+        "after": {"files": {PHOTO_PATH: "deleted", f"old {PHOTO_PATH}": {"size": 1}}},
+        JWT: "seen",
+        f"Bearer {JWT}": ["x"],
+        "kept": {"plain": "value"},
+    }
+
+    assert redact_details(details) == {
+        "after": {"files": {REDACTED: REDACTED, f"old {REDACTED}": REDACTED}},
+        REDACTED: REDACTED,
+        f"Bearer {REDACTED}": REDACTED,
+        "kept": {"plain": "value"},
+    }
+
+
 @pytest.mark.parametrize("value", [None, [], "text", 3])
 def test_details_that_are_not_an_object_become_empty(value: object) -> None:
     assert redact_details(value) == {}

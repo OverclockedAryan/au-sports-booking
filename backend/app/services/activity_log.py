@@ -89,23 +89,34 @@ def _is_sensitive_key(key: str) -> bool:
     return lowered in FORBIDDEN_KEYS or any(part in lowered for part in FORBIDDEN_KEY_PARTS)
 
 
+def _mask_text(text: str) -> str:
+    """``text`` with every ID photo path and JWT-looking string replaced by ``REDACTED``."""
+    if is_valid_relative_path(text):
+        return REDACTED
+    return _JWT_RE.sub(REDACTED, _PHOTO_PATH_RE.sub(REDACTED, text))
+
+
 def _redact(value: Any) -> Any:
     if isinstance(value, dict):
-        return {
-            str(key): REDACTED if _is_sensitive_key(str(key)) else _redact(item)
-            for key, item in value.items()
-        }
+        redacted: dict[str, Any] = {}
+        for key, item in value.items():
+            name = str(key)
+            masked = _mask_text(name)
+            # A key that names a secret, or that is itself a path or a token, hides its value.
+            sensitive = masked != name or _is_sensitive_key(name)
+            redacted[masked] = REDACTED if sensitive else _redact(item)
+        return redacted
     if isinstance(value, list):
         return [_redact(item) for item in value]
     if isinstance(value, str):
-        if is_valid_relative_path(value):
-            return REDACTED
-        return _JWT_RE.sub(REDACTED, _PHOTO_PATH_RE.sub(REDACTED, value))
+        return _mask_text(value)
     return value
 
 
 def redact_details(details: object) -> dict[str, Any]:
     """``details`` with secret-named keys, ID photo paths and JWT-like strings masked.
+
+    A key that is or contains a path or a JWT is masked too, and so is its value.
 
     ``add_audit_log()`` already refuses such keys, so this only guards rows written some other
     way (an old migration, a manual fix). Anything that is not a JSON object becomes ``{}``.
