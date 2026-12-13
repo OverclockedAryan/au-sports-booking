@@ -49,7 +49,8 @@ class ProposedUntilSource(StrEnum):
 class ApproveStudentRequest(_ResponseModel):
     """Body of ``PATCH /admin/users/{id}/status`` to approve (api-design.md "ID Checks").
 
-    ``verified_until`` overrides the computed date (``null`` = approval date + 6 months, ADR-012);
+    ``verified_until`` overrides the computed date (``null`` = approval date +
+    ``verification_validity_months``, 6 by default, ADR-012);
     ``expected_status`` makes a stale click a ``409`` (the queue always sends ``"PENDING"``).
     ``expected_id_card_uploaded_at`` is the ``id_card_uploaded_at`` of the photos the approver
     looked at: if the student has sent new photos since, the approval is ``409 ID_PHOTOS_CHANGED``
