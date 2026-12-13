@@ -16,10 +16,12 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from sqlalchemy import text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.auth.session import CSRF_COOKIE, SESSION_COOKIE, create_session_token, new_csrf_token
 from app.core.config import AppConfig
+from app.db.errors import constraint_name
 from app.models.enums import Role, VerificationStatus
 from tests.authz.harness import call, is_registered
 from tests.authz.role_matrix import (
@@ -49,6 +51,7 @@ UNAUTHENTICATED = {
     "message": "Your session has ended. Please sign in again.",
 }
 OTHER_SECRET = "a-different-jwt-secret-that-is-long-enough-0123456789"  # noqa: S105
+APPROVERS_CHECK = "ck_system_settings_id_approver_roles_valid"
 
 
 def _registered(app: FastAPI) -> list[Endpoint]:
@@ -299,14 +302,21 @@ async def test_a_multidimensional_id_approver_roles_array_fails_closed(
     make_user: MakeUser,
     client_as: ClientAs,
 ) -> None:
-    """Junk the CHECK lets through (a 2-D array passes ``= ANY`` and ``<@``): no crash, and a
-    Reception admin is refused instead of being let in by a misread list."""
+    """A 2-D array passed the 0007 CHECK (``= ANY`` and ``<@``); since migration 0012 the CHECK
+    refuses it. Should one still be stored (the CHECK is dropped inside the test's transaction):
+    no crash, and a Reception admin is refused instead of being let in by a misread list."""
     rows = [row for row in _registered(test_app) if row.needs == "review_ids"]
     reception = client_as(await make_user(role=Role.RECEPTION_ADMIN))
     admin = client_as(await make_user(role=Role.SUPER_ADMIN))
-    await db_session.execute(
-        text("UPDATE system_settings SET id_approver_roles = '{{super_admin,reception_admin}}'")
+    store_2d = text(
+        "UPDATE system_settings SET id_approver_roles = '{{super_admin,reception_admin}}'"
     )
+    with pytest.raises(IntegrityError) as excinfo:
+        async with db_session.begin_nested():
+            await db_session.execute(store_2d)
+    assert constraint_name(excinfo.value) == APPROVERS_CHECK
+    await db_session.execute(text(f"ALTER TABLE system_settings DROP CONSTRAINT {APPROVERS_CHECK}"))
+    await db_session.execute(store_2d)
 
     me = await reception.get("/api/v1/me")
     assert me.status_code == 200

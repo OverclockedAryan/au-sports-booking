@@ -107,7 +107,7 @@ def test_one_linear_chain_with_one_head() -> None:
     for revision in chain:
         assert revision.down_revision == previous
         assert (
-            revision.path.rsplit("/", 1)[-1].replace("\\", "/").startswith(f"{revision.revision}_")
+            revision.path.replace("\\", "/").rsplit("/", 1)[-1].startswith(f"{revision.revision}_")
         )
         assert not revision.is_merge_point
         previous = revision.revision
