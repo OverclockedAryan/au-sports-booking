@@ -224,14 +224,23 @@ function approveStudent(student: DbUser, until: string, actor: DbUser): void {
 const notAStudent = () => apiError(404, 'NOT_FOUND', 'Student not found.');
 const invalid = (message: string) => apiError(422, 'VALIDATION_ERROR', message);
 
+/** A real calendar day written `YYYY-MM-DD` (not 2027-02-30 or 2027-13-01), as Pydantic's `date`. */
+function isRealDate(value: unknown): value is string {
+  if (typeof value !== 'string' || !DATE_RE.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(parsed.getTime()) && parsed.toISOString().slice(0, 10) === value;
+}
+
 /**
- * A typed `verified_until` must be from today to 10 years ahead, else `400
- * VERIFICATION_EXPIRY_REQUIRED` (#148: the code now only means "picked date out of range").
+ * A typed `verified_until` must be a real date (else `422 VALIDATION_ERROR`, as the API's body
+ * parsing does) from today to 10 years ahead, else `400 VERIFICATION_EXPIRY_REQUIRED` (#148: the
+ * code now only means "picked date out of range").
  */
-function expiryOutOfRange(until: string): Response | null {
+function expiryOutOfRange(until: unknown): Response | null {
+  if (!isRealDate(until)) return invalid('Use a YYYY-MM-DD date.');
   const today = mockToday();
   const latest = `${Number(today.slice(0, 4)) + 10}${today.slice(4)}`;
-  if (DATE_RE.test(until) && until >= today && until <= latest) return null;
+  if (until >= today && until <= latest) return null;
   return apiError(
     400,
     'VERIFICATION_EXPIRY_REQUIRED',
@@ -633,7 +642,6 @@ export const staffOpsHandlers = [
       // backend resolve_verified_until (#148): a picked date must be today .. today + 10 years;
       // without one, the approval stores today + verification_validity_months.
       const picked = body.verified_until ?? null;
-      if (picked !== null && !DATE_RE.test(picked)) return invalid('Use a YYYY-MM-DD date.');
       const outOfRange = picked === null ? null : expiryOutOfRange(picked);
       if (outOfRange) return outOfRange;
       const until = picked ?? proposedVerifiedUntil().date;

@@ -600,3 +600,106 @@ describe('ID checks', () => {
     });
   });
 });
+
+describe('ID checks — one-off end dates (#148: today to 10 years ahead)', () => {
+  const seen = (id: string) => ({
+    user_id: id,
+    // #41: always a photo time; an unknown id gets any well-formed one.
+    expected_id_card_uploaded_at:
+      db.users.find((u) => u.id === id)?.id_card_uploaded_at ?? '2026-01-01T09:00:00+05:30',
+  });
+  const approve = (id: string, verified_until: unknown) =>
+    updateUserStatus(id, {
+      status: 'APPROVED',
+      verified_until: verified_until as string,
+      expected_status: 'PENDING',
+    });
+  const bulk = (ids: string[], verified_until: unknown) =>
+    bulkApproveUsers({ students: ids.map(seen), verified_until: verified_until as string });
+  const tenYears = () => `${Number(mockToday().slice(0, 4)) + 10}${mockToday().slice(4)}`;
+
+  it('accepts today and exactly 10 years ahead, one by one and in bulk', async () => {
+    as('reception_admin');
+    await approve('u-riya', mockToday());
+    expect(db.users.find((u) => u.id === 'u-riya')!.verified_until).toBe(mockToday());
+    const result = await bulk(['u-meera'], tenYears());
+    expect(result).toEqual({
+      approved: [
+        { id: 'u-meera', full_name: 'Meera Vora', verified_until: tenYears(), source: 'manual' },
+      ],
+      skipped: [],
+      approved_count: 1,
+    });
+    expect(db.users.find((u) => u.id === 'u-meera')!.verified_until).toBe(tenYears());
+  });
+
+  it.each([
+    ['yesterday', () => addDays(mockToday(), -1)],
+    ['10 years and a day ahead', () => addDays(tenYears(), 1)],
+  ])('refuses %s with 400 VERIFICATION_EXPIRY_REQUIRED and changes nothing', async (_l, date) => {
+    as('reception_admin');
+    await expect(errorOf(approve('u-riya', date()))).resolves.toEqual({
+      status: 400,
+      code: 'VERIFICATION_EXPIRY_REQUIRED',
+    });
+    await expect(errorOf(bulk(['u-meera'], date()))).resolves.toEqual({
+      status: 400,
+      code: 'VERIFICATION_EXPIRY_REQUIRED',
+    });
+    expect(db.users.find((u) => u.id === 'u-riya')!.verification_status).toBe('PENDING');
+    expect(db.users.find((u) => u.id === 'u-meera')!.verification_status).toBe('PENDING');
+  });
+
+  it.each([
+    ['an impossible day', '2027-02-30'],
+    ['an impossible month', '2027-13-01'],
+    ['a short form', '2027-6-1'],
+    ['a date-time', '2027-06-11T00:00:00+05:30'],
+    ['words', 'next year'],
+    ['a number', 20270611],
+    ['an object', { date: '2027-06-11' }],
+  ])(
+    'refuses %s as a malformed date (422, as the API does) and changes nothing',
+    async (_l, date) => {
+      as('reception_admin');
+      await expect(errorOf(approve('u-riya', date))).resolves.toEqual({
+        status: 422,
+        code: 'VALIDATION_ERROR',
+      });
+      await expect(errorOf(bulk(['u-meera'], date))).resolves.toEqual({
+        status: 422,
+        code: 'VALIDATION_ERROR',
+      });
+      expect(db.users.find((u) => u.id === 'u-riya')!.verification_status).toBe('PENDING');
+      expect(db.users.find((u) => u.id === 'u-meera')!.verification_status).toBe('PENDING');
+    },
+  );
+
+  it('without a date, everyone gets today + verification_validity_months (31 Aug clamp)', async () => {
+    as('reception_admin');
+    db.settings.verification_validity_months = 1;
+    await approve('u-riya', null);
+    expect(db.users.find((u) => u.id === 'u-riya')!.verified_until).toBe(addMonths(mockToday(), 1));
+    db.settings.verification_validity_months = 60;
+    await bulk(['u-meera'], null);
+    expect(db.users.find((u) => u.id === 'u-meera')!.verified_until).toBe(
+      addMonths(mockToday(), 60),
+    );
+  });
+
+  it('bulk approve: an empty or missing student list is a 422, and decided students are skipped', async () => {
+    as('reception_admin');
+    await expect(
+      errorOf(bulkApproveUsers({ students: [], verified_until: null })),
+    ).resolves.toEqual({ status: 422, code: 'VALIDATION_ERROR' });
+    await expect(errorOf(bulkApproveUsers({ verified_until: null } as never))).resolves.toEqual({
+      status: 422,
+      code: 'VALIDATION_ERROR',
+    });
+    const result = await bulk(['u-riya', 'u-nobody'], null);
+    expect(result.approved.map((a) => a.id)).toEqual(['u-riya']);
+    expect(result.approved_count).toBe(1);
+    expect(result.skipped).toEqual([{ id: 'u-nobody', reason: 'NOT_FOUND' }]);
+    expect(result).not.toHaveProperty('needs_verified_until');
+  });
+});
