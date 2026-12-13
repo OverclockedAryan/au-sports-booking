@@ -2,10 +2,10 @@
 
 The key lists are written by hand from api-design.md ("Today & Bookings"), and the ```json
 example under ``GET /admin/bookings/today`` is parsed and validated against the models, so a key
-added or renamed on one side only fails here. A board slot must stay the roster slot minus the
-court fields and ``server_time``, and a board player a subset of the roster player (the roster
-endpoint keeps the full details). The frontend ``TodayBoard`` / ``RosterCourt`` / ``RosterSlot``
-types are reconciled in #87.
+added or renamed on one side only fails here. A board slot stays the roster slot minus the
+court fields and ``server_time``; every board player has the full ``RosterPlayer`` shape so the
+Today roster panel needs no separate fetch. The frontend ``TodayBoard`` / ``RosterCourt`` /
+``RosterSlot`` types are reconciled in #87.
 """
 
 import json
@@ -34,11 +34,22 @@ SLOT_KEYS = [
     "is_past",
     "players",
 ]
-PLAYER_KEYS = ["booking_id", "user_id", "full_name", "initials", "spot_no", "status", "no_show_at"]
+PLAYER_KEYS = [
+    "booking_id",
+    "user_id",
+    "full_name",
+    "initials",
+    "email",
+    "program",
+    "admission_year",
+    "spot_no",
+    "status",
+    "no_show_at",
+    "no_show_by_name",
+    "created_at",
+]
 # What the roster slot has and a board slot does not: the court and the response carry them.
 ROSTER_ONLY_KEYS = {"venue_id", "venue_name", "sport_id", "sport_name", "server_time"}
-# What only the roster's players carry; the roster panel calls the roster endpoint for them.
-ROSTER_ONLY_PLAYER_KEYS = {"email", "program", "admission_year", "no_show_by_name", "created_at"}
 
 MODELS = [
     pytest.param(TodayBoard, BOARD_KEYS, id="TodayBoard"),
@@ -70,18 +81,17 @@ def test_a_board_slot_is_the_roster_slot_without_the_court_and_server_time() -> 
     assert TodaySlot.model_fields["players"].annotation == list[TodayPlayer]
 
 
-def test_a_board_player_is_the_roster_player_without_the_details() -> None:
-    roster_keys = [key for key in RosterPlayer.model_fields if key not in ROSTER_ONLY_PLAYER_KEYS]
+def test_a_board_player_has_the_full_roster_player_shape() -> None:
+    roster_keys = list(RosterPlayer.model_fields)
 
     assert list(TodayPlayer.model_fields) == roster_keys
     for name, field in TodayPlayer.model_fields.items():
         assert field.annotation == RosterPlayer.model_fields[name].annotation, name
 
 
-def test_no_id_card_photo_or_contact_field_exists() -> None:
+def test_no_id_card_or_photo_field_exists() -> None:
     every_key = {*BOARD_KEYS, *VENUE_KEYS, *SLOT_KEYS, *PLAYER_KEYS}
     assert not {key for key in every_key if "card" in key or "photo" in key or "path" in key}
-    assert not every_key & ROSTER_ONLY_PLAYER_KEYS
 
 
 # --- The api-design.md example --------------------------------------------------------------
@@ -140,4 +150,4 @@ def test_unknown_keys_are_refused() -> None:
     with pytest.raises(ValidationError):
         TodaySlot.model_validate({**slot, "server_time": example["server_time"]})
     with pytest.raises(ValidationError):
-        TodayPlayer.model_validate({**slot["players"][0], "email": "aarav.p@ahduni.edu.in"})
+        TodayPlayer.model_validate({**slot["players"][0], "id_card_front_path": "ab/cd.webp"})

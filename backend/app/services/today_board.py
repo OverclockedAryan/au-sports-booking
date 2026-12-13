@@ -4,8 +4,8 @@ Every court and slot of one IST date with counts, block reasons, no-show timing 
 the desktop board and the mobile Now / Next / Later list need no other call (polled every ~10 s,
 ADR-007). The slots and players are the roster's (#55,
 ``app.services.roster``), so a board cell always equals ``GET /admin/bookings/roster`` for the
-same court and start; its players carry only what the board needs (``TodayPlayer``), and the
-roster panel calls the roster endpoint for email, programme and the rest.
+same court and start; every board player carries the full ``RosterPlayer`` shape so the roster
+panel and mobile sheet need no second request.
 
 A fixed number of SQL statements, however many courts, slots and bookings: the courts (with the
 ``sport_id`` check, ``rosters_repo.list_board_courts``), their blocks and their bookings with the
@@ -35,20 +35,25 @@ DATE_OUT_OF_RANGE_MESSAGE = "We can't show the board for that date. Pick an earl
 
 
 def _today_player(player: RosterPlayer) -> TodayPlayer:
-    """What the board needs of a roster player; the roster panel fetches the rest."""
+    """Copy the complete roster player into the board's matching response schema."""
     return TodayPlayer(
         booking_id=player.booking_id,
         user_id=player.user_id,
         full_name=player.full_name,
         initials=player.initials,
+        email=player.email,
+        program=player.program,
+        admission_year=player.admission_year,
         spot_no=player.spot_no,
         status=player.status,
         no_show_at=player.no_show_at,
+        no_show_by_name=player.no_show_by_name,
+        created_at=player.created_at,
     )
 
 
 def _today_slot(slot: RosterSlot) -> TodaySlot:
-    """The roster slot without the court fields and ``server_time``, with trimmed players."""
+    """The roster slot without court fields and ``server_time``, retaining full player details."""
     return TodaySlot(
         start=slot.start,
         end=slot.end,

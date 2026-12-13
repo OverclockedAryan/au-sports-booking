@@ -5,11 +5,12 @@
 because the views need ``VIEW_BOOKINGS`` and the actions ``MANAGE_BOOKINGS``.
 """
 
+import re
 from datetime import date, datetime
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query, Response
-from pydantic import AwareDatetime
+from pydantic import AwareDatetime, BeforeValidator
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_now, get_session, get_settings
@@ -24,6 +25,21 @@ from app.services.roster import get_roster
 from app.services.today_board import get_today_board
 
 router = APIRouter(prefix="/admin/bookings", tags=["admin-bookings"])
+
+_DATE_QUERY_PATTERN = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _parse_ist_date(value: object) -> date:
+    """Accept only an exact ``YYYY-MM-DD`` query value, not Pydantic's epoch coercions."""
+    if not isinstance(value, str) or _DATE_QUERY_PATTERN.fullmatch(value) is None:
+        raise ValueError("Date must be in YYYY-MM-DD format.")
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("Date must be a valid YYYY-MM-DD date.") from exc
+
+
+DateQuery = Annotated[date, BeforeValidator(_parse_ist_date)]
 
 
 @router.get(
@@ -43,7 +59,7 @@ async def read_today_board(
     now: Annotated[datetime, Depends(get_now)],
     response: Response,
     date: Annotated[
-        date | None, Query(description="IST date (YYYY-MM-DD); defaults to today.")
+        DateQuery | None, Query(description="IST date (YYYY-MM-DD); defaults to today.")
     ] = None,
     sport_id: Annotated[
         int | None, Query(ge=INT4_MIN, le=INT4_MAX, description="Only this sport's courts.")
@@ -51,8 +67,8 @@ async def read_today_board(
 ) -> TodayBoard:
     """All staff (``VIEW_BOOKINGS``); View only gets the same data as the admins.
 
-    Each court's slots carry the counts and players of ``GET /admin/bookings/roster``; a player
-    here is trimmed to what the board needs (the roster panel calls the roster for the rest).
+    Each court's slots carry the counts and full player details of ``GET /admin/bookings/roster``;
+    the board response is sufficient for the roster panel and mobile sheet without another call.
     Any date is allowed; there is no name search (the page filters ``players`` itself).
     """
     response.headers["Cache-Control"] = NO_STORE

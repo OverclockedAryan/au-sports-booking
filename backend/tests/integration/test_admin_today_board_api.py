@@ -53,17 +53,21 @@ SLOT_KEYS = [
 ]
 # A board slot is the roster slot without these: its court and the response carry them once.
 ROSTER_ONLY_KEYS = {"venue_id", "venue_name", "sport_id", "sport_name", "server_time"}
-# A board player is the roster player trimmed to these; the roster panel fetches the rest.
+# The board carries the complete roster player shape so the roster panel needs no second call.
 PLAYER_KEYS = [
     "booking_id",
     "user_id",
     "full_name",
     "initials",
+    "email",
+    "program",
+    "admission_year",
     "spot_no",
     "status",
     "no_show_at",
+    "no_show_by_name",
+    "created_at",
 ]
-ROSTER_ONLY_PLAYER_KEYS = {"email", "program", "admission_year", "no_show_by_name", "created_at"}
 HOURS = [f"2026-12-14T{h:02d}:00:00+05:30" for h in range(8, 20)]
 
 
@@ -197,15 +201,20 @@ async def test_one_court_with_players_no_show_and_cancelled_bookings(
         "user_id": str(aarav.id),
         "full_name": "Aarav Patel",
         "initials": "AP",
+        "email": "aarav.p@ahduni.edu.in",
+        "program": {"id": btech.id, "name": "B.Tech"},
+        "admission_year": 2024,
         "spot_no": 1,
         "status": "CONFIRMED",
         "no_show_at": None,
+        "no_show_by_name": None,
+        "created_at": "2026-12-14T09:12:00+05:30",
     }
     assert players[2]["status"] == "NO_SHOW"
     assert players[2]["no_show_at"] == "2026-12-14T16:12:00+05:30"
-    # The full details stay on the roster endpoint.
-    assert "aarav.p@ahduni.edu.in" not in resp.text
-    assert "B.Tech" not in resp.text
+    # The board includes the details required by the roster panel in the same poll.
+    assert players[0]["email"] == "aarav.p@ahduni.edu.in"
+    assert players[0]["program"] == {"id": btech.id, "name": "B.Tech"}
     assert str(cancelled.id) not in resp.text
     other_slots = [s for s in entry["slots"] if s["start"] != slot["start"]]
     assert all(s["players"] == [] and s["booked_count"] == 0 for s in other_slots)
@@ -273,10 +282,9 @@ async def test_every_slot_equals_the_roster_for_the_same_court_and_start(
             board_slot = dict(slot)
             board_players = board_slot.pop("players")
             assert {k: v for k, v in roster.items() if k not in ROSTER_ONLY_KEYS} == board_slot
-            # The same players in the same order, with the board's subset of the fields.
-            assert board_players == [{k: p[k] for k in PLAYER_KEYS} for p in roster_players]
-            full = set(PLAYER_KEYS) | ROSTER_ONLY_PLAYER_KEYS
-            assert all(set(p) == full for p in roster_players)
+            # The same complete players in the same order; no second roster request is needed.
+            assert board_players == roster_players
+            assert all(set(p) == set(PLAYER_KEYS) for p in roster_players)
             compared += 1
     # 12 hourly slots on Court 1; Court 2 splits 17:00 into 17:00-17:15, WSP, 17:45-18:00;
     # Squash has eight 90-minute slots.
@@ -611,12 +619,12 @@ async def test_an_empty_board_skips_the_block_and_booking_queries(
 async def test_payload_of_ten_full_courts_of_four_players(
     db_session: AsyncSession, client_as: ClientAs, staff: User
 ) -> None:
-    """The issue's worst case, 10 courts x 12 slots x 4 players, stays under 150 KB.
+    """The full roster shape is measured for 10 courts x 12 slots x 4 players.
 
-    Realistic names, emails, programmes and microsecond ``created_at`` (only the roster sends
-    the last three): 126,606 bytes when written. A board player is ~200 bytes; in the full roster
-    shape it would be ~360 and the board ~200 KB. The per-player and per-slot bounds catch a field
-    creeping back in.
+    With representative names, emails, programmes and microsecond ``created_at``, the full
+    response is about 205 KB uncompressed. This is a regression ceiling for this fixture, not a
+    universal maximum: player strings vary in length. The former 150 KB target was incompatible
+    with the required full player shape, and API gzip is intentionally disabled (#183).
     """
     sports = [
         await make_sport(db_session, name="Badminton"),
@@ -644,9 +652,9 @@ async def test_payload_of_ten_full_courts_of_four_players(
     assert resp.status_code == 200
     body = resp.json()
     assert sum(len(s["players"]) for v in body["venues"] for s in v["slots"]) == 480
-    assert len(resp.content) < 150 * 1024, len(resp.content)
+    assert len(resp.content) < 225 * 1024, len(resp.content)
     slot = dict(body["venues"][0]["slots"][0])
-    assert len(json.dumps(slot.pop("players")[0], separators=(",", ":"))) < 220
+    assert len(json.dumps(slot.pop("players")[0], separators=(",", ":"))) < 500
     assert len(json.dumps(slot, separators=(",", ":"))) < 260
 
 
@@ -776,6 +784,8 @@ async def test_settings_changes_apply_on_the_next_poll(
     [
         {"date": ""},
         {"date": "2026-02-30"},
+        {"date": "0"},  # must not be interpreted as an epoch timestamp
+        {"date": "20261214"},  # basic ISO form is outside the YYYY-MM-DD contract
         {"date": "14-12-2026"},
         {"date": "today"},
         {"date": "2026-12-14T10:00:00+05:30"},
