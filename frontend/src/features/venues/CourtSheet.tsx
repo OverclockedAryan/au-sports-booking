@@ -1,25 +1,17 @@
 import { Check, LandPlot, Plus } from 'lucide-react';
 import { useState } from 'react';
-import {
-  Banner,
-  Button,
-  Input,
-  Segmented,
-  Select,
-  Sheet,
-  Stepper,
-  useToast,
-} from '@/components/ui';
+import { Banner, Button, Input, Select, Sheet, useToast } from '@/components/ui';
 import { isApiError } from '@/lib/api/client';
 import { getErrorMessage } from '@/lib/api/errors';
 import type { Sport, Venue } from '@/lib/api/types';
 import { useCreateVenue, useUpdateVenues } from './queries';
 
-export const MAX_SPOTS = 20;
-
 export type CourtSheetMode = { kind: 'add'; sportId?: number } | { kind: 'edit'; venue: Venue };
 
-/** Add a court (name, sport, whole court / shared spots) or rename one and set its staff note. */
+/**
+ * Add a court (sport and name) or rename one and set its staff note. Every court is a whole court
+ * for now (decision #61): a new court is created without a capacity, so it gets 1 (#152).
+ */
 export function CourtSheet({
   mode,
   sports,
@@ -37,7 +29,6 @@ export function CourtSheet({
     ),
   );
   const [name, setName] = useState(editing?.name ?? '');
-  const [capacity, setCapacity] = useState(editing?.capacity ?? 4);
   const [note, setNote] = useState(editing?.maintenance_note ?? '');
   const [tried, setTried] = useState(false);
   const create = useCreateVenue();
@@ -71,7 +62,7 @@ export function CourtSheet({
       );
     } else {
       create.mutate(
-        { sport_id: Number(sportId), name: name.trim(), capacity, is_active: true },
+        { sport_id: Number(sportId), name: name.trim(), is_active: true },
         {
           onSuccess: () => {
             toast.show({
@@ -143,29 +134,10 @@ export function CourtSheet({
           required
         />
         {!editing && (
-          <div className="flex flex-col gap-3">
-            <Segmented
-              label="How is it booked?"
-              fullWidth
-              value={capacity > 1 ? 'shared' : 'whole'}
-              onChange={(v) => setCapacity(v === 'whole' ? 1 : 4)}
-              options={[
-                { value: 'shared', label: 'Shared spots' },
-                { value: 'whole', label: 'Whole court', icon: LandPlot },
-              ]}
-            />
-            {capacity > 1 ? (
-              <Stepper
-                label="Players per time slot"
-                value={capacity}
-                min={2}
-                max={MAX_SPOTS}
-                onChange={setCapacity}
-              />
-            ) : (
-              <p className="text-[0.9375rem] text-slate">One booking takes the whole court.</p>
-            )}
-          </div>
+          <p className="flex items-center gap-2 text-[0.9375rem] text-slate">
+            <LandPlot aria-hidden="true" size={20} strokeWidth={2} className="shrink-0" />
+            Whole court: one booking takes the whole court.
+          </p>
         )}
         {editing && (
           <Input
