@@ -1,11 +1,12 @@
-import { screen } from '@testing-library/react';
+import { screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { queryKeys } from '@/lib/api/queryKeys';
 import { db, resetDb } from '@/mocks/db';
 import { server } from '@/mocks/node';
 import { setPersonaId } from '@/mocks/personas';
 import { ensureMockCsrfCookie } from '@/mocks/utils';
-import { makeMe, makeSession, renderWithProviders } from '@/test/utils';
+import { createTestQueryClient, makeMe, makeSession, renderWithProviders } from '@/test/utils';
 import SettingsPage, { HOURS_HELP, RENEWAL_HELP } from './SettingsPage';
 
 beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
@@ -17,9 +18,9 @@ beforeEach(() => {
   setPersonaId('super_admin');
 });
 
-function renderPage() {
+function renderPage(queryClient = createTestQueryClient()) {
   const me = makeMe({ id: 'u-sonia', role: 'super_admin', full_name: 'Sonia Mehta' });
-  return renderWithProviders(<SettingsPage />, { session: makeSession(me) });
+  return renderWithProviders(<SettingsPage />, { session: makeSession(me), queryClient });
 }
 
 const saveBar = () => screen.queryByRole('region', { name: 'Unsaved changes' });
@@ -82,5 +83,99 @@ describe('SettingsPage — Booking rules', () => {
       await screen.findByText('A no-show must be markable before the booking ends.'),
     ).toBeInTheDocument();
     expect(saveBar()).toBeInTheDocument();
+  });
+});
+
+describe('SettingsPage — "Approved access lasts" (ADR-012, 1 to 60 months)', () => {
+  const access = () => screen.findByRole('combobox', { name: 'Approved access lasts' });
+  const optionLabels = (select: HTMLElement) =>
+    within(select)
+      .getAllByRole('option')
+      .map((o) => [o.getAttribute('value'), o.textContent]);
+
+  it('offers whole months inside 1-60 only, and nothing empty', async () => {
+    renderPage();
+    const select = await access();
+    expect(optionLabels(select)).toEqual([
+      ['3', '3 months'],
+      ['6', '6 months'],
+      ['9', '9 months'],
+      ['12', '12 months'],
+      ['18', '18 months'],
+      ['24', '24 months'],
+    ]);
+  });
+
+  it.each([
+    [1, '1 month'],
+    [7, '7 months'],
+    [60, '60 months'],
+  ])('keeps an unusual saved value (%s) selectable and in order: "%s"', async (months, label) => {
+    db.settings.verification_validity_months = months;
+    renderPage();
+    const select = await access();
+    expect(select).toHaveDisplayValue(label);
+    const values = optionLabels(select).map(([value]) => Number(value));
+    expect(values).toEqual([...values].sort((a, b) => a - b));
+    expect(values).toContain(months);
+  });
+
+  it('saves the period as a number and refetches /me, so student copy follows', async () => {
+    const queryClient = createTestQueryClient();
+    queryClient.setQueryData(queryKeys.me, makeMe());
+    const user = userEvent.setup();
+    renderPage(queryClient);
+    await user.selectOptions(await access(), '3');
+    await user.click(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText(/Booking rules saved/)).toBeInTheDocument();
+    expect(db.settings.verification_validity_months).toBe(3);
+    expect(typeof db.settings.verification_validity_months).toBe('number');
+    await waitFor(() => expect(queryClient.getQueryState(queryKeys.me)?.isInvalidated).toBe(true));
+  });
+
+  it.each([
+    ['null', null],
+    ['0', 0],
+    ['a string', '6'],
+  ])(
+    'a saved period that breaks the contract (%s) does not break the page or get re-sent',
+    async (_label, months) => {
+      db.settings.verification_validity_months = months as number;
+      const bodies: unknown[] = [];
+      server.events.on('request:start', ({ request }) => {
+        if (request.method === 'PATCH')
+          void request
+            .clone()
+            .json()
+            .then((b) => bodies.push(b));
+      });
+      const user = userEvent.setup();
+      renderPage();
+      await access();
+      const length = screen.getByRole('combobox', { name: 'Each booking lasts' });
+      await user.selectOptions(length, '90');
+      await user.click(screen.getByRole('button', { name: 'Save changes' }));
+      // Only the changed rule is sent, so the bad stored value is not echoed back.
+      expect(
+        await screen.findByText(/Booking rules saved|Approved access must last 1 to 60 months/),
+      ).toBeInTheDocument();
+      expect(bodies).toEqual([{ slot_duration_mins: 90 }]);
+      server.events.removeAllListeners();
+    },
+  );
+
+  it('a double click on "Save changes" sends one PATCH and shows one toast', async () => {
+    let patches = 0;
+    server.events.on('request:start', ({ request }) => {
+      if (request.method === 'PATCH' && request.url.endsWith('/admin/settings')) patches += 1;
+    });
+    const user = userEvent.setup();
+    renderPage();
+    await user.selectOptions(await access(), '12');
+    // The button turns busy (disabled) after the first click, before the second one lands.
+    await user.dblClick(screen.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText(/Booking rules saved/)).toBeInTheDocument();
+    expect(patches).toBe(1);
+    server.events.removeAllListeners();
   });
 });

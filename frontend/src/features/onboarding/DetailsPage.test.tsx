@@ -66,6 +66,11 @@ describe('DetailsPage (S02)', () => {
     expect(
       screen.getByRole('heading', { level: 1, name: 'Tell us about your course' }),
     ).toBeInTheDocument();
+    // ADR-012: the programme no longer decides how long access lasts.
+    expect(
+      screen.getByText('Sports office staff check this against your ID card.'),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/how long your access lasts/)).not.toBeInTheDocument();
     expect(screen.getByText('Tanvi Kapoor')).toBeInTheDocument();
     expect(screen.getByText('tanvi.kapoor@ahduni.edu.in')).toBeInTheDocument();
     expect(screen.queryByRole('textbox')).not.toBeInTheDocument();
