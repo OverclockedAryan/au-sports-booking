@@ -7,7 +7,7 @@ import { api } from '@/mocks/utils';
 import { renderApp } from '@/test/app';
 
 /* History & export (AD09) through the real router and the MSW backend, at 2:20 PM IST on Fri 11 Dec. */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => resetDb());

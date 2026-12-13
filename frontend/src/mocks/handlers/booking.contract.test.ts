@@ -14,7 +14,7 @@ import { ensureMockCsrfCookie } from '../utils';
  * POST /bookings (#169): the same keys, the same error codes in the same order of checks.
  * Persona "Student – approved" (Ananya), mock clock 2:20 PM IST; Practice blocks Courts 1–2 at 6 PM.
  */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => {
