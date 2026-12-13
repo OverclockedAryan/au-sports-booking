@@ -15,11 +15,11 @@ commits: an unexpected error part-way through a batch rolls the whole batch back
 import asyncio
 import uuid
 from collections.abc import Awaitable, Callable, Sequence
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 import pytest
-from sqlalchemy import func, select, text
+from sqlalchemy import func, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.errors import ApiError, ErrorCode
@@ -289,3 +289,65 @@ async def test_an_unexpected_error_rolls_the_whole_batch_back(
     async with committed_db.session() as session:
         assert await session.scalar(select(func.count()).select_from(AuditLog)) == 0
         assert await session.scalar(select(func.count()).select_from(EmailOutbox)) == 0
+
+
+async def test_new_photos_committed_while_the_batch_waits_skip_only_that_student(
+    committed_db: CommittedDb,
+) -> None:
+    """The student re-uploads (onboarding locks their row and changes ``id_card_uploaded_at``)
+    while the batch waits for that row. The batch re-reads the row under its lock, sees photos
+    the approver never saw and skips only that student as ``PHOTOS_CHANGED``."""
+    first, _, picked = await _setup(committed_db, students=4)
+    contested, seen = picked[1]
+    async with committed_db.session() as uploader:
+        await uploader.execute(text(LOCK_STUDENT), {"id": contested})
+        task = asyncio.create_task(_run(committed_db, first, _bulk(picked)))
+        await wait_until_lock_waiters(committed_db.engine, 1)
+        await uploader.execute(
+            update(User)
+            .where(User.id == contested)
+            .values(id_card_uploaded_at=seen + timedelta(minutes=1))
+        )
+        await uploader.commit()
+    async with asyncio.timeout(LOCK_WAIT_TIMEOUT_SECONDS):
+        result = await task
+
+    assert isinstance(result, BulkApproveResult), result
+    assert [(item.id, item.reason) for item in result.skipped] == [(contested, "PHOTOS_CHANGED")]
+    assert [item.id for item in result.approved] == [u for u, _ in picked if u != contested]
+    assert await _state(committed_db, contested) == (S.PENDING, 0, 0)
+
+
+async def test_a_batch_racing_rejections_of_all_its_students_never_deadlocks(
+    committed_db: CommittedDb,
+) -> None:
+    """Ten single rejections (each locks one student, in reverse id order of starting) race a
+    batch that locks all ten. Nobody deadlocks, and each student is changed exactly once: by the
+    batch (the rejection is then stale) or by the rejection (the batch lists them NOT_PENDING)."""
+    first, second, picked = await _setup(committed_db, students=10)
+    order = list(reversed(picked))
+    barrier = asyncio.Barrier(len(order) + 1)
+
+    async def run(actor_id: uuid.UUID, action: Action) -> Any:
+        async with committed_db.session() as session:
+            actor = await session.get(User, actor_id)
+            assert actor is not None
+            await barrier.wait()  # every transaction is open before anyone locks a student
+            return await action(session, actor)
+
+    bulk_result, *rejections = await run_concurrently(
+        run(first, _bulk(picked)), *(run(second, _reject(user_id)) for user_id, _ in order)
+    )
+
+    assert isinstance(bulk_result, BulkApproveResult), bulk_result
+    approved = {item.id for item in bulk_result.approved}
+    skipped = {item.id: item.reason for item in bulk_result.skipped}
+    assert set(skipped.values()) <= {"NOT_PENDING"}
+    assert approved | set(skipped) == {user_id for user_id, _ in picked}
+    for (user_id, _), outcome in zip(order, rejections, strict=True):
+        if user_id in approved:
+            _stale(outcome)
+            assert await _state(committed_db, user_id) == (S.APPROVED, 1, 1)
+        else:
+            assert isinstance(outcome, AdminStudent), outcome
+            assert await _state(committed_db, user_id) == (S.REVOKED, 1, 1)
