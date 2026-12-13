@@ -87,9 +87,10 @@ class IntRule:
         return self.low <= value <= self.high and value % self.step == 0
 
 
-# The limits of every whole-number setting. All but no_show_after_mins >= 0 and
-# verification_validity_months > 0 (ADR-012) are proposals from #69 (docs/06-open-items.md has no
-# values for them); they must stay at least as strict as the CHECKs in database.md.
+# The limits of every whole-number setting. All but no_show_after_mins >= 0 and the lower bound of
+# verification_validity_months (ADR-012; its CHECK allows 1..120) are proposals from #69
+# (docs/06-open-items.md has no values for them); they must stay at least as strict as the CHECKs
+# in database.md.
 _BLOCK_STEPS: Final = (5, 10, 15, 20, 30, 60)
 INT_RULES: Final[Mapping[str, IntRule]] = MappingProxyType(
     {
