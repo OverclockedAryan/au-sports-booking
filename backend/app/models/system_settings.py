@@ -34,10 +34,15 @@ class SystemSettings(Base):
         # CHECK names get the "ck_system_settings_" prefix from the naming convention.
         CheckConstraint("id = 1", name="singleton"),
         CheckConstraint("quota_scope IN ('per_sport', 'per_court')", name="quota_scope"),
-        # ID checks always keep a Super admin approver; view_only and student can never be added.
+        # ID checks always keep a Super admin approver; view_only and student can never be added;
+        # each role is listed once (migration 0013). The same rule as
+        # app.services.settings_rules.validate_id_approver_roles (400 INVALID_SETTINGS).
         CheckConstraint(
-            "'super_admin' = ANY (id_approver_roles) "
-            "AND id_approver_roles <@ ARRAY['super_admin', 'reception_admin']::text[]",
+            "array_ndims(id_approver_roles) = 1 "
+            "AND id_approver_roles @> ARRAY['super_admin']::text[] "
+            "AND id_approver_roles <@ ARRAY['super_admin', 'reception_admin']::text[] "
+            "AND cardinality(id_approver_roles) "
+            "= CASE WHEN 'reception_admin' = ANY (id_approver_roles) THEN 2 ELSE 1 END",
             name="id_approver_roles_valid",
         ),
         # Backstops for rules the settings API enforces with 400 INVALID_SETTINGS (#69).
@@ -62,9 +67,10 @@ class SystemSettings(Base):
         ),
     )
 
-    # Server defaults are written exactly as in migrations 0007 and 0012. PostgreSQL reports the
-    # TIME and TEXT[] ones normalised ('08:00:00'::time without time zone); Alembic's PostgreSQL
-    # comparison then asks the server whether the two are equal, so `alembic check` stays clean.
+    # Server defaults are written exactly as in migrations 0007, 0012 and 0013. PostgreSQL reports
+    # the TIME and TEXT[] defaults normalised ('08:00:00'::time without time zone); Alembic's
+    # PostgreSQL comparison asks the server whether the two are equal, so `alembic check` stays
+    # clean.
 
     # Always SETTINGS_ID; a plain INTEGER key with no sequence.
     id: Mapped[int] = mapped_column(primary_key=True, autoincrement=False)
@@ -93,8 +99,9 @@ class SystemSettings(Base):
     advance_booking_days: Mapped[int] = mapped_column(server_default=text("0"))
     # Staff can mark a no-show only this many minutes after the slot starts.
     no_show_after_mins: Mapped[int] = mapped_column(server_default=text("10"))
-    # Staff roles that may use ID checks (permissions.md §3). Assign a new list to change it:
-    # in-place changes to the list are not tracked by the ORM.
+    # Staff roles that may use ID checks (permissions.md §3). Assign a new list to change it
+    # (in-place changes to the list are not tracked by the ORM), validated first with
+    # app.services.settings_rules.validate_id_approver_roles.
     id_approver_roles: Mapped[list[str]] = mapped_column(
         ARRAY(Text),
         server_default=text("'{super_admin,reception_admin}'"),

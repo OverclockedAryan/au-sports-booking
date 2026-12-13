@@ -119,20 +119,28 @@ async def test_a_second_row_with_id_1_is_rejected(db_session: AsyncSession) -> N
 @pytest.mark.parametrize(
     "roles",
     [
-        ["reception_admin"],
-        ["super_admin", "view_only"],
-        ["super_admin", "student"],
-        ["view_only"],
-        [],
-        ["super_admin", None],
+        # Array literals, so a NULL element and a nested array can be written without depending on
+        # how the driver encodes a Python list (the form tests/authz/test_id_approver_roles.py
+        # uses against the same CHECK).
+        '{"reception_admin"}',
+        '{"super_admin","view_only"}',
+        '{"super_admin","student"}',
+        '{"view_only"}',
+        "{}",
+        '{"super_admin",NULL}',
+        # Each role at most once (migration 0013).
+        '{"super_admin","super_admin"}',
+        '{"super_admin","reception_admin","reception_admin"}',
+        "{{super_admin},{reception_admin}}",
     ],
 )
-async def test_invalid_id_approver_roles_are_rejected(
-    db_session: AsyncSession, roles: list[str | None]
-) -> None:
+async def test_invalid_id_approver_roles_are_rejected(db_session: AsyncSession, roles: str) -> None:
     async with expect_violation(db_session, "ck_system_settings_id_approver_roles_valid"):
         await db_session.execute(
-            text("INSERT INTO system_settings (id, id_approver_roles) VALUES (1, :roles)"),
+            text(
+                "INSERT INTO system_settings (id, id_approver_roles) "
+                "VALUES (1, CAST(:roles AS text)::text[])"
+            ),
             {"roles": roles},
         )
 
