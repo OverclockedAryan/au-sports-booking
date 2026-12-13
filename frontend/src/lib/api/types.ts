@@ -209,21 +209,43 @@ export interface RejectUserInput {
 
 export type UpdateUserStatusInput = ApproveUserInput | RejectUserInput;
 
-/** `POST /admin/users/bulk-approve` — `verified_until: null` gives everyone approval date + 6 months. */
+/**
+ * `POST /admin/users/bulk-approve` (#41): 1-100 students, each once. `verified_until: null` gives
+ * each approved student approval date + 6 months (ADR-012); a date is used for all of them.
+ */
 export interface BulkApproveInput {
-  /** Each student with the `id_card_uploaded_at` of the photos the approver looked at. */
-  students: { user_id: string; expected_id_card_uploaded_at: IsoDateTime | null }[];
+  /** Each student with the `id_card_uploaded_at` of the photos the approver looked at (required). */
+  students: { user_id: string; expected_id_card_uploaded_at: IsoDateTime }[];
   verified_until: IsoDate | null;
 }
 
-/** Why a student in a bulk approval was left out (#41). Only that student is skipped. */
+/**
+ * Why a student in a bulk approval was left out (#41). Only that student is skipped. `NOT_PENDING`
+ * also covers `REVOKED` / `EXPIRED` students, who are approved one at a time.
+ */
 export type BulkSkipReason = 'NOT_FOUND' | 'NOT_PENDING' | 'INCOMPLETE' | 'PHOTOS_CHANGED';
 
-/** Every approved student gets a date (ADR-012), so there is no `needs_verified_until`. */
+/** Where an approved student's `verified_until` came from: the 6-month rule or the picked date. */
+export type VerifiedUntilSource = 'validity_months' | 'manual';
+
+/** One student the bulk approval approved, with the date they can book until. */
+export interface BulkApprovedStudent {
+  id: string;
+  full_name: string | null;
+  verified_until: IsoDate;
+  source: VerifiedUntilSource;
+}
+
+/**
+ * `POST /admin/users/bulk-approve` response (`200` even when some are skipped). Every requested
+ * id is in exactly one of `approved` and `skipped`, in request order (ADR-012: nobody waits for
+ * a date, so there is no `needs_verified_until`).
+ */
 export interface BulkApproveResult {
-  // TODO(contract): #41 returns objects ({ id, full_name, ... }) in approved.
-  approved: string[];
+  approved: BulkApprovedStudent[];
   skipped: { id: string; reason: BulkSkipReason }[];
+  /** The length of `approved`. */
+  approved_count: number;
 }
 
 /** `PATCH /admin/users/{id}/verification` */

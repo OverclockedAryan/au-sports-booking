@@ -2,6 +2,7 @@ import { fireEvent, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { http } from 'msw';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { BulkApproveInput } from '@/lib/api/types';
 import { addDays, formatShortDate } from '@/lib/time';
 import { mockToday } from '@/mocks/clock';
 import { db, resetDb } from '@/mocks/db';
@@ -487,6 +488,13 @@ describe('ID checks — attacks that must hold', () => {
 describe('ID checks — approve several at once (AM06)', () => {
   it('puts the exact count on the button and approves only the ticked students', async () => {
     setViewport(1440);
+    let body: BulkApproveInput | null = null;
+    server.use(
+      http.post(api('/admin/users/bulk-approve'), async ({ request }) => {
+        body = (await request.clone().json()) as typeof body;
+        return undefined;
+      }),
+    );
     const user = renderIdChecks();
     await user.click(await screen.findByRole('button', { name: 'Approve several at once' }));
     expect(screen.getByRole('heading', { name: 'Select students' })).toBeInTheDocument();
@@ -509,6 +517,15 @@ describe('ID checks — approve several at once (AM06)', () => {
     await user.click(screen.getByRole('button', { name: 'Approve 3 students' }));
 
     expect(await screen.findByText('Approved 3 students')).toBeInTheDocument();
+    // #41: no date (everyone gets 6 months) and, for each student, the photos' upload time.
+    const sent = body as unknown as BulkApproveInput;
+    expect(sent.verified_until).toBeNull();
+    expect(sent.students.map((s) => s.user_id).sort()).toEqual(['u-aarav', 'u-meera', 'u-riya']);
+    for (const s of sent.students) {
+      expect(Date.parse(s.expected_id_card_uploaded_at)).toBe(
+        Date.parse(findUser(s.user_id)!.id_card_uploaded_at!),
+      );
+    }
     const approved = db.users.filter(
       (u) => u.verification_status === 'APPROVED' && u.verified_until === until,
     );

@@ -12,6 +12,7 @@ import {
   updateUserStatus,
   updateUserVerification,
 } from '@/lib/api/endpoints';
+import type { BulkApproveInput } from '@/lib/api/types';
 import { VERIFICATION_EXPIRED } from '@/lib/cancellationReason';
 import { addDays, istDateTime } from '@/lib/time';
 import { mockToday } from '../clock';
@@ -438,7 +439,8 @@ describe('ID checks', () => {
   const seenNow = (...ids: string[]) =>
     ids.map((id) => ({
       user_id: id,
-      expected_id_card_uploaded_at: db.users.find((u) => u.id === id)!.id_card_uploaded_at,
+      expected_id_card_uploaded_at:
+        db.users.find((u) => u.id === id)?.id_card_uploaded_at ?? '2026-01-01T09:00:00+05:30',
     }));
 
   it('bulk-approves everyone for 6 months (or one picked date), skipping decided students', async () => {
@@ -447,7 +449,25 @@ describe('ID checks', () => {
       students: seenNow('u-riya', 'u-meera'),
       verified_until: null,
     });
-    expect(sixMonths).toEqual({ approved: ['u-riya', 'u-meera'], skipped: [] });
+    // #41: each approved student comes back with the date they got and where it came from.
+    expect(sixMonths).toEqual({
+      approved: [
+        {
+          id: 'u-riya',
+          full_name: 'Riya Shah',
+          verified_until: addMonths(mockToday(), 6),
+          source: 'validity_months',
+        },
+        {
+          id: 'u-meera',
+          full_name: 'Meera Vora',
+          verified_until: addMonths(mockToday(), 6),
+          source: 'validity_months',
+        },
+      ],
+      skipped: [],
+      approved_count: 2,
+    });
     expect(db.users.find((u) => u.id === 'u-meera')?.verified_until).toBe(
       addMonths(mockToday(), 6),
     );
@@ -457,10 +477,13 @@ describe('ID checks', () => {
       students: seenNow('u-riya', 'u-diya'),
       verified_until: until,
     });
-    // Riya is already approved, so only Diya is.
+    // Riya is already approved, so only Diya is; the picked date is "manual".
     expect(picked).toEqual({
-      approved: ['u-diya'],
+      approved: [
+        { id: 'u-diya', full_name: 'Diya Joshi', verified_until: until, source: 'manual' },
+      ],
       skipped: [{ id: 'u-riya', reason: 'NOT_PENDING' }],
+      approved_count: 1,
     });
     expect(db.users.find((u) => u.id === 'u-diya')?.verified_until).toBe(until);
 
@@ -469,6 +492,44 @@ describe('ID checks', () => {
         bulkApproveUsers({ students: seenNow('u-neha'), verified_until: addDays(mockToday(), -1) }),
       ),
     ).resolves.toEqual({ status: 400, code: 'VERIFICATION_EXPIRY_REQUIRED' });
+  });
+
+  it('bulk approve skips rejected, expired, staff and unknown ids, in request order', async () => {
+    as('reception_admin');
+    const result = await bulkApproveUsers({
+      students: seenNow('u-student-rejected', 'u-neha', 'u-student-expired', 'u-sonia', 'u-nobody'),
+      verified_until: null,
+    });
+    expect(result.approved.map((a) => a.id)).toEqual(['u-neha']);
+    expect(result.approved_count).toBe(1);
+    expect(result.skipped).toEqual([
+      { id: 'u-student-rejected', reason: 'NOT_PENDING' },
+      { id: 'u-student-expired', reason: 'NOT_PENDING' },
+      { id: 'u-sonia', reason: 'NOT_FOUND' },
+      { id: 'u-nobody', reason: 'NOT_FOUND' },
+    ]);
+    expect(db.users.find((u) => u.id === 'u-student-rejected')!.verification_status).toBe(
+      'REVOKED',
+    );
+  });
+
+  it('bulk approve needs the seen photo time for every student, each listed once (422)', async () => {
+    as('reception_admin');
+    for (const students of [
+      [{ user_id: 'u-neha' }],
+      [{ user_id: 'u-neha', expected_id_card_uploaded_at: null }],
+      [...seenNow('u-neha'), ...seenNow('u-neha')],
+    ]) {
+      await expect(
+        errorOf(
+          bulkApproveUsers({
+            students: students as BulkApproveInput['students'],
+            verified_until: null,
+          }),
+        ),
+      ).resolves.toEqual({ status: 422, code: 'VALIDATION_ERROR' });
+    }
+    expect(db.users.find((u) => u.id === 'u-neha')!.verification_status).toBe('PENDING');
   });
 
   it('bulk approve skips only the student whose photos changed since they were seen', async () => {
@@ -481,7 +542,7 @@ describe('ID checks', () => {
       verified_until: addDays(mockToday(), 100),
     });
 
-    expect(result.approved).toEqual(['u-riya']);
+    expect(result.approved.map((a) => a.id)).toEqual(['u-riya']);
     expect(result.skipped).toEqual([{ id: 'u-meera', reason: 'PHOTOS_CHANGED' }]);
     expect(db.users.find((u) => u.id === 'u-meera')!.verification_status).toBe('PENDING');
   });

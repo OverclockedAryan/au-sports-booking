@@ -52,15 +52,18 @@ export function BulkApprovePanel({ students, today, layout, onClose }: BulkAppro
     if (count === 0) return;
     try {
       const result = await bulk.mutateAsync({
-        students: chosen.map((s) => ({
-          user_id: s.id,
-          expected_id_card_uploaded_at: s.id_card_uploaded_at,
-        })),
+        // The waiting queue only lists students whose photos are on file, so each has the time
+        // of the photos the approver looked at (required by #41).
+        students: chosen.flatMap((s) =>
+          s.id_card_uploaded_at
+            ? [{ user_id: s.id, expected_id_card_uploaded_at: s.id_card_uploaded_at }]
+            : [],
+        ),
         verified_until: null,
       });
-      if (result.approved.length > 0) {
+      if (result.approved_count > 0) {
         toast.show({
-          message: `Approved ${plural(result.approved.length)}`,
+          message: `Approved ${plural(result.approved_count)}`,
           icon: Check,
           tone: 'success',
         });

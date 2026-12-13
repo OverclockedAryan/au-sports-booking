@@ -520,7 +520,10 @@ export const staffOpsHandlers = [
     });
   }),
 
-  /** [ID approvers] Approve several students at once. */
+  /**
+   * [ID approvers] Approve several students at once (#41): 1-100 students, each once, each with
+   * the required `expected_id_card_uploaded_at` (else 422). Partial success is a normal 200.
+   */
   http.post(api('/admin/users/bulk-approve'), async ({ request }) => {
     const csrf = checkCsrf(request);
     if (csrf) return csrf;
@@ -530,20 +533,35 @@ export const staffOpsHandlers = [
     if (!Array.isArray(body.students) || body.students.length === 0) {
       return invalid('Pick at least one student.');
     }
+    if (body.students.length > 100) return invalid('Approve at most 100 students at once.');
+    if (new Set(body.students.map((s) => s.user_id)).size !== body.students.length) {
+      return invalid('List each student only once.');
+    }
+    if (
+      body.students.some(
+        (s) =>
+          typeof s.expected_id_card_uploaded_at !== 'string' ||
+          Number.isNaN(Date.parse(s.expected_id_card_uploaded_at)),
+      )
+    ) {
+      return invalid('Send the upload time of the photos you looked at for each student.');
+    }
     const override = body.verified_until ?? null;
     const outOfRange = override === null ? null : expiryOutOfRange(override);
     if (outOfRange) return outOfRange;
     // ADR-012: everyone gets approval date + verification_validity_months unless overridden.
     const until = override ?? proposedVerifiedUntil().date;
-    const result: BulkApproveResult = { approved: [], skipped: [] };
-    // Each student is checked on their own: one student's new photos never block the others.
+    const source = override === null ? 'validity_months' : 'manual';
+    const result: BulkApproveResult = { approved: [], skipped: [], approved_count: 0 };
+    // Each student is checked on their own, in request order: one never blocks the others.
     for (const { user_id: id, expected_id_card_uploaded_at: seen } of body.students) {
       const student = findStudent(id);
       if (!student) {
         result.skipped.push({ id, reason: 'NOT_FOUND' });
         continue;
       }
-      if (effectiveStatus(student) === 'APPROVED') {
+      // Already approved, rejected or expired: REVOKED / EXPIRED are approved one at a time.
+      if (effectiveStatus(student) !== 'PENDING') {
         result.skipped.push({ id, reason: 'NOT_PENDING' });
         continue;
       }
@@ -556,8 +574,14 @@ export const staffOpsHandlers = [
         continue;
       }
       approveStudent(student, until, user);
-      result.approved.push(student.id);
+      result.approved.push({
+        id: student.id,
+        full_name: student.full_name,
+        verified_until: until,
+        source,
+      });
     }
+    result.approved_count = result.approved.length;
     return HttpResponse.json(result);
   }),
 
