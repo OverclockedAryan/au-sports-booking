@@ -300,7 +300,7 @@ describe('courts & spots', () => {
       errorOf(updateAdminSettings({ verification_validity_months: 0 })),
     ).resolves.toEqual({ status: 400, code: 'INVALID_SETTINGS' });
     const saved = await updateAdminSettings({ verification_validity_months: 12 });
-    expect(saved.verification_validity_months).toBe(12);
+    expect(saved.settings.verification_validity_months).toBe(12);
   });
 
   it('adds a programme by name only', async () => {
@@ -314,7 +314,7 @@ describe('courts & spots', () => {
     ['60', 60],
   ])('accepts a verification period of %s months', async (_l, months) => {
     const saved = await updateAdminSettings({ verification_validity_months: months });
-    expect(saved.verification_validity_months).toBe(months);
+    expect(saved.settings.verification_validity_months).toBe(months);
   });
 
   it.each([
