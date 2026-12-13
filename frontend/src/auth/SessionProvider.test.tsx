@@ -14,7 +14,7 @@ import { createTestQueryClient } from '@/test/utils';
 import { SessionProvider } from './SessionProvider';
 import { useSession } from './useSession';
 
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => {

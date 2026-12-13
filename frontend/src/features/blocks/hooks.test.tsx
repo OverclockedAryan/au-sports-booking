@@ -11,7 +11,7 @@ import { findUser, toMe } from '@/mocks/rules';
 import { createTestQueryClient, makeSession } from '@/test/utils';
 import { useBlockRules } from './hooks';
 
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => resetDb());

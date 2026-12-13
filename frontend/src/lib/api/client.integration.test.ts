@@ -11,7 +11,7 @@ import { createBooking, getSlots } from './endpoints';
  * apiFetch against the MSW mock backend (node server), persona "Student – approved", mock clock
  * 2:20 PM IST: the CSRF header, the one-retry rule and that a booking is created at most once.
  */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 

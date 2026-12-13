@@ -12,7 +12,7 @@ import { renderApp } from '@/test/app';
  * backend: where each kind of user lands, what each staff role can open, and what happens when
  * the session or the network goes away.
  */
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => resetDb());

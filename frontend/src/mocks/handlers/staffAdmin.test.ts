@@ -29,7 +29,7 @@ import { server } from '../node';
 import { setPersonaId } from '../personas';
 import { ensureMockCsrfCookie } from '../utils';
 
-beforeAll(() => server.listen({ onUnhandledRequest: 'error' }));
+beforeAll(() => server.listen({ onUnhandledFrame: 'error' }));
 afterEach(() => server.resetHandlers());
 afterAll(() => server.close());
 beforeEach(() => {
