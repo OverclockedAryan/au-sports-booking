@@ -42,4 +42,18 @@ describe('auditCopy', () => {
     ).toEqual(['Players per time slot: 2 spots → 4 spots', 'Staff note was Net', 'Open: Open']);
     expect(changeLines({})).toEqual([]);
   });
+
+  it('describes programme and renewal changes without any programme length (ADR-012)', () => {
+    expect(actionLabel('PROGRAM_CREATED')).toBe('Programme added');
+    expect(changeLines({ after: { name: 'BDes' } })).toEqual(['Name: BDes']);
+    expect(changeLines({ before: { name: 'BCom' }, after: { name: 'Commerce' } })).toEqual([
+      'Name: BCom → Commerce',
+    ]);
+    expect(
+      changeLines({
+        before: { verification_validity_months: 6 },
+        after: { verification_validity_months: 1 },
+      }),
+    ).toEqual(['Approved access lasts: 6 months → 1 month']);
+  });
 });
