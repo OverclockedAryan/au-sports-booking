@@ -92,7 +92,7 @@ async def test_every_migration_downgrades_and_upgrades_again(
 
 # --- Revision chain and data-carrying round trips ---------------------------------------------
 
-EXPECTED_REVISIONS = [f"{number:04d}" for number in range(1, 12)]
+EXPECTED_REVISIONS = [f"{number:04d}" for number in range(1, 13)]
 
 
 def test_one_linear_chain_with_one_head() -> None:

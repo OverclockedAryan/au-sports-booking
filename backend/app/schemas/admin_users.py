@@ -37,10 +37,12 @@ class _ResponseModel(BaseModel):
 
 
 class ProposedUntilSource(StrEnum):
-    """Where ``proposed_verified_until`` comes from (booking-engine.md §5)."""
+    """Where ``proposed_verified_until`` comes from (booking-engine.md §5).
+
+    Only the renewal period since ADR-012 (#148): programme length is never used.
+    """
 
     VALIDITY_MONTHS = "validity_months"
-    PROGRAMME_END = "programme_end"
 
 
 class ApproveStudentRequest(_ResponseModel):
@@ -149,9 +151,10 @@ class AdminStudent(_ResponseModel):
     approved_by: StaffRef | None
     # Set only while the student is REVOKED.
     rejection: StudentRejection | None
-    # What approving now would store (``compute_verified_until``); null while no rule is set.
-    proposed_verified_until: date | None
-    proposed_verified_until_source: ProposedUntilSource | None
+    # What approving now with no date would store: today (IST) + verification_validity_months
+    # (``compute_verified_until``). Never null: the period always has a value (ADR-012).
+    proposed_verified_until: date
+    proposed_verified_until_source: ProposedUntilSource
 
 
 class AdminStudentList(_ResponseModel):
